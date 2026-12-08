@@ -1,0 +1,2716 @@
+<!DOCTYPE html>
+<html lang="es" class="m-0 p-0">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema Documental en SSO — Salud Ocupacional</title>
+  <!-- Ícono Estetoscopio en la pestaña del navegador (Favicon SVG) -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2310b981' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='6' fill='%230b2545' stroke='none'/%3E%3Cpath d='M4.8 3.5A2 2 0 0 0 3 5.5v4.5a5 5 0 0 0 10 0V5.5a2 2 0 0 0-1.8-2'/%3E%3Cpath d='M8 15v1a4 4 0 0 0 8 0v-3'/%3E%3Ccircle cx='18' cy='11' r='2'/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            navy: { 800: '#13315c', 900: '#0b2545', 950: '#07172c' }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body { margin: 0 !important; padding: 0 !important; width: 100%; }
+    canvas.sig-pad { touch-action: none; cursor: crosshair; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="m-0 p-0 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased min-h-screen flex flex-col transition-colors duration-200">
+
+  <!-- PANTALLA DE ACCESO (SOLO ADMINISTRADOR INICIAL) -->
+  <div id="login-screen" class="fixed inset-0 z-50 bg-gradient-to-br from-navy-950 via-navy-900 to-slate-900 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-200 dark:border-slate-800 space-y-6 my-auto">
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 rounded-2xl bg-navy-900 text-emerald-400 flex items-center justify-center mx-auto shadow-md">
+          <i data-lucide="stethoscope" class="w-8 h-8"></i>
+        </div>
+        <h1 class="text-lg sm:text-xl font-extrabold text-navy-900 dark:text-white leading-tight pt-1">
+          Sistema Documental en SSO
+        </h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400">
+          Salud Ocupacional, Vigilancia Médica y Trabajos de Alto Riesgo
+        </p>
+      </div>
+
+      <form onsubmit="AuthModule.handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Usuario</label>
+          <div class="relative">
+            <i data-lucide="user" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="login-username" type="text" required autocomplete="username" placeholder="Ingrese su usuario" class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Contraseña</label>
+          <div class="relative">
+            <i data-lucide="lock" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="login-password" type="password" required autocomplete="current-password" placeholder="Ingrese su contraseña" class="w-full pl-10 pr-10 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+            <button type="button" onclick="AuthModule.togglePasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+              <i id="login-eye-icon" data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="login-error-box" class="hidden text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5"></div>
+
+        <button type="submit" class="w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-bold shadow-md transition flex items-center justify-center gap-2">
+          <i data-lucide="log-in" class="w-4 h-4 text-emerald-400"></i>
+          <span>Ingresar al Sistema Documental</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast flotante -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4"></div>
+
+  <!-- Modal Vista Previa Rápida -->
+  <div id="preview-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/75 p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 dark:border-slate-700 overflow-hidden my-auto">
+      <div class="bg-navy-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-sm sm:text-base">Certificado de Aptitud Médica — PECKSAMBIENTE S.A.</h3>
+          <p id="preview-sub" class="text-xs text-slate-300"></p>
+        </div>
+        <button onclick="closePreview()" class="p-1.5 rounded-lg hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="preview-content" class="p-5 space-y-3 text-sm max-h-[75vh] overflow-y-auto"></div>
+      <div class="bg-slate-50 dark:bg-slate-800 px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2">
+        <button onclick="closePreview()" class="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200">Cerrar</button>
+        <button id="preview-btn-pdf" class="px-4 py-2 rounded-xl text-xs font-bold bg-navy-900 text-white flex items-center gap-1.5">
+          <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i> Descargar PDF A4
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Cambiar Nombre y Contraseña de Usuario -->
+  <div id="password-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/75 p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 dark:border-slate-700 overflow-hidden">
+      <div class="bg-navy-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="user-cog" class="w-4 h-4 text-amber-400"></i>
+          <h3 class="font-bold text-sm">Editar Nombre y Contraseña de Usuario</h3>
+        </div>
+        <button onclick="AuthModule.closePasswordModal()" class="p-1 rounded-lg hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form onsubmit="AuthModule.saveChangedPassword(event)" class="p-5 space-y-4">
+        <input type="hidden" id="pwd-modal-username" />
+        <div class="bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+          <span class="text-slate-500 dark:text-slate-400">Cuenta (login):</span>
+          <p id="pwd-modal-userlabel" class="font-bold text-navy-900 dark:text-emerald-300 text-sm mt-0.5"></p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nombre Completo *</label>
+          <input id="pwd-modal-fullname" type="text" required minlength="2" placeholder="Nombre visible del usuario..." class="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nueva Contraseña *</label>
+          <input id="pwd-modal-new" type="text" required minlength="4" placeholder="Escribe la nueva clave..." class="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" onclick="AuthModule.closePasswordModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white">Guardar Cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- HEADER INSTITUCIONAL ARMÓNICO EN UNA SOLA LÍNEA -->
+  <header class="w-full m-0 bg-gradient-to-r from-navy-950 via-navy-900 to-navy-800 text-white shadow-md sticky top-0 z-30 border-b border-white/10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 space-y-2.5">
+      <!-- Fila 1: Todos los badges y botones superiores alineados -->
+      <div class="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-emerald-600/30 text-emerald-200 border border-emerald-400/30 whitespace-nowrap">
+            PECKSAMBIENTE S.A.
+          </span>
+          <span id="cloud-status-badge" class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 whitespace-nowrap">
+            <span id="cloud-status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+            <span id="cloud-status-text">Conectando Firebase...</span>
+          </span>
+          <button type="button" onclick="FirebaseSyncModule.verifyNow()" class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white border border-white/25 transition whitespace-nowrap">
+            <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+            <span>Verificar Nube</span>
+          </button>
+          <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-200 border border-white/15 whitespace-nowrap">
+            <i data-lucide="database" class="w-3 h-3 text-emerald-400"></i>
+            <span>Registros: <strong id="header-count">0</strong></span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="theme-toggle-btn" onclick="ThemeModule.toggle()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 transition whitespace-nowrap shrink-0" title="Alternar Modo Oscuro / Claro">
+            <i id="theme-toggle-icon" data-lucide="moon" class="w-3.5 h-3.5 text-amber-300"></i>
+            <span id="theme-toggle-label">Modo Oscuro</span>
+          </button>
+
+          <div id="active-user-pill" class="hidden items-center gap-2 px-3 py-1 rounded-xl bg-white/10 border border-white/15 text-xs shrink-0">
+            <i data-lucide="user-check" class="w-3.5 h-3.5 text-emerald-400 shrink-0"></i>
+            <span id="active-user-name" class="font-bold text-white whitespace-nowrap">Usuario</span>
+            <span class="text-white/30">•</span>
+            <span id="active-user-role" class="text-[11px] text-emerald-200 whitespace-nowrap">Rol</span>
+            <button type="button" onclick="AuthModule.openMyPasswordModal()" class="ml-0.5 p-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/40 text-amber-200 transition shrink-0" title="Cambiar mi nombre o contraseña">
+              <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+            </button>
+            <button type="button" onclick="AuthModule.logout()" class="p-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 transition shrink-0" title="Cerrar sesión">
+              <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          <button id="btn-header-new" onclick="openNewForm()" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition whitespace-nowrap shrink-0">
+            <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+            <span>Nueva Evaluación</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Fila 2: Título institucional en una sola línea -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+          <i data-lucide="stethoscope" class="w-5 h-5 text-emerald-400"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <h1 class="text-sm sm:text-base lg:text-lg font-extrabold tracking-tight text-white whitespace-nowrap truncate">
+            Sistema Documental en SSO — Salud Ocupacional y Vigilancia Médica
+          </h1>
+          <p class="text-[11px] text-slate-300 truncate">
+            Plataforma Modular SST • Puerto Francisco de Orellana (El Coca) • Alto Riesgo y Vigilancia Médica
+          </p>
+        </div>
+      </div>
+
+      <!-- Menú Modular Extensible -->
+      <nav aria-label="Módulos del Sistema Documental SSO" class="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <button id="tab-dashboard" onclick="switchTab('dashboard')" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white text-navy-900 flex items-center gap-2 whitespace-nowrap">
+          <i data-lucide="layout-dashboard" class="w-4 h-4 text-emerald-600"></i>
+          <span>Dashboard SSO</span>
+        </button>
+        <button id="tab-form" onclick="openNewForm()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10 flex items-center gap-2 whitespace-nowrap">
+          <i data-lucide="file-plus-2" class="w-4 h-4 text-amber-400"></i>
+          <span>Certificados Alto Riesgo</span>
+        </button>
+        <button id="tab-workers" onclick="switchTab('workers')" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10 flex items-center gap-2 whitespace-nowrap">
+          <i data-lucide="users" class="w-4 h-4 text-sky-400"></i>
+          <span>Directorio Trabajadores</span>
+        </button>
+        <button id="tab-records" onclick="switchTab('records')" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10 flex items-center gap-2 whitespace-nowrap">
+          <i data-lucide="table-2" class="w-4 h-4 text-emerald-400"></i>
+          <span>Base de Datos y Excel</span>
+        </button>
+        <button id="tab-users" onclick="switchTab('users')" class="hidden px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10 items-center gap-2 whitespace-nowrap">
+          <i data-lucide="key-round" class="w-4 h-4 text-amber-300"></i>
+          <span>Gestión de Usuarios</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- =================================================================== -->
+    <!-- VISTA 1: DASHBOARD GERENCIAL                                        -->
+    <!-- =================================================================== -->
+    <section id="view-dashboard" class="space-y-6">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <span class="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Total Evaluaciones</span>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-total" class="text-3xl font-extrabold text-navy-900 dark:text-white">0</span>
+            <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full">Sincronizado</span>
+          </div>
+          <p id="kpi-risks" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">⚡ 0 Eléctrico • 🏗️ 0 Alturas • 🕳️ 0 Confinados</p>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-emerald-200 dark:border-emerald-900/60 shadow-xs">
+          <span class="text-xs font-bold uppercase text-emerald-700 dark:text-emerald-400">Aptos Vigentes</span>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-aptos" class="text-3xl font-extrabold text-emerald-700 dark:text-emerald-400">0</span>
+            <span id="kpi-aptos-pct" class="text-sm font-bold text-emerald-600 dark:text-emerald-300">(0%)</span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">Habilitados sin restricción y vigentes</p>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-rose-200 dark:border-rose-900/60 shadow-xs">
+          <span class="text-xs font-bold uppercase text-rose-700 dark:text-rose-400">Restricciones / No Aptos</span>
+          <div class="mt-2">
+            <span id="kpi-restricted" class="text-3xl font-extrabold text-rose-600 dark:text-rose-400">0</span>
+          </div>
+          <p id="kpi-restricted-sub" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">0 con restricciones • 0 no aptos</p>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-amber-200 dark:border-amber-900/60 shadow-xs">
+          <span class="text-xs font-bold uppercase text-amber-700 dark:text-amber-400">Por Vencer (&le; 30 días)</span>
+          <div class="mt-2">
+            <span id="kpi-expiring" class="text-3xl font-extrabold text-amber-600 dark:text-amber-400">0</span>
+          </div>
+          <p id="kpi-expiring-sub" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">0 próximos a vencer • 0 vencidos</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <h2 class="text-sm font-bold text-navy-900 dark:text-white mb-3">Distribución por Tipo de Trabajo de Alto Riesgo</h2>
+          <div class="h-56"><canvas id="chart-risks"></canvas></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <h2 class="text-sm font-bold text-navy-900 dark:text-white mb-3">Estado de Aptitud Médica Ocupacional</h2>
+          <div class="h-56"><canvas id="chart-aptitude"></canvas></div>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h2 class="text-sm sm:text-base font-bold text-navy-900 dark:text-white">Últimos Certificados Registrados</h2>
+          <button onclick="switchTab('records')" class="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline">Ver todos &rarr;</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Registro</th>
+                <th class="py-3 px-4 font-bold">Trabajador / Actividad</th>
+                <th class="py-3 px-4 font-bold">Riesgos</th>
+                <th class="py-3 px-4 font-bold">Aptitud</th>
+                <th class="py-3 px-4 font-bold">Vigencia</th>
+                <th class="py-3 px-4 font-bold text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="recent-tbody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 2: FORMULARIO DE EVALUACIÓN Y CERTIFICADO PDF A4              -->
+    <!-- =================================================================== -->
+    <section id="view-form" class="hidden">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-5 sm:p-6 space-y-6">
+        <input type="hidden" id="edit-id" value="" />
+
+        <!-- Paso 1: Selección de Riesgos -->
+        <div class="bg-navy-900 text-white rounded-2xl p-4 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm sm:text-base font-extrabold uppercase">1. Seleccione Trabajos de Alto Riesgo</h2>
+            <span id="risks-count-badge" class="text-xs font-bold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-200">1 seleccionado</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label class="cursor-pointer">
+              <input type="checkbox" id="chk-electrico" checked onchange="ClinicalProtocolsModule.render()" class="peer sr-only" />
+              <div class="p-3.5 rounded-xl border-2 border-white/15 bg-white/5 peer-checked:border-amber-400 peer-checked:bg-amber-500/15 transition">
+                <span class="font-bold text-sm block">⚡ Riesgo Eléctrico</span>
+                <span class="text-xs text-slate-300">EKG, Ishihara, Neurológico, Audiometría y Fatiga KSS</span>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="checkbox" id="chk-alturas" onchange="ClinicalProtocolsModule.render()" class="peer sr-only" />
+              <div class="p-3.5 rounded-xl border-2 border-white/15 bg-white/5 peer-checked:border-emerald-400 peer-checked:bg-emerald-500/15 transition">
+                <span class="font-bold text-sm block">🏗️ Trabajo en Alturas (&ge; 1.80 m)</span>
+                <span class="text-xs text-slate-300">Romberg, Unterberger/Fukuda, Estereopsis y Osteomuscular</span>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="checkbox" id="chk-confinados" onchange="ClinicalProtocolsModule.render()" class="peer sr-only" />
+              <div class="p-3.5 rounded-xl border-2 border-white/15 bg-white/5 peer-checked:border-cyan-400 peer-checked:bg-cyan-500/15 transition">
+                <span class="font-bold text-sm block">🕳️ Espacios Confinados</span>
+                <span class="text-xs text-slate-300">Espirometría, Tolerancia Cardiovascular y Claustrofobia</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Paso 2: Datos del Trabajador, Medicamentos y Actividad a Realizar -->
+        <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-bold text-navy-900 dark:text-white uppercase">2. Identificación del Trabajador y Evaluación</h2>
+            <span class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5 inline mr-1"></i>Autocompletado inteligente activo
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Empresa *</label>
+              <input id="company-name" type="text" value="PECKSAMBIENTE S.A." class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl font-bold text-navy-900 dark:text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">N.º Registro *</label>
+              <input id="reg-number" type="text" class="w-full px-3 py-2 text-sm bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 rounded-xl font-bold text-navy-900 dark:text-emerald-200" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Fecha Emisión *</label>
+              <input id="issue-date" type="date" onchange="updateExpiryDate()" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Vigencia *</label>
+              <select id="validity-months" onchange="updateExpiryDate()" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-semibold">
+                <option value="1_day">1 Día (Permiso Diario / Puntual)</option>
+                <option value="12" selected>12 Meses (Estándar Anual)</option>
+                <option value="6">6 Meses (Control Alto Riesgo)</option>
+                <option value="3">3 Meses (Seguimiento Clínico)</option>
+              </select>
+            </div>
+
+            <!-- Apellidos y Nombres con Autocompletado -->
+            <div class="sm:col-span-2 relative">
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Apellidos y Nombres del Trabajador *</label>
+              <input id="worker-name" type="text" autocomplete="off" oninput="WorkersDirectoryModule.onNameInput(this.value)" onfocus="WorkersDirectoryModule.onNameInput(this.value)" placeholder="Escribe apellidos o nombres para buscar o registrar..." class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+              <div id="worker-autocomplete-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800"></div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cédula de Identidad *</label>
+              <input id="worker-id" type="text" placeholder="Ej. 2200145896" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Edad *</label>
+                <input id="worker-age" type="number" placeholder="34" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cargo *</label>
+                <input id="worker-role" type="text" placeholder="Técnico" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+              </div>
+            </div>
+
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Proyecto / Frente Operativo</label>
+              <input id="project-area" type="text" value="Puerto Francisco de Orellana (El Coca)" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Especificación Técnica</label>
+              <input id="risk-spec" type="text" placeholder="Ej. 13.8 kV / Andamio 8m / Tanque API" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Fecha Vencimiento *</label>
+              <input id="expiry-date" type="date" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl font-bold text-navy-900 dark:text-emerald-300" />
+            </div>
+
+            <!-- Medicamentos -->
+            <div class="sm:col-span-2 lg:col-span-4">
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Medicamentos / Tratamiento Médico Actual</label>
+              <input id="worker-medications" type="text" placeholder="Ej. Ninguno / Losartán 50 mg cada 24h / Metformina 850 mg..." class="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+
+            <!-- Actividad a Realizar -->
+            <div class="sm:col-span-2 lg:col-span-4">
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Actividad a Realizar *</label>
+              <textarea id="activity-to-perform" rows="2" placeholder="Describa detalladamente la actividad operativa a ejecutar..." class="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 3: Signos Vitales -->
+        <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-navy-900 dark:text-white uppercase">3. Signos Vitales</h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Glucemia, Peso y Talla son opcionales (solo aparecen en el PDF si ingresas un valor).</p>
+            </div>
+            <span id="imc-display" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">IMC: Sin calcular (Opcional)</span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">PA Sistólica *</label>
+              <input id="v-sys" type="number" value="118" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">PA Diastólica *</label>
+              <input id="v-dia" type="number" value="76" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">FC (lpm) *</label>
+              <input id="v-hr" type="number" value="72" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">FR (rpm) *</label>
+              <input id="v-rpm" type="number" value="16" min="8" max="60" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">SpO₂ (%) *</label>
+              <input id="v-spo2" type="number" value="98" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Glucemia (Opcional)</label>
+              <input id="v-glu" type="number" value="" placeholder="mg/dL" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Peso kg (Opcional)</label>
+              <input id="v-weight" type="number" step="0.1" value="" placeholder="Ej. 72" oninput="calcIMC()" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Talla cm (Opcional)</label>
+              <input id="v-height" type="number" value="" placeholder="Ej. 172" oninput="calcIMC()" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 4: Evaluaciones Médicas Personalizables (Apto / No Apto) -->
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-100 dark:bg-slate-800 px-4 py-3 rounded-xl">
+            <div>
+              <h2 class="text-sm font-bold text-navy-900 dark:text-white uppercase">4. Evaluaciones Médicas (Apto / No Apto)</h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Las evaluaciones que agregues o quites se guardan automáticamente para futuros certificados.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="ClinicalProtocolsModule.restoreDefaults()" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition">
+                Restaurar Lista Base
+              </button>
+              <button type="button" onclick="ClinicalProtocolsModule.markAllOptimal()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
+                Marcar Todo APTO
+              </button>
+            </div>
+          </div>
+          <div id="dynamic-protocols" class="space-y-4"></div>
+        </div>
+
+        <!-- Paso 5: Concepto de Aptitud y Firmas -->
+        <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-5 space-y-4">
+          <h2 class="text-sm font-bold text-navy-900 dark:text-white uppercase">5. Concepto de Aptitud Médica y Firmas</h2>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <label class="cursor-pointer">
+              <input type="radio" name="aptitude" value="APTO" checked class="peer sr-only" />
+              <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 peer-checked:border-emerald-600 peer-checked:bg-emerald-50 dark:peer-checked:bg-emerald-950/50 font-bold text-xs text-emerald-700 dark:text-emerald-400">
+                APTO (Sin Restricciones)
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="aptitude" value="APTO CON RESTRICCIONES" class="peer sr-only" />
+              <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 peer-checked:border-amber-500 peer-checked:bg-amber-50 dark:peer-checked:bg-amber-950/50 font-bold text-xs text-amber-700 dark:text-amber-400">
+                APTO CON RESTRICCIONES
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="aptitude" value="NO APTO TEMPORALMENTE" class="peer sr-only" />
+              <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 peer-checked:border-orange-500 peer-checked:bg-orange-50 dark:peer-checked:bg-orange-950/50 font-bold text-xs text-orange-700 dark:text-orange-400">
+                NO APTO TEMPORALMENTE
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="aptitude" value="NO APTO" class="peer sr-only" />
+              <div class="p-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 peer-checked:border-rose-600 peer-checked:bg-rose-50 dark:peer-checked:bg-rose-950/50 font-bold text-xs text-rose-700 dark:text-rose-400">
+                NO APTO
+              </div>
+            </label>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Recomendaciones / Restricciones Médicas</label>
+            <textarea id="medical-notes" rows="2" placeholder="Ej. Uso obligatorio de lentes correctores sujetos, hidratación adecuada, control médico periódico..." class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"></textarea>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="block text-xs font-bold text-emerald-700 dark:text-emerald-400">Evaluador SSO / Atención Prehospitalaria</label>
+                <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input id="include-sso-sig" type="checkbox" class="rounded text-emerald-600" />
+                  <span>Incluir en PDF</span>
+                </label>
+              </div>
+              <input id="sso-officer" type="text" value="Lic. Jeferson Alexander Catota Proaño" class="w-full px-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-medium" />
+              <div class="flex justify-between items-center pt-1">
+                <span class="text-[11px] text-slate-500 dark:text-slate-400">Firma digital SSO (si firmas se incluirá en PDF):</span>
+                <button type="button" onclick="clearCanvas('sig-sso'); document.getElementById('include-sso-sig').checked = false;" class="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">Limpiar</button>
+              </div>
+              <canvas id="sig-sso" class="sig-pad w-full h-24 bg-slate-50 border border-dashed border-slate-300 dark:border-slate-600 rounded-lg"></canvas>
+            </div>
+
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="block text-xs font-bold text-navy-900 dark:text-sky-400">Médico Ocupacional Aprobador</label>
+                <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input id="include-doctor-sig" type="checkbox" class="rounded text-emerald-600" />
+                  <span>Incluir en PDF</span>
+                </label>
+              </div>
+              <input id="doctor-name" type="text" value="Dr. Andres Rivero" class="w-full px-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold" />
+              <div class="flex justify-between items-center pt-1">
+                <span class="text-[11px] text-slate-500 dark:text-slate-400">Firma digital Médico (si firmas se incluirá en PDF):</span>
+                <button type="button" onclick="clearCanvas('sig-doctor'); document.getElementById('include-doctor-sig').checked = false;" class="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">Limpiar</button>
+              </div>
+              <canvas id="sig-doctor" class="sig-pad w-full h-24 bg-slate-50 border border-dashed border-slate-300 dark:border-slate-600 rounded-lg"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Botones de Guardado -->
+        <div class="flex flex-col sm:flex-row justify-end gap-3">
+          <button type="button" onclick="switchTab('dashboard')" class="px-5 py-3 rounded-xl text-sm font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+            Cancelar
+          </button>
+          <button type="button" onclick="saveEvaluation(false)" class="px-5 py-3 rounded-xl text-sm font-bold bg-emerald-100 hover:bg-emerald-200 text-navy-900 border border-emerald-300 flex items-center justify-center gap-2 transition">
+            <i data-lucide="cloud-upload" class="w-4 h-4 text-emerald-700"></i>
+            <span>Guardar y Sincronizar</span>
+          </button>
+          <button type="button" onclick="saveEvaluation(true)" class="px-6 py-3 rounded-xl text-sm font-bold bg-navy-900 hover:bg-navy-800 text-white shadow-md flex items-center justify-center gap-2 transition">
+            <i data-lucide="file-down" class="w-4 h-4 text-emerald-400"></i>
+            <span>Guardar y Descargar PDF A4</span>
+          </button>
+        </div>
+
+        <div id="save-status-msg" class="hidden rounded-xl p-3.5 text-xs font-medium border"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 3: DIRECTORIO AUTOCOMPLETABLE DE TRABAJADORES                 -->
+    <!-- =================================================================== -->
+    <section id="view-workers" class="hidden space-y-5">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-5">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div>
+            <h2 class="text-base font-extrabold text-navy-900 dark:text-white">Directorio de Trabajadores (Sincronizado con Firebase)</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Registra trabajadores manualmente, importa una nómina masiva desde Excel (.xlsx) o descarga la plantilla oficial.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="WorkersDirectoryModule.downloadExcelTemplate()" class="px-3.5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition">
+              <i data-lucide="file-down" class="w-4 h-4 text-amber-400"></i>
+              <span>Descargar Plantilla Excel</span>
+            </button>
+            <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+              <span>Cargar Nómina Excel (.xlsx / .csv)</span>
+              <input type="file" accept=".xlsx,.xls,.csv" onchange="WorkersDirectoryModule.importFromExcel(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Registro Manual de Trabajador -->
+        <form onsubmit="WorkersDirectoryModule.handleManualSubmit(event)" class="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase text-navy-900 dark:text-emerald-400 tracking-wider flex items-center gap-1.5">
+              <i data-lucide="user-plus" class="w-4 h-4"></i> Agregar / Actualizar Trabajador Manualmente
+            </span>
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">Se sincroniza automáticamente con el autocompletado</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Apellidos y Nombres *</label>
+              <input id="dir-worker-name" type="text" required placeholder="Ej. Zambrano Morales Carlos Andrés" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cédula de Identidad *</label>
+              <input id="dir-worker-id" type="text" required placeholder="Ej. 2200145896" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Edad *</label>
+              <input id="dir-worker-age" type="number" required min="18" max="80" placeholder="34" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cargo *</label>
+              <input id="dir-worker-role" type="text" required placeholder="Ej. Técnico Electricista" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+            <input id="workers-search" type="text" oninput="WorkersDirectoryModule.renderDirectory()" placeholder="Buscar en el directorio por nombre, cédula o cargo..." class="px-3.5 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl w-full sm:w-80" />
+            <button type="submit" class="px-4 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition">
+              <i data-lucide="save" class="w-4 h-4 text-emerald-400"></i>
+              <span>Guardar Trabajador en Directorio</span>
+            </button>
+          </div>
+        </form>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Apellidos y Nombres</th>
+                <th class="py-3 px-4 font-bold">Cédula</th>
+                <th class="py-3 px-4 font-bold">Edad</th>
+                <th class="py-3 px-4 font-bold">Cargo</th>
+                <th class="py-3 px-4 font-bold text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="workers-directory-tbody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 4: BASE DE DATOS Y EXCEL                                      -->
+    <!-- =================================================================== -->
+    <section id="view-records" class="hidden space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div>
+            <h2 class="text-base font-extrabold text-navy-900 dark:text-white">Base de Datos de Certificados Evaluados</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Sincronizado con Cloud Firestore (<code class="font-mono">aptos-medicos</code>)</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="exportExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Exportar Excel (.xlsx)
+            </button>
+            <button id="btn-clear-db" onclick="clearAllRecords()" class="px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="trash-2" class="w-4 h-4"></i> Vaciar Registros
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-3">
+          <input id="search-box" type="text" oninput="renderTable()" placeholder="Buscar por trabajador, cédula, actividad o registro..." class="flex-1 px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+          <select id="filter-risk" onchange="renderTable()" class="px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-semibold">
+            <option value="ALL">Todos los Riesgos</option>
+            <option value="electrico">⚡ Riesgo Eléctrico</option>
+            <option value="alturas">🏗️ Trabajo en Alturas</option>
+            <option value="confinados">🕳️ Espacios Confinados</option>
+          </select>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Trabajador / Registro</th>
+                <th class="py-3 px-4 font-bold">Cédula</th>
+                <th class="py-3 px-4 font-bold">Actividad / Riesgos</th>
+                <th class="py-3 px-4 font-bold">Aptitud</th>
+                <th class="py-3 px-4 font-bold">Vigencia</th>
+                <th class="py-3 px-4 font-bold text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="records-tbody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 5: GESTIÓN DE USUARIOS Y CAMBIO DE CLAVES (SOLO ADMINISTRADOR)-->
+    <!-- =================================================================== -->
+    <section id="view-users" class="hidden space-y-5">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-5 sm:p-6 space-y-5">
+        <div class="border-b border-slate-200 dark:border-slate-800 pb-4">
+          <h2 class="text-base sm:text-lg font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+            <i data-lucide="user-plus" class="w-5 h-5 text-emerald-600"></i>
+            <span>Registro y Administración de Usuarios del Sistema</span>
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Crea credenciales con contraseña y rol específico para médicos, personal SSO o supervisores, y cambia las claves de cualquier usuario en cualquier momento.</p>
+        </div>
+
+        <form onsubmit="AuthModule.registerNewUser(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-700">
+          <div class="lg:col-span-2">
+            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nombre Completo del Profesional *</label>
+            <input id="new-user-fullname" type="text" required placeholder="Ej. Dr. Andres Rivero" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Usuario (Login) *</label>
+            <input id="new-user-username" type="text" required placeholder="Ej. andres.rivero" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Contraseña *</label>
+            <input id="new-user-password" type="text" required minlength="4" placeholder="Clave de acceso" class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Perfil / Rol *</label>
+            <select id="new-user-role" required class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-semibold">
+              <option value="sso">Evaluador SSO (Crear/PDF)</option>
+              <option value="medico">Médico Ocupacional (Aprobar)</option>
+              <option value="supervisor">Supervisor (Solo Consulta)</option>
+              <option value="admin">Administrador General</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold shadow-xs flex items-center gap-2 transition">
+              <i data-lucide="check-circle" class="w-4 h-4"></i>
+              <span>Registrar Usuario</span>
+            </button>
+          </div>
+        </form>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Nombre Completo</th>
+                <th class="py-3 px-4 font-bold">Usuario</th>
+                <th class="py-3 px-4 font-bold">Contraseña Actual</th>
+                <th class="py-3 px-4 font-bold">Rol / Permisos</th>
+                <th class="py-3 px-4 font-bold text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. CONFIGURACIÓN FIREBASE ("aptos-medicos")
+    // =========================================================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyAqoJnIwYDwWMDJLX9fzjmh9-m8x24X7dQ",
+      authDomain: "aptos-medicos.firebaseapp.com",
+      projectId: "aptos-medicos",
+      storageBucket: "aptos-medicos.firebasestorage.app",
+      messagingSenderId: "128962935915",
+      appId: "1:128962935915:web:544592aa128bb4d855852e",
+      measurementId: "G-36DQNJ0N6H"
+    };
+
+    const COLLECTION = 'evaluaciones_alto_riesgo';
+    const USERS_COLLECTION = 'usuarios_autorizados';
+    const WORKERS_COLLECTION = 'trabajadores_pecs';
+    const CONFIG_COLLECTION = 'configuracion_sso';
+    const PROTOCOLS_DOC_ID = 'protocolos_medicos_personalizados';
+
+    const STORAGE_KEY = 'pecs_sso_modular_v1';
+    const WORKERS_STORAGE_KEY = 'pecs_trabajadores_dir_v1';
+    const PROTOCOLS_STORAGE_KEY = 'pecs_protocolos_medicos_v1';
+    const USERS_STORAGE_KEY = 'pecs_usuarios_autorizados_v2';
+    const SESSION_STORAGE_KEY = 'pecs_sesion_activa_v2';
+    const THEME_STORAGE_KEY = 'pecs_theme_mode_v1';
+
+    let db = null;
+    let records = [];
+    let sigPads = {};
+    let chartRisks = null;
+    let chartApt = null;
+
+    const safeStore = {
+      get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+      set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    };
+
+    function toast(msg, type = 'success') {
+      const box = document.getElementById('toast-container');
+      const bg = type === 'error' ? 'bg-rose-900 border-rose-500' : type === 'info' ? 'bg-navy-900 border-amber-400' : 'bg-emerald-900 border-emerald-400';
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto text-white border-l-4 ${bg} px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex justify-between items-center gap-3`;
+      el.innerHTML = `<span>${msg}</span><button onclick="this.parentElement.remove()" class="font-bold opacity-75 hover:opacity-100">&times;</button>`;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 4500);
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // 2. MÓDULO DE TEMA OSCURO / CLARO (ThemeModule)
+    // =========================================================================
+    const ThemeModule = {
+      isDark: false,
+      init() {
+        const saved = safeStore.get(THEME_STORAGE_KEY);
+        this.isDark = saved === 'dark';
+        this.apply();
+      },
+      toggle() {
+        this.isDark = !this.isDark;
+        safeStore.set(THEME_STORAGE_KEY, this.isDark ? 'dark' : 'light');
+        this.apply();
+        renderCharts();
+      },
+      apply() {
+        const html = document.documentElement;
+        const label = document.getElementById('theme-toggle-label');
+        const icon = document.getElementById('theme-toggle-icon');
+        if (this.isDark) {
+          html.classList.add('dark');
+          if (label) label.textContent = 'Modo Claro';
+          if (icon) icon.setAttribute('data-lucide', 'sun');
+        } else {
+          html.classList.remove('dark');
+          if (label) label.textContent = 'Modo Oscuro';
+          if (icon) icon.setAttribute('data-lucide', 'moon');
+        }
+        lucide.createIcons();
+      }
+    };
+
+    // =========================================================================
+    // 3. MÓDULO DE AUTENTICACIÓN Y USUARIOS (SOLO ADMIN INICIAL + CAMBIO CLAVE)
+    // =========================================================================
+    const INITIAL_ADMIN_USER = {
+      username: 'admin.pecs',
+      password: 'PecsAdmin2026',
+      fullName: 'Administrador Sistema SSO',
+      roleLabel: 'Administrador General',
+      role: 'admin',
+      isPrimaryAdmin: true
+    };
+
+    const AuthModule = {
+      users: [],
+      currentUser: null,
+
+      init() {
+        try {
+          const saved = JSON.parse(safeStore.get(USERS_STORAGE_KEY) || 'null');
+          if (Array.isArray(saved) && saved.length > 0) {
+            this.users = saved;
+            if (!this.users.some(u => u.username === 'admin.pecs')) {
+              this.users.unshift({ ...INITIAL_ADMIN_USER });
+            }
+          } else {
+            this.users = [{ ...INITIAL_ADMIN_USER }];
+            this.saveUsersLocal();
+          }
+        } catch (e) {
+          this.users = [{ ...INITIAL_ADMIN_USER }];
+        }
+      },
+
+      saveUsersLocal() {
+        safeStore.set(USERS_STORAGE_KEY, JSON.stringify(this.users));
+      },
+
+      applyCloudUsers(cloudList) {
+        if (!Array.isArray(cloudList) || cloudList.length === 0) return;
+        const merged = [...this.users];
+        cloudList.forEach(cu => {
+          if (!cu || !cu.username) return;
+          const idx = merged.findIndex(x => x.username.toLowerCase() === cu.username.toLowerCase());
+          if (idx >= 0) merged[idx] = { ...merged[idx], ...cu };
+          else merged.push(cu);
+        });
+        this.users = merged;
+        this.saveUsersLocal();
+        this.renderUsersTable();
+      },
+
+      togglePasswordVisibility() {
+        const input = document.getElementById('login-password');
+        const icon = document.getElementById('login-eye-icon');
+        if (input.type === 'password') {
+          input.type = 'text';
+          icon.setAttribute('data-lucide', 'eye-off');
+        } else {
+          input.type = 'password';
+          icon.setAttribute('data-lucide', 'eye');
+        }
+        lucide.createIcons();
+      },
+
+      handleLogin(e) {
+        e.preventDefault();
+        if (!this.users || this.users.length === 0) {
+          this.init();
+        }
+        const rawUser = document.getElementById('login-username').value || '';
+        const rawPass = document.getElementById('login-password').value || '';
+        const username = rawUser.trim().toLowerCase();
+        const password = rawPass.trim();
+
+        let found = this.users.find(
+          u => String(u.username || '').trim().toLowerCase() === username &&
+               String(u.password || '').trim() === password
+        );
+
+        // Respaldo directo del administrador inicial si no estuviera en la lista cargada
+        if (!found && username === INITIAL_ADMIN_USER.username && password === INITIAL_ADMIN_USER.password) {
+          found = { ...INITIAL_ADMIN_USER };
+          if (!this.users.some(u => u.username === found.username)) {
+            this.users.unshift(found);
+            this.saveUsersLocal();
+          }
+        }
+
+        const errBox = document.getElementById('login-error-box');
+
+        if (!found) {
+          errBox.textContent = 'Usuario o contraseña incorrectos. Verifica tus credenciales (Usuario inicial: admin.pecs).';
+          errBox.classList.remove('hidden');
+          return;
+        }
+
+        errBox.classList.add('hidden');
+        this.currentUser = found;
+        safeStore.set(SESSION_STORAGE_KEY, JSON.stringify(found));
+        this.applySessionUI();
+        toast(`Bienvenido, ${found.fullName}`, 'success');
+      },
+
+      restoreSession() {
+        this.init();
+        try {
+          const raw = safeStore.get(SESSION_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.username) {
+              const latest = this.users.find(u => u.username === parsed.username) || parsed;
+              this.currentUser = latest;
+              this.applySessionUI();
+            }
+          }
+        } catch (e) {}
+      },
+
+      applySessionUI() {
+        if (!this.currentUser) return;
+        document.getElementById('login-screen').classList.add('hidden');
+        const pill = document.getElementById('active-user-pill');
+        pill.classList.remove('hidden');
+        pill.classList.add('flex');
+        document.getElementById('active-user-name').textContent = this.currentUser.fullName;
+        document.getElementById('active-user-role').textContent = this.currentUser.roleLabel;
+
+        const isAdmin = this.currentUser.role === 'admin';
+        const isSupervisor = this.currentUser.role === 'supervisor';
+
+        const usersTab = document.getElementById('tab-users');
+        if (isAdmin) {
+          usersTab.classList.remove('hidden');
+          usersTab.classList.add('flex');
+        } else {
+          usersTab.classList.add('hidden');
+          usersTab.classList.remove('flex');
+        }
+
+        document.getElementById('btn-header-new').classList.toggle('hidden', isSupervisor);
+        document.getElementById('tab-form').classList.toggle('hidden', isSupervisor);
+        document.getElementById('btn-clear-db').classList.toggle('hidden', !isAdmin);
+
+        if (this.currentUser.role === 'sso') {
+          document.getElementById('sso-officer').value = this.currentUser.fullName;
+        } else if (this.currentUser.role === 'medico') {
+          document.getElementById('doctor-name').value = this.currentUser.fullName;
+        }
+        this.renderUsersTable();
+        lucide.createIcons();
+      },
+
+      logout() {
+        this.currentUser = null;
+        safeStore.set(SESSION_STORAGE_KEY, '');
+        document.getElementById('login-screen').classList.remove('hidden');
+        document.getElementById('login-username').value = '';
+        document.getElementById('login-password').value = '';
+        switchTab('dashboard');
+      },
+
+      openPasswordModal(username) {
+        const target = this.users.find(u => u.username === username);
+        if (!target) return;
+        if (this.currentUser?.role !== 'admin' && this.currentUser?.username !== username) {
+          return toast('Solo puedes cambiar tu propio nombre o contraseña o hacerlo como Administrador.', 'error');
+        }
+        document.getElementById('pwd-modal-username').value = target.username;
+        document.getElementById('pwd-modal-userlabel').textContent = `Usuario: ${target.username}`;
+        document.getElementById('pwd-modal-fullname').value = target.fullName || '';
+        document.getElementById('pwd-modal-new').value = target.password;
+        const modal = document.getElementById('password-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      },
+
+      openMyPasswordModal() {
+        if (!this.currentUser) return;
+        this.openPasswordModal(this.currentUser.username);
+      },
+
+      closePasswordModal() {
+        const modal = document.getElementById('password-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      },
+
+      async saveChangedPassword(e) {
+        e.preventDefault();
+        const username = document.getElementById('pwd-modal-username').value;
+        const newFullName = document.getElementById('pwd-modal-fullname').value.trim();
+        const newPassword = document.getElementById('pwd-modal-new').value.trim();
+        if (!newFullName || newFullName.length < 2) {
+          return toast('Ingresa un nombre válido para el usuario.', 'error');
+        }
+        if (!newPassword || newPassword.length < 4) {
+          return toast('La contraseña debe tener al menos 4 caracteres.', 'error');
+        }
+
+        const idx = this.users.findIndex(u => u.username === username);
+        if (idx < 0) return;
+
+        this.users[idx].fullName = newFullName;
+        this.users[idx].password = newPassword;
+        this.saveUsersLocal();
+
+        if (this.currentUser && this.currentUser.username === username) {
+          this.currentUser.fullName = newFullName;
+          this.currentUser.password = newPassword;
+          safeStore.set(SESSION_STORAGE_KEY, JSON.stringify(this.currentUser));
+          document.getElementById('active-user-name').textContent = newFullName;
+        }
+
+        if (db) {
+          try {
+            await db.collection(USERS_COLLECTION).doc(username).set(this.users[idx]);
+          } catch (err) {}
+        }
+
+        this.renderUsersTable();
+        this.closePasswordModal();
+        toast(`Datos actualizados para "${username}".`, 'success');
+      },
+
+      openMyPasswordModal() {
+        if (!this.currentUser) return;
+        this.openPasswordModal(this.currentUser.username);
+      },
+
+      closePasswordModal() {
+        const modal = document.getElementById('password-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      },
+
+      async saveChangedPassword(e) {
+        e.preventDefault();
+        const username = document.getElementById('pwd-modal-username').value;
+        const newPassword = document.getElementById('pwd-modal-new').value.trim();
+        if (!newPassword || newPassword.length < 4) {
+          return toast('La nueva contraseña debe tener al menos 4 caracteres.', 'error');
+        }
+
+        const idx = this.users.findIndex(u => u.username === username);
+        if (idx < 0) return;
+
+        this.users[idx].password = newPassword;
+        this.saveUsersLocal();
+
+        if (this.currentUser && this.currentUser.username === username) {
+          this.currentUser.password = newPassword;
+          safeStore.set(SESSION_STORAGE_KEY, JSON.stringify(this.currentUser));
+        }
+
+        if (db) {
+          try {
+            await db.collection(USERS_COLLECTION).doc(username).set(this.users[idx]);
+          } catch (err) {}
+        }
+
+        this.renderUsersTable();
+        this.closePasswordModal();
+        toast(`Contraseña actualizada correctamente para "${username}".`, 'success');
+      },
+
+      async registerNewUser(e) {
+        e.preventDefault();
+        if (this.currentUser?.role !== 'admin') return;
+
+        const fullName = document.getElementById('new-user-fullname').value.trim();
+        const username = document.getElementById('new-user-username').value.trim().toLowerCase();
+        const password = document.getElementById('new-user-password').value.trim();
+        const role = document.getElementById('new-user-role').value;
+        const roleLabels = {
+          sso: 'Evaluador SSO',
+          medico: 'Médico Ocupacional',
+          supervisor: 'Solo Consulta',
+          admin: 'Administrador General'
+        };
+
+        if (this.users.some(u => u.username === username)) {
+          toast('Ese nombre de usuario ya existe.', 'error');
+          return;
+        }
+
+        const newUser = { username, password, fullName, role, roleLabel: roleLabels[role] || 'Usuario', isPrimaryAdmin: false };
+        this.users.push(newUser);
+        this.saveUsersLocal();
+        this.renderUsersTable();
+
+        if (db) {
+          try { await db.collection(USERS_COLLECTION).doc(username).set(newUser); } catch (err) {}
+        }
+
+        document.getElementById('new-user-fullname').value = '';
+        document.getElementById('new-user-username').value = '';
+        document.getElementById('new-user-password').value = '';
+        toast(`Usuario "${username}" registrado correctamente.`, 'success');
+      },
+
+      async deleteUser(username) {
+        if (this.currentUser?.role !== 'admin') return;
+        if (username === 'admin.pecs') return toast('No se puede eliminar el Administrador principal.', 'error');
+        if (!confirm(`¿Eliminar al usuario "${username}"?`)) return;
+
+        this.users = this.users.filter(u => u.username !== username);
+        this.saveUsersLocal();
+        this.renderUsersTable();
+        if (db) {
+          try { await db.collection(USERS_COLLECTION).doc(username).delete(); } catch (err) {}
+        }
+        toast('Usuario eliminado.', 'info');
+      },
+
+      renderUsersTable() {
+        const tbody = document.getElementById('users-tbody');
+        if (!tbody) return;
+        tbody.innerHTML = this.users.map(u => `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+            <td class="py-3 px-4 font-bold text-slate-900 dark:text-white">${esc(u.fullName)}</td>
+            <td class="py-3 px-4 font-mono text-xs text-navy-900 dark:text-emerald-300 font-bold">${esc(u.username)}</td>
+            <td class="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300">${esc(u.password)}</td>
+            <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${esc(u.roleLabel)}</span></td>
+            <td class="py-3 px-4 text-right space-x-1 whitespace-nowrap">
+              <button onclick="AuthModule.openPasswordModal('${esc(u.username)}')" class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold inline-flex items-center gap-1 transition" title="Editar nombre o contraseña">
+                <i data-lucide="user-cog" class="w-3.5 h-3.5"></i>
+                <span>Editar</span>
+              </button>
+              ${u.isPrimaryAdmin
+                ? '<span class="text-[11px] text-slate-400 ml-1">Admin Principal</span>'
+                : `<button onclick="AuthModule.deleteUser('${esc(u.username)}')" class="p-1.5 rounded-lg hover:bg-rose-100 text-rose-600 inline-flex items-center" title="Eliminar usuario"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`}
+            </td>
+          </tr>
+        `).join('');
+        lucide.createIcons();
+      }
+    };
+
+    // =========================================================================
+    // 4. MÓDULO DIRECTORIO DE TRABAJADORES AUTOCOMPLETABLE (WorkersDirectoryModule)
+    // =========================================================================
+    const WorkersDirectoryModule = {
+      workers: [],
+
+      init() {
+        try {
+          this.workers = JSON.parse(safeStore.get(WORKERS_STORAGE_KEY) || '[]');
+        } catch (e) {
+          this.workers = [];
+        }
+      },
+
+      saveLocal() {
+        safeStore.set(WORKERS_STORAGE_KEY, JSON.stringify(this.workers));
+      },
+
+      async upsertWorker(workerData, silent = true) {
+        if (!workerData.workerName || !workerData.workerId) return;
+        const cleanId = String(workerData.workerId).trim();
+        const entry = {
+          workerId: cleanId,
+          workerName: String(workerData.workerName).trim(),
+          workerAge: String(workerData.workerAge ?? '').trim(),
+          workerRole: String(workerData.workerRole ?? '').trim(),
+          workerMedications: String(workerData.workerMedications ?? '').trim(),
+          updatedAt: new Date().toISOString()
+        };
+
+        const idx = this.workers.findIndex(w => w.workerId === cleanId || w.workerName.toLowerCase() === entry.workerName.toLowerCase());
+        if (idx >= 0) {
+          this.workers[idx] = { ...this.workers[idx], ...entry };
+        } else {
+          this.workers.unshift(entry);
+        }
+        this.saveLocal();
+        this.renderDirectory();
+
+        if (db) {
+          try {
+            await db.collection(WORKERS_COLLECTION).doc(cleanId).set(entry);
+          } catch (e) {}
+        }
+        if (!silent) toast(`Trabajador ${entry.workerName} guardado en el directorio.`, 'success');
+      },
+
+      async handleManualSubmit(e) {
+        e.preventDefault();
+        const workerName = document.getElementById('dir-worker-name').value.trim();
+        const workerId = document.getElementById('dir-worker-id').value.trim();
+        const workerAge = document.getElementById('dir-worker-age').value.trim();
+        const workerRole = document.getElementById('dir-worker-role').value.trim();
+
+        if (!workerName || !workerId || !workerAge || !workerRole) {
+          return toast('Completa todos los campos del trabajador.', 'error');
+        }
+
+        await this.upsertWorker({ workerName, workerId, workerAge, workerRole }, false);
+        document.getElementById('dir-worker-name').value = '';
+        document.getElementById('dir-worker-id').value = '';
+        document.getElementById('dir-worker-age').value = '';
+        document.getElementById('dir-worker-role').value = '';
+      },
+
+      async deleteWorker(workerId) {
+        if (!confirm('¿Eliminar este trabajador del directorio?')) return;
+        this.workers = this.workers.filter(w => w.workerId !== workerId);
+        this.saveLocal();
+        this.renderDirectory();
+        if (db) {
+          try { await db.collection(WORKERS_COLLECTION).doc(workerId).delete(); } catch (e) {}
+        }
+        toast('Trabajador eliminado del directorio.', 'info');
+      },
+
+      downloadExcelTemplate() {
+        if (!window.XLSX) return toast('Librería Excel no disponible.', 'error');
+        const templateRows = [
+          {
+            'Apellidos_y_Nombres': 'Zambrano Morales Carlos Andrés',
+            'Cedula': '2200145896',
+            'Edad': 34,
+            'Cargo': 'Técnico Electricista'
+          },
+          {
+            'Apellidos_y_Nombres': 'Grefa Shiguango Edwin Patricio',
+            'Cedula': '2200398412',
+            'Edad': 29,
+            'Cargo': 'Operador de Altura / Andamiero'
+          }
+        ];
+        const ws = XLSX.utils.json_to_sheet(templateRows);
+        ws['!cols'] = [{ wch: 36 }, { wch: 16 }, { wch: 10 }, { wch: 30 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Plantilla_Trabajadores');
+        XLSX.writeFile(wb, 'Plantilla_Trabajadores_PECKSAMBIENTE.xlsx');
+        toast('Plantilla Excel descargada. Llénala con tus trabajadores y súbela aquí.', 'success');
+      },
+
+      importFromExcel(event) {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (!window.XLSX) return toast('Librería Excel no disponible.', 'error');
+
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+          try {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: 'array' });
+            const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+            const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+            let importedCount = 0;
+            for (const row of rows) {
+              const normalized = {};
+              Object.keys(row).forEach(k => {
+                normalized[k.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')] = row[k];
+              });
+
+              const name = String(normalized['apellidos_y_nombres'] || normalized['apellidos y nombres'] || normalized['nombre'] || normalized['nombres'] || normalized['trabajador'] || '').trim();
+              const cedula = String(normalized['cedula'] || normalized['ci'] || normalized['identificacion'] || normalized['documento'] || '').trim();
+              const edad = String(normalized['edad'] || '').trim();
+              const cargo = String(normalized['cargo'] || normalized['puesto'] || '').trim();
+
+              if (name && cedula) {
+                await this.upsertWorker({
+                  workerName: name,
+                  workerId: cedula,
+                  workerAge: edad || '30',
+                  workerRole: cargo || 'Operativo'
+                }, true);
+                importedCount++;
+              }
+            }
+
+            if (importedCount > 0) {
+              toast(`¡${importedCount} trabajador(es) cargados y sincronizados correctamente!`, 'success');
+            } else {
+              toast('No se encontraron filas válidas. Usa las columnas: Apellidos_y_Nombres, Cedula, Edad, Cargo.', 'error');
+            }
+          } catch (err) {
+            toast('Error al procesar el archivo Excel: ' + err.message, 'error');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+        event.target.value = '';
+      },
+
+      onNameInput(val) {
+        const dropdown = document.getElementById('worker-autocomplete-dropdown');
+        if (!dropdown) return;
+        const query = (val || '').trim().toLowerCase();
+
+        if (!query || this.workers.length === 0) {
+          dropdown.classList.add('hidden');
+          return;
+        }
+
+        const matches = this.workers.filter(w =>
+          (w.workerName || '').toLowerCase().includes(query) ||
+          (w.workerId || '').toLowerCase().includes(query)
+        ).slice(0, 8);
+
+        if (matches.length === 0) {
+          dropdown.classList.add('hidden');
+          return;
+        }
+
+        dropdown.innerHTML = matches.map(w => `
+          <button type="button" onclick="WorkersDirectoryModule.selectWorker('${esc(w.workerId)}')" class="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 dark:hover:bg-slate-800 transition flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">${esc(w.workerName)}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">CI: ${esc(w.workerId)} • ${esc(w.workerAge)} años • ${esc(w.workerRole)}</p>
+            </div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Seleccionar</span>
+          </button>
+        `).join('');
+        dropdown.classList.remove('hidden');
+      },
+
+      selectWorker(workerId) {
+        const w = this.workers.find(item => item.workerId === workerId);
+        const dropdown = document.getElementById('worker-autocomplete-dropdown');
+        if (dropdown) dropdown.classList.add('hidden');
+        if (!w) return;
+
+        document.getElementById('worker-name').value = w.workerName;
+        document.getElementById('worker-id').value = w.workerId;
+        document.getElementById('worker-age').value = w.workerAge;
+        document.getElementById('worker-role').value = w.workerRole;
+        if (w.workerMedications && document.getElementById('worker-medications')) {
+          document.getElementById('worker-medications').value = w.workerMedications;
+        }
+        toast(`Datos cargados: ${w.workerName}`, 'info');
+      },
+
+      useInNewCertificate(workerId) {
+        openNewForm();
+        setTimeout(() => this.selectWorker(workerId), 50);
+      },
+
+      renderDirectory() {
+        const tbody = document.getElementById('workers-directory-tbody');
+        if (!tbody) return;
+        const q = (document.getElementById('workers-search')?.value || '').toLowerCase().trim();
+        const filtered = this.workers.filter(w =>
+          !q || (w.workerName || '').toLowerCase().includes(q) || (w.workerId || '').toLowerCase().includes(q) || (w.workerRole || '').toLowerCase().includes(q)
+        );
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-xs text-slate-500">Aún no hay trabajadores guardados en el directorio. Agrégalos manualmente arriba o carga la plantilla Excel.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = filtered.map(w => `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+            <td class="py-3 px-4 font-bold text-slate-900 dark:text-white">${esc(w.workerName)}</td>
+            <td class="py-3 px-4 font-mono text-xs">${esc(w.workerId)}</td>
+            <td class="py-3 px-4 text-xs">${esc(w.workerAge)} años</td>
+            <td class="py-3 px-4 text-xs">${esc(w.workerRole)}</td>
+            <td class="py-3 px-4 text-right space-x-1 whitespace-nowrap">
+              <button onclick="WorkersDirectoryModule.useInNewCertificate('${esc(w.workerId)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                Evaluar
+              </button>
+              <button onclick="WorkersDirectoryModule.deleteWorker('${esc(w.workerId)}')" class="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600" title="Eliminar trabajador">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </td>
+          </tr>
+        `).join('');
+        lucide.createIcons();
+      }
+    };
+
+    document.addEventListener('click', (e) => {
+      const dropdown = document.getElementById('worker-autocomplete-dropdown');
+      const input = document.getElementById('worker-name');
+      if (dropdown && input && !dropdown.contains(e.target) && e.target !== input) {
+        dropdown.classList.add('hidden');
+      }
+    });
+
+    // =========================================================================
+    // 5. MÓDULO DE EVALUACIONES MÉDICAS PERSONALIZABLES Y PERSISTENTES
+    // =========================================================================
+    const BASE_PROTOCOLS = {
+      electrico: {
+        title: '⚡ Riesgo Eléctrico (BT / MT / AT)',
+        badge: 'bg-amber-100 text-amber-800',
+        med: [
+          'Electrocardiograma (EKG) — Ritmo sinusal normal',
+          'Valoración Neurológica (Reflejos, equilibrio, sin síncope)',
+          'Agudeza Visual y Test Cromático Ishihara',
+          'Audiometría / Tamizaje Auditivo',
+          'Evaluación Psicosensométrica / Fatiga KSS'
+        ]
+      },
+      alturas: {
+        title: '🏗️ Trabajo en Alturas (≥ 1.80 m)',
+        badge: 'bg-emerald-100 text-emerald-800',
+        vestibular: true,
+        med: [
+          'Agudeza Visual y Estereopsis (Profundidad)',
+          'Tamizaje Psicológico (Sin acrofobia)',
+          'Evaluación Osteomuscular (Peso < 130 kg ANSI)'
+        ]
+      },
+      confinados: {
+        title: '🕳️ Espacios Confinados',
+        badge: 'bg-cyan-100 text-cyan-800',
+        med: [
+          'Espirometría Forzada (Apto para respirador / SCBA)',
+          'Tolerancia Cardiovascular y Estrés Térmico',
+          'Tamizaje Psicológico (Sin claustrofobia)'
+        ]
+      }
+    };
+
+    const ClinicalProtocolsModule = {
+      savedTemplates: {
+        electrico: [...BASE_PROTOCOLS.electrico.med],
+        alturas: [...BASE_PROTOCOLS.alturas.med],
+        confinados: [...BASE_PROTOCOLS.confinados.med]
+      },
+
+      activeItems: {
+        electrico: { med: [...BASE_PROTOCOLS.electrico.med] },
+        alturas: { med: [...BASE_PROTOCOLS.alturas.med] },
+        confinados: { med: [...BASE_PROTOCOLS.confinados.med] }
+      },
+
+      init() {
+        try {
+          const raw = safeStore.get(PROTOCOLS_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            ['electrico', 'alturas', 'confinados'].forEach(k => {
+              if (Array.isArray(parsed[k])) {
+                this.savedTemplates[k] = [...parsed[k]];
+              }
+            });
+          }
+        } catch (e) {}
+        this.resetActiveToTemplates();
+      },
+
+      async persistTemplates() {
+        ['electrico', 'alturas', 'confinados'].forEach(k => {
+          this.savedTemplates[k] = [...this.activeItems[k].med];
+        });
+        safeStore.set(PROTOCOLS_STORAGE_KEY, JSON.stringify(this.savedTemplates));
+
+        if (db) {
+          try {
+            await db.collection(CONFIG_COLLECTION).doc(PROTOCOLS_DOC_ID).set({
+              ...this.savedTemplates,
+              updatedAt: new Date().toISOString()
+            });
+          } catch (e) {}
+        }
+      },
+
+      applyCloudTemplates(cloudData) {
+        if (!cloudData) return;
+        let changed = false;
+        ['electrico', 'alturas', 'confinados'].forEach(k => {
+          if (Array.isArray(cloudData[k])) {
+            this.savedTemplates[k] = [...cloudData[k]];
+            changed = true;
+          }
+        });
+        if (changed) {
+          safeStore.set(PROTOCOLS_STORAGE_KEY, JSON.stringify(this.savedTemplates));
+          const editId = document.getElementById('edit-id')?.value;
+          if (!editId) {
+            const currentVals = this.captureCurrentSelections();
+            this.resetActiveToTemplates();
+            this.render(currentVals);
+          }
+        }
+      },
+
+      resetActiveToTemplates() {
+        Object.keys(BASE_PROTOCOLS).forEach(k => {
+          this.activeItems[k] = {
+            med: [...(this.savedTemplates[k] || BASE_PROTOCOLS[k].med)]
+          };
+        });
+      },
+
+      async restoreDefaults() {
+        if (!confirm('¿Restaurar la lista original de evaluaciones médicas por defecto?')) return;
+        ['electrico', 'alturas', 'confinados'].forEach(k => {
+          this.activeItems[k] = { med: [...BASE_PROTOCOLS[k].med] };
+        });
+        await this.persistTemplates();
+        this.render();
+        toast('Lista base de evaluaciones médicas restaurada.', 'info');
+      },
+
+      getSelectedRisks() {
+        const list = [];
+        if (document.getElementById('chk-electrico')?.checked) list.push('electrico');
+        if (document.getElementById('chk-alturas')?.checked) list.push('alturas');
+        if (document.getElementById('chk-confinados')?.checked) list.push('confinados');
+        return list;
+      },
+
+      captureCurrentSelections() {
+        const current = {};
+        document.querySelectorAll('#dynamic-protocols select[data-item-label]').forEach(sel => {
+          current[sel.dataset.itemLabel] = sel.value;
+        });
+        return current;
+      },
+
+      async addMedicalItem(riskKey) {
+        const input = document.getElementById(`new-med-input-${riskKey}`);
+        if (!input) return;
+        const label = input.value.trim();
+        if (!label) return;
+        const currentVals = this.captureCurrentSelections();
+        if (!this.activeItems[riskKey].med.includes(label)) {
+          this.activeItems[riskKey].med.push(label);
+        }
+        currentVals[`${riskKey}__med__${label}`] = 'APTO';
+        await this.persistTemplates();
+        this.render(currentVals);
+        toast(`Evaluación "${label}" agregada y guardada para futuros certificados.`, 'success');
+      },
+
+      async removeMedicalItem(riskKey, index) {
+        const currentVals = this.captureCurrentSelections();
+        this.activeItems[riskKey].med.splice(index, 1);
+        await this.persistTemplates();
+        this.render(currentVals);
+        toast('Evaluación eliminada y lista actualizada.', 'info');
+      },
+
+      markAllOptimal() {
+        document.querySelectorAll('#dynamic-protocols select').forEach(s => { s.selectedIndex = 0; });
+        toast('Todas las evaluaciones médicas marcadas como APTO.', 'success');
+      },
+
+      render(existingValues = null, existingVestibular = null) {
+        const selected = this.getSelectedRisks();
+        document.getElementById('risks-count-badge').textContent = `${selected.length} seleccionado(s)`;
+        const box = document.getElementById('dynamic-protocols');
+
+        if (!selected.length) {
+          box.innerHTML = '<div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">Seleccione al menos un trabajo de alto riesgo en el Paso 1.</div>';
+          return;
+        }
+
+        box.innerHTML = selected.map(k => {
+          const p = BASE_PROTOCOLS[k];
+          const items = this.activeItems[k];
+          const rVal = existingVestibular?.romberg || 'APTO (Negativo / Normal)';
+          const uVal = existingVestibular?.unterberger || 'APTO (Negativo < 45°)';
+          const uDeg = existingVestibular?.angle ?? 12;
+
+          const vestHtml = p.vestibular ? `
+            <div class="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-3 space-y-2">
+              <span class="text-xs font-extrabold uppercase text-emerald-900 dark:text-emerald-300 block">🧭 Pruebas Vestibulares Específicas (Equilibrio Estático y Dinámico)</span>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Prueba de Romberg (30s)</label>
+                  <select id="vest-romberg" class="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold">
+                    <option value="APTO (Negativo / Normal)" ${rVal.includes('APTO') || rVal.includes('Negativo') ? 'selected' : ''}>APTO (Negativo / Normal)</option>
+                    <option value="NO APTO (Positivo / Alterado)" ${rVal.includes('NO APTO') || rVal.includes('Positivo') ? 'selected' : ''}>NO APTO (Positivo / Alterado)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Unterberger / Fukuda (50 pasos)</label>
+                  <select id="vest-unterberger" class="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold">
+                    <option value="APTO (Negativo < 45°)" ${uVal.includes('APTO') || uVal.includes('Negativo') ? 'selected' : ''}>APTO (Negativo &lt; 45°)</option>
+                    <option value="NO APTO (Positivo > 45°)" ${uVal.includes('NO APTO') || uVal.includes('Positivo') ? 'selected' : ''}>NO APTO (Positivo &gt; 45°)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Rotación (°)</label>
+                  <input id="vest-angle" type="number" value="${esc(uDeg)}" class="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold" />
+                </div>
+              </div>
+            </div>` : '';
+
+          const medHtml = items.med.map((label, idx) => {
+            const key = `${k}__med__${label}`;
+            const val = existingValues?.[key] || 'APTO';
+            return `
+              <div class="flex items-center justify-between gap-2 py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                <span class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 flex-1">${esc(label)}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <select data-risk="${k}" data-cat="med" data-label="${esc(label)}" data-item-label="${esc(key)}" class="px-3 py-1.5 text-xs font-extrabold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white">
+                    <option value="APTO" ${val === 'APTO' || val.includes('Normal') ? 'selected' : ''}>APTO</option>
+                    <option value="NO APTO" ${val === 'NO APTO' || val.includes('Alterado') ? 'selected' : ''}>NO APTO</option>
+                  </select>
+                  <button type="button" onclick="ClinicalProtocolsModule.removeMedicalItem('${k}', ${idx})" class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition" title="Quitar evaluación">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>`;
+          }).join('');
+
+          return `
+            <div class="border border-slate-300 dark:border-slate-700 rounded-2xl overflow-hidden bg-white dark:bg-slate-900">
+              <div class="bg-navy-900 text-white px-4 py-2.5 font-bold text-xs sm:text-sm">${p.title}</div>
+              <div class="p-4">
+                ${vestHtml}
+                <div class="bg-slate-50 dark:bg-slate-800/50 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <h4 class="text-xs font-extrabold uppercase text-navy-900 dark:text-emerald-400 mb-2">Evaluaciones Médicas (Apto / No Apto)</h4>
+                  <div>${medHtml}</div>
+                  <div class="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex gap-2">
+                    <input id="new-med-input-${k}" type="text" placeholder="Agregar nueva evaluación médica (se guardará para futuros certificados)..." class="flex-1 px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg" onkeydown="if(event.key==='Enter'){event.preventDefault();ClinicalProtocolsModule.addMedicalItem('${k}');}" />
+                    <button type="button" onclick="ClinicalProtocolsModule.addMedicalItem('${k}')" class="px-3.5 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shrink-0">
+                      + Agregar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>`;
+        }).join('');
+        lucide.createIcons();
+      }
+    };
+
+    // =========================================================================
+    // 6. SINCRONIZACIÓN FIREBASE (FirebaseSyncModule)
+    // =========================================================================
+    const FirebaseSyncModule = {
+      setStatus(online, text) {
+        const badge = document.getElementById('cloud-status-badge');
+        const dot = document.getElementById('cloud-status-dot');
+        const lbl = document.getElementById('cloud-status-text');
+        badge.className = online
+          ? 'inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 whitespace-nowrap'
+          : 'inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 whitespace-nowrap';
+        dot.className = online ? 'w-2 h-2 rounded-full bg-emerald-400 shrink-0' : 'w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0';
+        lbl.textContent = text;
+      },
+
+      init() {
+        try {
+          const cached = safeStore.get(STORAGE_KEY);
+          if (cached) records = JSON.parse(cached);
+        } catch (e) { records = []; }
+        refreshUI();
+
+        try {
+          if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+          db = firebase.firestore();
+
+          db.collection(COLLECTION).onSnapshot(
+            (snap) => {
+              this.setStatus(true, 'Conectado: aptos-medicos');
+              const list = [];
+              snap.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+              list.sort((a, b) => (b.regNumber || '').localeCompare(a.regNumber || ''));
+              records = list;
+              safeStore.set(STORAGE_KEY, JSON.stringify(records));
+              refreshUI();
+            },
+            (err) => {
+              this.setStatus(false, err.code === 'permission-denied' ? 'Permisos Firestore cerrados' : 'Modo Local');
+            }
+          );
+
+          db.collection(WORKERS_COLLECTION).onSnapshot((snap) => {
+            snap.forEach(doc => {
+              const w = doc.data();
+              if (w && w.workerId) {
+                const idx = WorkersDirectoryModule.workers.findIndex(x => x.workerId === w.workerId);
+                if (idx >= 0) WorkersDirectoryModule.workers[idx] = w;
+                else WorkersDirectoryModule.workers.push(w);
+              }
+            });
+            WorkersDirectoryModule.saveLocal();
+            WorkersDirectoryModule.renderDirectory();
+          }, () => {});
+
+          db.collection(USERS_COLLECTION).onSnapshot((snap) => {
+            const list = [];
+            snap.forEach(doc => list.push(doc.data()));
+            AuthModule.applyCloudUsers(list);
+          }, () => {});
+
+          db.collection(CONFIG_COLLECTION).doc(PROTOCOLS_DOC_ID).onSnapshot((docSnap) => {
+            if (docSnap.exists) {
+              ClinicalProtocolsModule.applyCloudTemplates(docSnap.data());
+            }
+          }, () => {});
+        } catch (e) {
+          this.setStatus(false, 'Modo Local');
+        }
+      },
+
+      async verifyNow() {
+        if (!db) return toast('Firebase no inicializado.', 'error');
+        try {
+          await db.collection('_verificacion').doc('ping').set({ fecha: new Date().toISOString(), app: 'Sistema Documental SSO' });
+          this.setStatus(true, 'Conectado: aptos-medicos');
+          toast('¡Conexión confirmada! Firestore guarda correctamente.', 'success');
+        } catch (err) {
+          this.setStatus(false, 'Error Reglas Firestore');
+          toast('Error Firestore: ' + (err.code || err.message), 'error');
+        }
+      }
+    };
+
+    // =========================================================================
+    // 7. LÓGICA DEL FORMULARIO, VIGENCIA 1 DÍA Y ANTROPOMETRÍA OPCIONAL
+    // =========================================================================
+    function updateExpiryDate() {
+      const issue = document.getElementById('issue-date').value;
+      const validityVal = document.getElementById('validity-months').value;
+      if (!issue) return;
+
+      const d = new Date(issue + 'T00:00:00');
+      if (validityVal === '1_day') {
+        d.setDate(d.getDate() + 1);
+      } else {
+        d.setMonth(d.getMonth() + parseInt(validityVal, 10));
+      }
+      document.getElementById('expiry-date').value = d.toISOString().split('T')[0];
+    }
+
+    function calcIMC() {
+      const wRaw = document.getElementById('v-weight').value.trim();
+      const hRaw = document.getElementById('v-height').value.trim();
+      const badge = document.getElementById('imc-display');
+
+      if (!wRaw || !hRaw) {
+        badge.textContent = 'IMC: Sin calcular (Opcional)';
+        return '';
+      }
+      const w = parseFloat(wRaw);
+      const h = parseFloat(hRaw) / 100;
+      if (w > 0 && h > 0) {
+        const imc = (w / (h * h)).toFixed(1);
+        badge.textContent = `IMC: ${imc} kg/m²`;
+        return imc;
+      }
+      return '';
+    }
+
+    function nextRegCode() {
+      const y = new Date().getFullYear();
+      let max = 0;
+      records.forEach(r => {
+        const m = String(r.regNumber || '').match(/(\d+)$/);
+        if (m && parseInt(m[1], 10) > max) max = parseInt(m[1], 10);
+      });
+      return `PECS-AR-${y}-${String(max + 1).padStart(3, '0')}`;
+    }
+
+    async function saveEvaluation(downloadPdf) {
+      if (AuthModule.currentUser?.role === 'supervisor') {
+        return toast('Tu perfil es de Solo Consulta.', 'error');
+      }
+
+      const risks = ClinicalProtocolsModule.getSelectedRisks();
+      if (!risks.length) return toast('Selecciona al menos un trabajo de alto riesgo.', 'error');
+
+      const workerName = document.getElementById('worker-name').value.trim();
+      const workerId = document.getElementById('worker-id').value.trim();
+      const workerAge = document.getElementById('worker-age').value.trim();
+      const workerRole = document.getElementById('worker-role').value.trim();
+      const workerMedications = document.getElementById('worker-medications').value.trim();
+      const activityToPerform = document.getElementById('activity-to-perform').value.trim();
+
+      if (!workerName || !workerId || !workerAge || !workerRole || !activityToPerform) {
+        return toast('Completa Apellidos/Nombres, Cédula, Edad, Cargo y Actividad a Realizar.', 'error');
+      }
+
+      const checks = {};
+      const customProtocols = {};
+      risks.forEach(rk => {
+        customProtocols[rk] = { med: [] };
+      });
+
+      document.querySelectorAll('#dynamic-protocols select[data-item-label]').forEach(sel => {
+        checks[sel.dataset.itemLabel] = sel.value;
+        const rk = sel.dataset.risk;
+        const lbl = sel.dataset.label;
+        if (rk && lbl && customProtocols[rk]) {
+          customProtocols[rk].med.push({ label: lbl, result: sel.value });
+        }
+      });
+
+      const vestibular = risks.includes('alturas') ? {
+        romberg: document.getElementById('vest-romberg')?.value || 'APTO (Negativo / Normal)',
+        unterberger: document.getElementById('vest-unterberger')?.value || 'APTO (Negativo < 45°)',
+        angle: document.getElementById('vest-angle')?.value || '12'
+      } : null;
+
+      const gluRaw = document.getElementById('v-glu').value.trim();
+      const weightRaw = document.getElementById('v-weight').value.trim();
+      const heightRaw = document.getElementById('v-height').value.trim();
+      const imcVal = calcIMC();
+
+      const editId = document.getElementById('edit-id').value;
+      const id = editId || `CERT-${Date.now()}`;
+      const regNumber = document.getElementById('reg-number').value.trim() || nextRegCode();
+      const validityType = document.getElementById('validity-months').value;
+
+      const cert = {
+        id,
+        companyName: document.getElementById('company-name').value.trim() || 'PECKSAMBIENTE S.A.',
+        regNumber,
+        issueDate: document.getElementById('issue-date').value,
+        expiryDate: document.getElementById('expiry-date').value,
+        validityType,
+        projectArea: document.getElementById('project-area').value.trim(),
+        riskSpec: document.getElementById('risk-spec').value.trim(),
+        workerMedications: workerMedications || 'Ninguno',
+        activityToPerform,
+        workerName,
+        workerId,
+        workerAge,
+        workerRole,
+        risks,
+        vitals: {
+          sys: document.getElementById('v-sys').value,
+          dia: document.getElementById('v-dia').value,
+          hr: document.getElementById('v-hr').value,
+          rpm: document.getElementById('v-rpm').value,
+          spo2: document.getElementById('v-spo2').value,
+          glu: gluRaw,
+          weight: weightRaw,
+          height: heightRaw,
+          imc: imcVal
+        },
+        vestibular,
+        checks,
+        customProtocols,
+        aptitude: document.querySelector('input[name="aptitude"]:checked')?.value || 'APTO',
+        medicalNotes: document.getElementById('medical-notes').value.trim(),
+        ssoOfficer: document.getElementById('sso-officer').value.trim(),
+        doctorName: document.getElementById('doctor-name').value.trim() || 'Dr. Andres Rivero',
+        sigSso: getSignatureData('sig-sso'),
+        sigDoctor: getSignatureData('sig-doctor'),
+        includeSsoInPdf: Boolean(document.getElementById('include-sso-sig')?.checked || getSignatureData('sig-sso')),
+        includeDoctorInPdf: Boolean(document.getElementById('include-doctor-sig')?.checked || getSignatureData('sig-doctor')),
+        createdBy: AuthModule.currentUser ? `${AuthModule.currentUser.fullName} (${AuthModule.currentUser.username})` : 'Sistema',
+        updatedAt: new Date().toISOString()
+      };
+
+      const idx = records.findIndex(r => r.id === cert.id);
+      if (idx >= 0) records[idx] = cert;
+      else records.unshift(cert);
+      safeStore.set(STORAGE_KEY, JSON.stringify(records));
+      refreshUI();
+
+      await WorkersDirectoryModule.upsertWorker({ workerName, workerId, workerAge, workerRole, workerMedications: cert.workerMedications }, true);
+      await ClinicalProtocolsModule.persistTemplates();
+
+      const statusBanner = document.getElementById('save-status-msg');
+      if (db) {
+        try {
+          await db.collection(COLLECTION).doc(cert.id).set(cert);
+          FirebaseSyncModule.setStatus(true, 'Conectado: aptos-medicos');
+          statusBanner.className = 'rounded-xl p-3.5 text-xs font-medium border bg-emerald-50 border-emerald-300 text-emerald-900';
+          statusBanner.innerHTML = `✅ Guardado en <strong>Firebase (aptos-medicos)</strong> y en el Directorio de Trabajadores. Registro: <strong>${esc(cert.regNumber)}</strong>`;
+          statusBanner.classList.remove('hidden');
+        } catch (err) {
+          statusBanner.className = 'rounded-xl p-3.5 text-xs font-medium border bg-rose-50 border-rose-300 text-rose-900';
+          statusBanner.innerHTML = `⚠️ Guardado localmente, pero Firebase devolvió: <strong>${esc(err.code || err.message)}</strong>`;
+          statusBanner.classList.remove('hidden');
+        }
+      }
+
+      toast(`Certificado ${cert.regNumber} guardado.`, 'success');
+      if (downloadPdf) PdfGeneratorModule.generate(cert);
+
+      resetForm();
+      switchTab('dashboard');
+    }
+
+    function editRecord(id) {
+      if (AuthModule.currentUser?.role === 'supervisor') return;
+      const r = records.find(x => x.id === id);
+      if (!r) return;
+
+      document.getElementById('edit-id').value = r.id;
+      document.getElementById('company-name').value = r.companyName || 'PECKSAMBIENTE S.A.';
+      document.getElementById('reg-number').value = r.regNumber;
+      document.getElementById('issue-date').value = r.issueDate;
+      document.getElementById('expiry-date').value = r.expiryDate;
+      document.getElementById('validity-months').value = r.validityType || '12';
+      document.getElementById('project-area').value = r.projectArea || '';
+      document.getElementById('risk-spec').value = r.riskSpec || '';
+      document.getElementById('worker-medications').value = r.workerMedications || '';
+      document.getElementById('activity-to-perform').value = r.activityToPerform || r.evalType || '';
+      document.getElementById('worker-name').value = r.workerName;
+      document.getElementById('worker-id').value = r.workerId;
+      document.getElementById('worker-age').value = r.workerAge;
+      document.getElementById('worker-role').value = r.workerRole;
+
+      if (r.vitals) {
+        document.getElementById('v-sys').value = r.vitals.sys || 118;
+        document.getElementById('v-dia').value = r.vitals.dia || 76;
+        document.getElementById('v-hr').value = r.vitals.hr || 72;
+        document.getElementById('v-rpm').value = r.vitals.rpm || 16;
+        document.getElementById('v-spo2').value = r.vitals.spo2 || 98;
+        document.getElementById('v-glu').value = r.vitals.glu || '';
+        document.getElementById('v-weight').value = r.vitals.weight || '';
+        document.getElementById('v-height').value = r.vitals.height || '';
+        calcIMC();
+      }
+
+      ClinicalProtocolsModule.resetActiveToTemplates();
+      if (r.customProtocols) {
+        Object.keys(r.customProtocols).forEach(rk => {
+          if (ClinicalProtocolsModule.activeItems[rk] && Array.isArray(r.customProtocols[rk].med)) {
+            ClinicalProtocolsModule.activeItems[rk].med = r.customProtocols[rk].med.map(m => m.label);
+          }
+        });
+      }
+
+      document.getElementById('chk-electrico').checked = (r.risks || []).includes('electrico');
+      document.getElementById('chk-alturas').checked = (r.risks || []).includes('alturas');
+      document.getElementById('chk-confinados').checked = (r.risks || []).includes('confinados');
+      ClinicalProtocolsModule.render(r.checks, r.vestibular);
+
+      const radio = document.querySelector(`input[name="aptitude"][value="${r.aptitude}"]`);
+      if (radio) radio.checked = true;
+      document.getElementById('medical-notes').value = r.medicalNotes || '';
+      document.getElementById('sso-officer').value = r.ssoOfficer || '';
+      document.getElementById('doctor-name').value = r.doctorName || 'Dr. Andres Rivero';
+      if (document.getElementById('include-sso-sig')) {
+        document.getElementById('include-sso-sig').checked = Boolean(r.includeSsoInPdf || r.sigSso);
+      }
+      if (document.getElementById('include-doctor-sig')) {
+        document.getElementById('include-doctor-sig').checked = Boolean(r.includeDoctorInPdf || r.sigDoctor);
+      }
+
+      switchTab('form');
+    }
+
+    function resetForm() {
+      document.getElementById('edit-id').value = '';
+      document.getElementById('reg-number').value = nextRegCode();
+      document.getElementById('issue-date').value = new Date().toISOString().split('T')[0];
+      document.getElementById('validity-months').value = '12';
+      updateExpiryDate();
+      document.getElementById('worker-name').value = '';
+      document.getElementById('worker-id').value = '';
+      document.getElementById('worker-age').value = '';
+      document.getElementById('worker-role').value = '';
+      document.getElementById('worker-medications').value = '';
+      document.getElementById('activity-to-perform').value = '';
+      document.getElementById('medical-notes').value = '';
+      document.getElementById('v-rpm').value = '16';
+      document.getElementById('v-glu').value = '';
+      document.getElementById('v-weight').value = '';
+      document.getElementById('v-height').value = '';
+      calcIMC();
+      document.getElementById('doctor-name').value = 'Dr. Andres Rivero';
+      document.getElementById('chk-electrico').checked = true;
+      document.getElementById('chk-alturas').checked = false;
+      document.getElementById('chk-confinados').checked = false;
+      ClinicalProtocolsModule.resetActiveToTemplates();
+      ClinicalProtocolsModule.render();
+      if (document.getElementById('include-sso-sig')) document.getElementById('include-sso-sig').checked = false;
+      if (document.getElementById('include-doctor-sig')) document.getElementById('include-doctor-sig').checked = false;
+      clearCanvas('sig-sso');
+      clearCanvas('sig-doctor');
+    }
+
+    async function deleteRecord(id) {
+      if (AuthModule.currentUser?.role === 'supervisor') return;
+      if (!confirm('¿Eliminar este certificado permanentemente?')) return;
+      records = records.filter(r => r.id !== id);
+      safeStore.set(STORAGE_KEY, JSON.stringify(records));
+      refreshUI();
+      if (db) {
+        try { await db.collection(COLLECTION).doc(id).delete(); } catch (e) {}
+      }
+      toast('Certificado eliminado.', 'info');
+    }
+
+    async function clearAllRecords() {
+      if (AuthModule.currentUser?.role !== 'admin') return toast('Solo el Administrador puede vaciar la base de datos.', 'error');
+      if (!confirm('¿Vaciar TODOS los registros de la base de datos y Firebase?')) return;
+      const ids = records.map(r => r.id);
+      records = [];
+      safeStore.set(STORAGE_KEY, '[]');
+      refreshUI();
+      if (db) {
+        for (const id of ids) {
+          try { await db.collection(COLLECTION).doc(id).delete(); } catch (e) {}
+        }
+      }
+      toast('Base de datos vaciada.', 'success');
+    }
+
+    // =========================================================================
+    // 8. FIRMAS DIGITALES TÁCTILES
+    // =========================================================================
+    function initCanvas(id) {
+      const canvas = document.getElementById(id);
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let drawing = false;
+      sigPads[id] = { canvas, ctx, hasStrokes: false };
+
+      const getPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const t = e.touches ? e.touches[0] : e;
+        return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+      };
+
+      const start = (e) => {
+        e.preventDefault();
+        drawing = true;
+        sigPads[id].hasStrokes = true;
+        if (id === 'sig-sso' && document.getElementById('include-sso-sig')) {
+          document.getElementById('include-sso-sig').checked = true;
+        }
+        if (id === 'sig-doctor' && document.getElementById('include-doctor-sig')) {
+          document.getElementById('include-doctor-sig').checked = true;
+        }
+        const p = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+      };
+      const move = (e) => {
+        if (!drawing) return;
+        e.preventDefault();
+        const p = getPos(e);
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#0b2545';
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      };
+      const end = () => { drawing = false; };
+
+      canvas.addEventListener('mousedown', start);
+      canvas.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', end);
+      canvas.addEventListener('touchstart', start, { passive: false });
+      canvas.addEventListener('touchmove', move, { passive: false });
+      canvas.addEventListener('touchend', end);
+    }
+
+    function resizeCanvas(id) {
+      const pad = sigPads[id];
+      if (!pad) return;
+      const rect = pad.canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      pad.canvas.width = rect.width;
+      pad.canvas.height = rect.height;
+    }
+
+    function clearCanvas(id) {
+      const pad = sigPads[id];
+      if (!pad) return;
+      pad.ctx.clearRect(0, 0, pad.canvas.width, pad.canvas.height);
+      pad.hasStrokes = false;
+    }
+
+    function getSignatureData(id) {
+      const pad = sigPads[id];
+      if (!pad || !pad.hasStrokes) return null;
+      const tmp = document.createElement('canvas');
+      tmp.width = 300;
+      tmp.height = 100;
+      tmp.getContext('2d').drawImage(pad.canvas, 0, 0, 300, 100);
+      return tmp.toDataURL('image/png');
+    }
+
+    // =========================================================================
+    // 9. MÓDULO GENERADOR DE PDF A4 CONDICIONAL (PdfGeneratorModule) Y EXCEL
+    // =========================================================================
+    const PdfGeneratorModule = {
+      buildDynamicTitle(risks) {
+        const list = risks || [];
+        if (list.length === 1) {
+          if (list[0] === 'electrico') return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO CON RIESGO ELÉCTRICO';
+          if (list[0] === 'alturas') return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO EN ALTURAS (≥ 1.80 M)';
+          if (list[0] === 'confinados') return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO EN ESPACIOS CONFINADOS';
+        }
+        const names = list.map(r => {
+          if (r === 'electrico') return 'RIESGO ELÉCTRICO';
+          if (r === 'alturas') return 'TRABAJO EN ALTURAS';
+          if (r === 'confinados') return 'ESPACIOS CONFINADOS';
+          return r.toUpperCase();
+        });
+        return `CERTIFICADO DE APTITUD MÉDICA PARA ${names.join(' Y ')}`;
+      },
+
+      getAptitudeTheme(aptitude) {
+        const apt = String(aptitude || 'APTO').toUpperCase();
+        if (apt === 'APTO') {
+          return {
+            bg: [236, 253, 245],
+            border: [5, 150, 105],
+            badgeBg: [5, 150, 105],
+            titleColor: [6, 78, 59],
+            subtitle: 'HABILITADO SIN RESTRICCIONES MÉDICAS PARA LA EJECUCIÓN DE LA ACTIVIDAD EVALUADA.'
+          };
+        }
+        if (apt === 'APTO CON RESTRICCIONES') {
+          return {
+            bg: [255, 251, 235],
+            border: [217, 119, 6],
+            badgeBg: [217, 119, 6],
+            titleColor: [120, 53, 15],
+            subtitle: 'HABILITADO BAJO EL CUMPLIMIENTO ESTRICTO DE LAS RESTRICCIONES Y RECOMENDACIONES DETALLADAS.'
+          };
+        }
+        if (apt === 'NO APTO TEMPORALMENTE') {
+          return {
+            bg: [255, 247, 237],
+            border: [234, 88, 12],
+            badgeBg: [234, 88, 12],
+            titleColor: [124, 45, 18],
+            subtitle: 'SUSPENDIDO TEMPORALMENTE PARA LA ACTIVIDAD HASTA REEVALUACIÓN O ALTA MÉDICA.'
+          };
+        }
+        return {
+          bg: [255, 241, 242],
+          border: [225, 29, 72],
+          badgeBg: [225, 29, 72],
+          titleColor: [136, 19, 55],
+          subtitle: 'NO HABILITADO — CONTRAINDICACIÓN MÉDICA PARA LA EJECUCIÓN DEL TRABAJO DE ALTO RIESGO.'
+        };
+      },
+
+      generate(idOrObj) {
+        const c = typeof idOrObj === 'object' ? idOrObj : records.find(x => x.id === idOrObj);
+        if (!c) return toast('Certificado no encontrado.', 'error');
+        const jsPDFCtor = window.jspdf?.jsPDF;
+        if (!jsPDFCtor) return toast('Librería PDF no cargada.', 'error');
+
+        const doc = new jsPDFCtor({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const w = doc.internal.pageSize.getWidth();
+        const centerX = w / 2;
+        const m = 14;
+        let y = 14;
+
+        const dynamicCertTitle = this.buildDynamicTitle(c.risks);
+        const titleLines = doc.splitTextToSize(dynamicCertTitle, w - m * 2 - 12);
+        const headerH = titleLines.length > 1 ? 26 : 22;
+
+        // Encabezado Institucional Centrado
+        doc.setFillColor(11, 37, 69);
+        doc.rect(m, y, w - m * 2, headerH, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('PECKSAMBIENTE S.A. — SISTEMA DOCUMENTAL EN SSO', centerX, y + 6.5, { align: 'center' });
+        doc.setFontSize(9);
+        doc.setTextColor(167, 243, 208);
+        doc.text(titleLines, centerX, y + 12, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(226, 232, 240);
+        const validityTag = c.validityType === '1_day' ? ' (Vigencia: 1 Día)' : '';
+        doc.text(`Registro: ${c.regNumber}  |  Emisión: ${c.issueDate}  |  Vence: ${c.expiryDate}${validityTag}`, centerX, y + headerH - 3.5, { align: 'center' });
+        y += headerH + 4;
+
+        // Sección 1: Datos del Trabajador
+        doc.autoTable({
+          startY: y,
+          margin: { left: m, right: m },
+          theme: 'grid',
+          styles: { fontSize: 8.2, cellPadding: 2.3, textColor: [15, 23, 42] },
+          headStyles: { fillColor: [19, 49, 92], textColor: 255, fontStyle: 'bold' },
+          head: [[{ content: '1. DATOS DEL TRABAJADOR Y EVALUACIÓN', colSpan: 4 }]],
+          body: [
+            [
+              { content: 'Trabajador:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 } },
+              { content: c.workerName || '—', styles: { cellWidth: 63 } },
+              { content: 'Cédula / Edad:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 } },
+              { content: `${c.workerId || '—'}  |  ${c.workerAge || '—'} años`, styles: { cellWidth: 63 } }
+            ],
+            [
+              { content: 'Cargo:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+              { content: c.workerRole || '—' },
+              { content: 'Proyecto:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+              { content: c.projectArea || '—' }
+            ],
+            [
+              { content: 'Especificación:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+              { content: c.riskSpec || 'Estándar operativo', colSpan: 3 }
+            ],
+            [
+              { content: 'Medicamentos:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+              { content: c.workerMedications || 'Ninguno', colSpan: 3 }
+            ],
+            [
+              { content: 'Actividad a Realizar:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+              { content: c.activityToPerform || 'No especificada', colSpan: 3 }
+            ]
+          ]
+        });
+        y = doc.lastAutoTable.finalY + 5;
+
+        // Sección 2: Signos Vitales
+        const vitalHeaders = ['Presión Arterial', 'Frec. Cardíaca', 'Frec. Respiratoria', 'Saturación SpO₂'];
+        const vitalValues = [
+          `${c.vitals?.sys || '--'}/${c.vitals?.dia || '--'} mmHg`,
+          `${c.vitals?.hr || '--'} lpm`,
+          `${c.vitals?.rpm || '--'} rpm`,
+          `${c.vitals?.spo2 || '--'} %`
+        ];
+
+        if (c.vitals?.glu && String(c.vitals.glu).trim() !== '') {
+          vitalHeaders.push('Glucemia');
+          vitalValues.push(`${c.vitals.glu} mg/dL`);
+        }
+        if (c.vitals?.weight && String(c.vitals.weight).trim() !== '') {
+          vitalHeaders.push('Peso');
+          vitalValues.push(`${c.vitals.weight} kg`);
+        }
+        if (c.vitals?.height && String(c.vitals.height).trim() !== '') {
+          vitalHeaders.push('Talla');
+          vitalValues.push(`${c.vitals.height} cm`);
+        }
+        if (c.vitals?.imc && String(c.vitals.imc).trim() !== '') {
+          vitalHeaders.push('IMC');
+          vitalValues.push(`${c.vitals.imc} kg/m²`);
+        }
+
+        doc.autoTable({
+          startY: y,
+          margin: { left: m, right: m },
+          theme: 'grid',
+          styles: { fontSize: 8, cellPadding: 2.2, halign: 'center', textColor: [15, 23, 42] },
+          headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+          head: [
+            [{ content: '2. SIGNOS VITALES', colSpan: vitalHeaders.length, styles: { halign: 'left', fillColor: [19, 49, 92] } }],
+            vitalHeaders
+          ],
+          body: [vitalValues]
+        });
+        y = doc.lastAutoTable.finalY + 5;
+
+        // Sección 3: Evaluaciones Médicas Ocupacionales
+        const cleanRiskLabels = {
+          electrico: 'RIESGO ELÉCTRICO (BT / MT / AT)',
+          alturas: 'TRABAJO EN ALTURAS (≥ 1.80 M)',
+          confinados: 'ESPACIOS CONFINADOS'
+        };
+
+        const rows = [];
+        if (c.vestibular) {
+          rows.push([
+            { content: 'EVALUACIÓN VESTIBULAR ESPECÍFICA — TRABAJO EN ALTURAS', colSpan: 2, styles: { fillColor: [240, 253, 250], textColor: [15, 118, 110], fontStyle: 'bold', fontSize: 7.6 } }
+          ]);
+          rows.push(['Prueba de Romberg (Equilibrio Estático 30s)', c.vestibular.romberg]);
+          rows.push(['Prueba de Unterberger / Fukuda (Equilibrio Dinámico)', `${c.vestibular.unterberger} (${c.vestibular.angle}°)`]);
+        }
+
+        if (c.customProtocols) {
+          (c.risks || []).forEach(rk => {
+            const group = c.customProtocols[rk];
+            if (!group || !group.med || group.med.length === 0) return;
+            rows.push([
+              { content: cleanRiskLabels[rk] || rk.toUpperCase(), colSpan: 2, styles: { fillColor: [241, 245, 249], textColor: [11, 37, 69], fontStyle: 'bold', fontSize: 7.6 } }
+            ]);
+            group.med.forEach(item => rows.push([item.label, item.result]));
+          });
+        } else {
+          Object.entries(c.checks || {}).forEach(([k, v]) => {
+            if (k.includes('__sst__')) return;
+            const cleanLabel = k.includes('__') ? k.split('__').pop() : k;
+            rows.push([cleanLabel, v]);
+          });
+        }
+
+        doc.autoTable({
+          startY: y,
+          margin: { left: m, right: m },
+          theme: 'grid',
+          styles: { fontSize: 7.9, cellPadding: 2.3, lineColor: [203, 213, 225], lineWidth: 0.25, overflow: 'linebreak', valign: 'middle' },
+          headStyles: { fillColor: [11, 37, 69], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+          head: [[
+            { content: '3. EVALUACIONES MÉDICAS OCUPACIONALES' },
+            { content: 'CALIFICACIÓN', styles: { halign: 'center' } }
+          ]],
+          columnStyles: {
+            0: { cellWidth: 146, textColor: [15, 23, 42] },
+            1: { cellWidth: 36, halign: 'center', fontStyle: 'bold' }
+          },
+          didParseCell: function (data) {
+            if (data.section === 'body' && data.column.index === 1 && typeof data.cell.raw === 'string') {
+              const val = data.cell.raw.toUpperCase();
+              if (val.includes('NO APTO') || val.includes('POSITIVO')) {
+                data.cell.styles.textColor = [185, 28, 28];
+                data.cell.styles.fillColor = [254, 242, 242];
+              } else if (val.includes('APTO')) {
+                data.cell.styles.textColor = [6, 95, 70];
+                data.cell.styles.fillColor = [236, 253, 245];
+              }
+            }
+          },
+          body: rows
+        });
+        y = doc.lastAutoTable.finalY + 5;
+
+        if (y > 218) { doc.addPage(); y = 16; }
+
+        // Sección 4: Concepto de Aptitud Médica
+        const aptTheme = this.getAptitudeTheme(c.aptitude);
+        const recText = (c.medicalNotes && c.medicalNotes.trim())
+          ? c.medicalNotes.trim()
+          : 'Sin restricciones adicionales. Mantener vigilancia médica periódica y controles preventivos de salud ocupacional.';
+
+        doc.autoTable({
+          startY: y,
+          margin: { left: m, right: m },
+          theme: 'grid',
+          styles: { fontSize: 8.2, cellPadding: 2.8, lineColor: aptTheme.border, lineWidth: 0.35 },
+          headStyles: { fillColor: [19, 49, 92], textColor: 255, fontStyle: 'bold', halign: 'left' },
+          head: [[{ content: '4. CONCEPTO DE APTITUD MÉDICA OCUPACIONAL', colSpan: 2 }]],
+          body: [
+            [
+              {
+                content: `DICTAMEN:\n${String(c.aptitude || 'APTO').toUpperCase()}`,
+                styles: {
+                  fillColor: aptTheme.badgeBg,
+                  textColor: [255, 255, 255],
+                  fontStyle: 'bold',
+                  fontSize: 9,
+                  halign: 'center',
+                  valign: 'middle',
+                  cellWidth: 56
+                }
+              },
+              {
+                content: `${aptTheme.subtitle}\n\nRecomendaciones / Restricciones: ${recText}`,
+                styles: {
+                  fillColor: aptTheme.bg,
+                  textColor: aptTheme.titleColor,
+                  fontSize: 7.9,
+                  valign: 'middle'
+                }
+              }
+            ]
+          ]
+        });
+        y = doc.lastAutoTable.finalY + 6;
+
+        // Firmas condicionales
+        const showSso = Boolean(c.sigSso || c.includeSsoInPdf);
+        const showDoctor = Boolean(c.sigDoctor || c.includeDoctorInPdf);
+
+        if (showSso && showDoctor) {
+          const boxW = (w - m * 2 - 6) / 2;
+          doc.setDrawColor(203, 213, 225);
+          doc.rect(m, y, boxW, 28);
+          doc.rect(m + boxW + 6, y, boxW, 28);
+          if (c.sigSso) { try { doc.addImage(c.sigSso, 'PNG', m + 15, y + 2, 42, 14); } catch (e) {} }
+          if (c.sigDoctor) { try { doc.addImage(c.sigDoctor, 'PNG', m + boxW + 21, y + 2, 42, 14); } catch (e) {} }
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8);
+          doc.setTextColor(11, 37, 69);
+          doc.text(c.ssoOfficer || 'Evaluador SSO', m + boxW / 2, y + 21, { align: 'center' });
+          doc.text(c.doctorName || 'Dr. Andres Rivero', m + boxW + 6 + boxW / 2, y + 21, { align: 'center' });
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7);
+          doc.text('Atención Prehospitalaria / SSO', m + boxW / 2, y + 25.5, { align: 'center' });
+          doc.text('Médico Ocupacional Aprobador', m + boxW + 6 + boxW / 2, y + 25.5, { align: 'center' });
+        } else if (showSso || showDoctor) {
+          const singleW = 88;
+          const startX = (w - singleW) / 2;
+          doc.setDrawColor(203, 213, 225);
+          doc.rect(startX, y, singleW, 28);
+          if (showSso) {
+            if (c.sigSso) { try { doc.addImage(c.sigSso, 'PNG', startX + 23, y + 2, 42, 14); } catch (e) {} }
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(11, 37, 69);
+            doc.text(c.ssoOfficer || 'Evaluador SSO', startX + singleW / 2, y + 21, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.text('Atención Prehospitalaria / SSO', startX + singleW / 2, y + 25.5, { align: 'center' });
+          } else {
+            if (c.sigDoctor) { try { doc.addImage(c.sigDoctor, 'PNG', startX + 23, y + 2, 42, 14); } catch (e) {} }
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(11, 37, 69);
+            doc.text(c.doctorName || 'Dr. Andres Rivero', startX + singleW / 2, y + 21, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.text('Médico Ocupacional Aprobador', startX + singleW / 2, y + 25.5, { align: 'center' });
+          }
+        }
+
+        const blob = doc.output('blob');
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Certificado_${c.regNumber}_${c.workerName.replace(/\s+/g, '_')}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        toast(`PDF ${c.regNumber} descargado.`, 'success');
+      }
+    };
+
+    function exportExcel() {
+      if (!records.length) return toast('No hay registros para exportar.', 'info');
+      const data = records.map(r => ({
+        Registro: r.regNumber,
+        Emision: r.issueDate,
+        Vencimiento: r.expiryDate,
+        Trabajador: r.workerName,
+        Cedula: r.workerId,
+        Edad: r.workerAge,
+        Cargo: r.workerRole,
+        Medicamentos: r.workerMedications || 'Ninguno',
+        Actividad_A_Realizar: r.activityToPerform || '',
+        Riesgos: (r.risks || []).join(', '),
+        Aptitud: r.aptitude,
+        PA: `${r.vitals?.sys}/${r.vitals?.dia}`,
+        FC_lpm: r.vitals?.hr || '',
+        FR_rpm: r.vitals?.rpm || '',
+        SpO2: r.vitals?.spo2 || '',
+        Glucemia_Opcional: r.vitals?.glu || '',
+        Peso_Opcional: r.vitals?.weight || '',
+        Talla_Opcional: r.vitals?.height || '',
+        IMC_Opcional: r.vitals?.imc || '',
+        Medico: r.doctorName,
+        Registrado_Por: r.createdBy || ''
+      }));
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Certificados_SSO');
+      XLSX.writeFile(wb, `Sistema_SSO_PECKSAMBIENTE_${new Date().toISOString().split('T')[0]}.xlsx`);
+      toast('Excel exportado correctamente.', 'success');
+    }
+
+    // =========================================================================
+    // 10. UI, VISTA PREVIA, KPIS Y GRÁFICOS
+    // =========================================================================
+    function daysLeft(exp) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      return Math.round((new Date(exp + 'T00:00:00') - today) / 86400000);
+    }
+
+    function validityPill(exp) {
+      const d = daysLeft(exp);
+      if (d < 0) return `<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">Vencido</span>`;
+      if (d <= 30) return `<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Por vencer (${d}d)</span>`;
+      return `<span class="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">Vigente (${d}d)</span>`;
+    }
+
+    function switchTab(t) {
+      ['dashboard', 'form', 'workers', 'records', 'users'].forEach(name => {
+        const viewEl = document.getElementById(`view-${name}`);
+        const tabEl = document.getElementById(`tab-${name}`);
+        if (viewEl) viewEl.classList.toggle('hidden', name !== t);
+        if (tabEl) {
+          tabEl.className = name === t
+            ? 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white text-navy-900 flex items-center gap-2 whitespace-nowrap'
+            : (name === 'users' && AuthModule.currentUser?.role !== 'admin')
+              ? 'hidden'
+              : 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10 flex items-center gap-2 whitespace-nowrap';
+        }
+      });
+      if (t === 'form') {
+        setTimeout(() => { resizeCanvas('sig-sso'); resizeCanvas('sig-doctor'); }, 50);
+      }
+      if (t === 'dashboard') renderCharts();
+      if (t === 'workers') WorkersDirectoryModule.renderDirectory();
+      if (t === 'users') AuthModule.renderUsersTable();
+      lucide.createIcons();
+    }
+
+    function openNewForm() {
+      if (AuthModule.currentUser?.role === 'supervisor') {
+        return toast('Tu usuario tiene permisos de Solo Consulta.', 'info');
+      }
+      resetForm();
+      switchTab('form');
+    }
+
+    function openPreview(id) {
+      const c = records.find(x => x.id === id);
+      if (!c) return;
+      document.getElementById('preview-sub').textContent = `${c.regNumber} • Vigencia: ${c.issueDate} al ${c.expiryDate}`;
+      document.getElementById('preview-content').innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+          <div><span class="text-xs text-slate-500">Trabajador:</span><p class="font-bold text-slate-900 dark:text-white">${esc(c.workerName)}</p></div>
+          <div><span class="text-xs text-slate-500">Cédula / Edad / Cargo:</span><p class="font-semibold">${esc(c.workerId)} • ${esc(c.workerAge)} años • ${esc(c.workerRole)}</p></div>
+          <div class="sm:col-span-2"><span class="text-xs text-slate-500">Medicamentos:</span><p class="font-semibold text-slate-800 dark:text-slate-200">${esc(c.workerMedications || 'Ninguno')}</p></div>
+          <div class="sm:col-span-2"><span class="text-xs text-slate-500">Actividad a Realizar:</span><p class="font-bold text-navy-900 dark:text-emerald-300">${esc(c.activityToPerform || 'No especificada')}</p></div>
+          <div><span class="text-xs text-slate-500">Dictamen Médico:</span><p class="font-extrabold text-emerald-700 dark:text-emerald-400">${esc(c.aptitude)}</p></div>
+          <div><span class="text-xs text-slate-500">Signos Vitales:</span><p class="font-semibold">PA ${c.vitals?.sys}/${c.vitals?.dia} • FC ${c.vitals?.hr} • FR ${c.vitals?.rpm || '--'} rpm • SpO₂ ${c.vitals?.spo2}%</p></div>
+        </div>
+        <p class="text-xs text-slate-600 dark:text-slate-300"><strong>Recomendaciones:</strong> ${esc(c.medicalNotes || 'Sin restricciones adicionales.')}</p>
+        <p class="text-xs text-slate-500"><strong>Médico Ocupacional Aprobador:</strong> ${esc(c.doctorName || 'Dr. Andres Rivero')}</p>
+      `;
+      document.getElementById('preview-btn-pdf').onclick = () => PdfGeneratorModule.generate(c);
+      const modal = document.getElementById('preview-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closePreview() {
+      const modal = document.getElementById('preview-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function refreshUI() {
+      document.getElementById('header-count').textContent = records.length;
+      let el = 0, al = 0, cf = 0, aptos = 0, rest = 0, exp = 0;
+
+      records.forEach(r => {
+        if ((r.risks || []).includes('electrico')) el++;
+        if ((r.risks || []).includes('alturas')) al++;
+        if ((r.risks || []).includes('confinados')) cf++;
+        const d = daysLeft(r.expiryDate);
+        if (d <= 30) exp++;
+        if (r.aptitude === 'APTO' && d >= 0) aptos++;
+        if (r.aptitude !== 'APTO') rest++;
+      });
+
+      document.getElementById('kpi-total').textContent = records.length;
+      document.getElementById('kpi-risks').textContent = `⚡ ${el} Eléctrico • 🏗️ ${al} Alturas • 🕳️ ${cf} Confinados`;
+      document.getElementById('kpi-aptos').textContent = aptos;
+      document.getElementById('kpi-aptos-pct').textContent = records.length ? `(${Math.round((aptos / records.length) * 100)}%)` : '(0%)';
+      document.getElementById('kpi-restricted').textContent = rest;
+      document.getElementById('kpi-restricted-sub').textContent = `${rest} requieren control o restricción`;
+      document.getElementById('kpi-expiring').textContent = exp;
+      document.getElementById('kpi-expiring-sub').textContent = `${exp} próximos a vencer o vencidos`;
+
+      const canEdit = AuthModule.currentUser?.role !== 'supervisor';
+      const recentBody = document.getElementById('recent-tbody');
+      recentBody.innerHTML = records.slice(0, 5).map(r => `
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+          <td class="py-3 px-4 font-bold text-navy-900 dark:text-emerald-300">${esc(r.regNumber)}</td>
+          <td class="py-3 px-4">
+            <div class="font-bold text-slate-900 dark:text-white">${esc(r.workerName)}</div>
+            <div class="text-xs text-slate-500 dark:text-slate-400">${esc(r.activityToPerform || r.workerRole)}</div>
+          </td>
+          <td class="py-3 px-4 text-xs font-semibold">${(r.risks || []).map(x => BASE_PROTOCOLS[x]?.title.split(' ')[0] || x).join(' ')}</td>
+          <td class="py-3 px-4 text-xs font-extrabold">${esc(r.aptitude)}</td>
+          <td class="py-3 px-4">${validityPill(r.expiryDate)}</td>
+          <td class="py-3 px-4 text-right space-x-1">
+            <button onclick="openPreview('${r.id}')" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700" title="Ver"><i data-lucide="eye" class="w-4 h-4"></i></button>
+            <button onclick="PdfGeneratorModule.generate('${r.id}')" class="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400" title="PDF"><i data-lucide="file-down" class="w-4 h-4"></i></button>
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="py-6 text-center text-xs text-slate-500">Sin evaluaciones aún. Haz clic en "Nueva Evaluación".</td></tr>';
+
+      renderTable(canEdit);
+      renderCharts();
+      lucide.createIcons();
+    }
+
+    function renderTable(canEdit = AuthModule.currentUser?.role !== 'supervisor') {
+      const q = (document.getElementById('search-box')?.value || '').toLowerCase().trim();
+      const rf = document.getElementById('filter-risk')?.value || 'ALL';
+      const filtered = records.filter(r => {
+        const matchQ = !q ||
+          (r.workerName || '').toLowerCase().includes(q) ||
+          (r.workerId || '').toLowerCase().includes(q) ||
+          (r.regNumber || '').toLowerCase().includes(q) ||
+          (r.activityToPerform || '').toLowerCase().includes(q);
+        const matchR = rf === 'ALL' || (r.risks || []).includes(rf);
+        return matchQ && matchR;
+      });
+
+      const tbody = document.getElementById('records-tbody');
+      tbody.innerHTML = filtered.map(r => `
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+          <td class="py-3 px-4">
+            <div class="font-bold text-slate-900 dark:text-white">${esc(r.workerName)}</div>
+            <div class="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">${esc(r.regNumber)} • ${esc(r.workerRole)}</div>
+          </td>
+          <td class="py-3 px-4 font-mono text-xs">${esc(r.workerId)}</td>
+          <td class="py-3 px-4 text-xs">
+            <div class="font-semibold text-slate-800 dark:text-slate-200">${esc(r.activityToPerform || '—')}</div>
+            <div class="text-[11px] text-slate-500">${(r.risks || []).join(', ')}</div>
+          </td>
+          <td class="py-3 px-4 text-xs font-extrabold">${esc(r.aptitude)}</td>
+          <td class="py-3 px-4">${validityPill(r.expiryDate)}</td>
+          <td class="py-3 px-4 text-right space-x-1 whitespace-nowrap">
+            <button onclick="openPreview('${r.id}')" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700" title="Ver"><i data-lucide="eye" class="w-4 h-4"></i></button>
+            <button onclick="PdfGeneratorModule.generate('${r.id}')" class="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400" title="PDF"><i data-lucide="file-down" class="w-4 h-4"></i></button>
+            ${canEdit ? `
+              <button onclick="editRecord('${r.id}')" class="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400" title="Editar"><i data-lucide="edit-2" class="w-4 h-4"></i></button>
+              <button onclick="deleteRecord('${r.id}')" class="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            ` : ''}
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="py-8 text-center text-xs text-slate-500">No se encontraron registros.</td></tr>';
+      lucide.createIcons();
+    }
+
+    function renderCharts() {
+      if (!window.Chart) return;
+      const c1 = document.getElementById('chart-risks');
+      const c2 = document.getElementById('chart-aptitude');
+      if (!c1 || !c2) return;
+
+      const textColor = ThemeModule.isDark ? '#cbd5e1' : '#334155';
+      const gridColor = ThemeModule.isDark ? 'rgba(148, 163, 184, 0.15)' : 'rgba(203, 213, 225, 0.5)';
+
+      let el = 0, al = 0, cf = 0, apto = 0, rest = 0, noap = 0;
+      records.forEach(r => {
+        if ((r.risks || []).includes('electrico')) el++;
+        if ((r.risks || []).includes('alturas')) al++;
+        if ((r.risks || []).includes('confinados')) cf++;
+        if (r.aptitude === 'APTO') apto++;
+        else if (r.aptitude === 'APTO CON RESTRICCIONES') rest++;
+        else noap++;
+      });
+
+      if (chartRisks) chartRisks.destroy();
+      chartRisks = new Chart(c1, {
+        type: 'bar',
+        data: {
+          labels: ['⚡ Eléctrico', '🏗️ Alturas', '🕳️ Confinados'],
+          datasets: [{ data: [el, al, cf], backgroundColor: ['#f59e0b', '#10b981', '#06b6d4'], borderRadius: 8 }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: textColor }, grid: { color: gridColor } },
+            y: { beginAtZero: true, ticks: { precision: 0, color: textColor }, grid: { color: gridColor } }
+          }
+        }
+      });
+
+      if (chartApt) chartApt.destroy();
+      chartApt = new Chart(c2, {
+        type: 'doughnut',
+        data: {
+          labels: ['Apto', 'Con Restricciones', 'No Apto / Temp.'],
+          datasets: [{ data: [apto, rest, noap], backgroundColor: ['#10b981', '#f59e0b', '#e11d48'] }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'bottom', labels: { color: textColor } } }
+        }
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      ThemeModule.init();
+      WorkersDirectoryModule.init();
+      ClinicalProtocolsModule.init();
+      initCanvas('sig-sso');
+      initCanvas('sig-doctor');
+      resetForm();
+      FirebaseSyncModule.init();
+      AuthModule.restoreSession();
+      lucide.createIcons();
+    });
+  </script>
+</body>
+</html>

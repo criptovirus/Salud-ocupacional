@@ -1,0 +1,114 @@
+import { Download, X } from 'lucide-react';
+import type { CertificateRecord } from '../types/sso';
+
+interface CertificatePreviewModalProps {
+  cert: CertificateRecord | null;
+  onClose: () => void;
+  onDownloadPdf: (cert: CertificateRecord) => void;
+}
+
+export function CertificatePreviewModal({
+  cert,
+  onClose,
+  onDownloadPdf,
+}: CertificatePreviewModalProps) {
+  if (!cert) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 dark:border-slate-700 overflow-hidden my-auto">
+        <div className="bg-navy-900 text-white px-5 py-3.5 flex items-center justify-between">
+          <div>
+            <h3 className="font-bold text-sm sm:text-base">
+              Certificado de Aptitud Médica — {cert.companyName || 'PECKSAMBIENTE S.A.'}
+            </h3>
+            <p className="text-xs text-slate-300 tabular-nums">
+              {cert.regNumber} · Vigencia: {cert.issueDate} al {cert.expiryDate}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+            aria-label="Cerrar vista previa"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-3 text-sm max-h-[75vh] overflow-y-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Trabajador:</span>
+              <p className="font-bold text-slate-900 dark:text-white">{cert.workerName}</p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Cédula / Edad / Cargo:
+              </span>
+              <p className="font-semibold tabular-nums">
+                {cert.workerId} · {cert.workerAge} años · {cert.workerRole}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Medicamentos:</span>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                {cert.workerMedications || 'Ninguno'}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Actividad a Realizar:
+              </span>
+              <p className="font-bold text-navy-900 dark:text-emerald-300">
+                {cert.activityToPerform || 'No especificada'}
+              </p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Dictamen Médico:
+              </span>
+              <p className="font-extrabold text-emerald-700 dark:text-emerald-400">
+                {cert.aptitude}
+              </p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Signos Vitales:</span>
+              <p className="font-semibold tabular-nums">
+                PA {cert.vitals?.sys}/{cert.vitals?.dia} · FC {cert.vitals?.hr} · FR{' '}
+                {cert.vitals?.rpm || '--'} rpm · SpO₂ {cert.vitals?.spo2}%
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            <strong>Recomendaciones:</strong>{' '}
+            {cert.medicalNotes || 'Sin restricciones adicionales.'}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            <strong>Médico Ocupacional Aprobador:</strong>{' '}
+            {cert.doctorName || 'Dr. Andres Rivero'}
+          </p>
+        </div>
+
+        <div className="bg-slate-50 dark:bg-slate-800 px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            Cerrar
+          </button>
+          <button
+            type="button"
+            onClick={() => onDownloadPdf(cert)}
+            className="px-4 py-2 rounded-xl text-xs font-bold bg-navy-900 hover:bg-navy-800 text-white flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-emerald-400" />
+            <span>Descargar PDF A4</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

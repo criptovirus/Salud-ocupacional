@@ -1,0 +1,6 @@
+{
+  "name": "Sistema Documental en SSO — PECKSAMBIENTE S.A.",
+  "description": "Plataforma integral de Salud Ocupacional, Certificados Médicos de Alto Riesgo y Matriz de Morbilidad e Inmunizaciones PECS-SSA-MD-19.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

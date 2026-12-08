@@ -1,0 +1,2690 @@
+<!DOCTYPE html>
+<html lang="es" class="">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PECS-SSA-MD-19 | Dashboard Morbilidad e Inmunizaciones</title>
+
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#2563eb',
+              600: '#1d4ed8',
+              700: '#1e40af',
+              900: '#1e3a8a',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- SheetJS (xlsx.full.min.js) via CDN -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+  <!-- jsPDF & jsPDF-AutoTable via CDN for Statistical PDF Report -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+
+  <style>
+    /* Custom subtle scrollbar for wide TSV/data previews */
+    .custom-scroll::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(148, 163, 184, 0.12);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(71, 85, 105, 0.7);
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200 antialiased">
+  <!-- Top Navigation & Status Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
+          BG
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              Matriz Registro de Morbilidad e Inmunizaciones
+            </h1>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
+              PECS-SSA-MD-19
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
+            PECKSAMBIENTE S.A. · Carga Rápida (59 Columnas A–BG) para Copiar y Pegar en Excel
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+        <!-- Active Year & Month Selector -->
+        <div class="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 px-2.5 py-1.5">
+          <label for="yearSelect" class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Año
+          </label>
+          <select
+            id="yearSelect"
+            aria-label="Seleccionar año"
+            class="bg-transparent text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+          >
+            <option value="2025">2025</option>
+            <option value="2026" selected>2026</option>
+            <option value="2027">2027</option>
+            <option value="2028">2028</option>
+          </select>
+
+          <span class="h-4 w-px bg-slate-300 dark:border-slate-700 mx-0.5"></span>
+
+          <label for="monthSelect" class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Mes
+          </label>
+          <select
+            id="monthSelect"
+            aria-label="Seleccionar mes activo"
+            class="bg-transparent text-xs sm:text-sm font-bold text-blue-600 dark:text-blue-400 focus:outline-none cursor-pointer"
+          ></select>
+        </div>
+
+        <span id="saveStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
+          <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+          Guardado por mes
+        </span>
+
+        <button
+          id="copyAllHeaderBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white shadow-sm transition cursor-pointer"
+          title="Copiar todo el mes activo en formato TSV (59 columnas) para pegar en Excel"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+          </svg>
+          <span id="copyMonthHeaderLabel">Copiar Mes (Excel)</span>
+        </button>
+
+        <button
+          id="themeToggleBtn"
+          type="button"
+          aria-label="Alternar modo claro u oscuro"
+          class="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+          title="Cambiar tema claro/oscuro"
+        >
+          <!-- Sun icon (shown in dark mode) -->
+          <svg id="sunIcon" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          <!-- Moon icon (shown in light mode) -->
+          <svg id="moonIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Monthly Strip & Quick Month Switcher -->
+    <section aria-label="Resumen mensual" class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="activePeriodTitle" class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+            Periodo Activo: Enero 2026
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Almacenamiento independiente por mes (<code class="font-mono">YYYY-MM</code>). Cambia de mes para revisar, copiar o exportar su matriz.
+          </p>
+        </div>
+        <span id="yearTotalBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+          Total año: 0 registros
+        </span>
+      </div>
+
+      <div id="monthTabsBar" class="flex items-center gap-1.5 overflow-x-auto custom-scroll pb-1"></div>
+    </section>
+
+    <!-- Excel Paste Instruction Banner -->
+    <div class="rounded-2xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-start gap-3">
+        <div class="mt-0.5 h-7 w-7 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 font-bold text-sm">
+          !
+        </div>
+        <div class="text-xs sm:text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
+          <span class="font-bold">Instrucción de Pegado en Excel:</span> Al copiar una fila o todo el lote en formato TSV (<code class="px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/80 font-mono text-xs">\t</code>), haz clic en la primera celda libre de la columna <span class="font-bold underline">A</span> (por ejemplo, <code class="font-mono font-semibold">A6</code> en adelante, <span class="font-semibold">antes</span> de la fila de totales) y presiona <kbd class="px-1.5 py-0.5 rounded border border-amber-400/70 bg-white dark:bg-slate-900 font-mono text-xs">Ctrl + V</kbd> (o <kbd class="px-1.5 py-0.5 rounded border border-amber-400/70 bg-white dark:bg-slate-900 font-mono text-xs">Cmd + V</kbd>). Todas las celdas de texto se limpian automáticamente sin saltos de línea ni tabulaciones internas.
+        </div>
+      </div>
+      <div class="text-xs font-semibold text-amber-800 dark:text-amber-300 shrink-0">
+        59 Columnas · A → BG
+      </div>
+    </div>
+
+    <!-- Top KPI Cards -->
+    <section aria-label="Indicadores clave" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Registros del Mes</p>
+        <p id="kpiTotal" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">0</p>
+        <p id="kpiMonthSub" class="mt-1 text-xs text-slate-500 dark:text-slate-400">Enero 2026 · A–BG</p>
+      </div>
+
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <p class="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">Consultas / Subsec. / Urg.</p>
+        <p id="kpiConsultas" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">0</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">AA Consulta · AB Subsec. · AC Urg.</p>
+      </div>
+
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <p class="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Exámenes / Otros</p>
+        <p id="kpiExamenes" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">0</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">AD–AG Exámenes · AH Otros</p>
+      </div>
+
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <p class="text-xs font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">Enfermedades / Accidentes</p>
+        <p id="kpiEventos" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">0</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">AJ–AK Enf. · AM–AN Acc./Inc.</p>
+      </div>
+
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <p class="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">Días de Reposo (AL + AO)</p>
+        <p id="kpiReposo" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">0</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Jornadas perdidas acumuladas</p>
+      </div>
+    </section>
+
+    <!-- Entry Form -->
+    <form id="recordForm" class="space-y-6" novalidate>
+      <!-- Form Mode Banner when Editing -->
+      <div id="editingBanner" class="hidden rounded-2xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 px-4 py-3 flex items-center justify-between gap-3">
+        <div class="text-sm font-semibold text-blue-900 dark:text-blue-200">
+          Editando registro existente — al guardar se actualizará la fila en la tabla.
+        </div>
+        <button
+          id="cancelEditBtn"
+          type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-slate-700 transition cursor-pointer"
+        >
+          Cancelar edición
+        </button>
+      </div>
+
+      <!-- Card 1: Datos Generales & Trabajador -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 dark:text-white">1. Datos Generales y del Trabajador</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Columnas A–B (Fecha/Hora) y O–V (Trabajador, Sexo y Grupo de Edad)</p>
+          </div>
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+            <input id="keepDateCheckbox" type="checkbox" checked class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+            Conservar FECHA al limpiar formulario
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- Col A: FECHA -->
+          <div>
+            <label for="fechaInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              A · FECHA <span class="text-rose-500">*</span>
+            </label>
+            <input
+              id="fechaInput"
+              type="date"
+              required
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- Col B: HORA DE ATENCION -->
+          <div>
+            <label for="horaInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              B · HORA DE ATENCIÓN <span class="text-rose-500">*</span>
+            </label>
+            <div class="flex gap-2">
+              <input
+                id="horaInput"
+                type="time"
+                required
+                class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                id="nowTimeBtn"
+                type="button"
+                class="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer shrink-0"
+                title="Establecer hora actual"
+              >
+                Ahora
+              </button>
+            </div>
+          </div>
+
+          <!-- Col O: NOMBRES Y APELLIDOS -->
+          <div class="sm:col-span-2">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label for="nombresInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                O · NOMBRES Y APELLIDOS <span class="text-rose-500">*</span>
+              </label>
+              <span id="workersDirBadge" class="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                Directorio: 0 trabajadores guardados
+              </span>
+            </div>
+            <input
+              id="nombresInput"
+              type="text"
+              list="workersDatalist"
+              autocomplete="off"
+              required
+              placeholder="EJ. PÉREZ LÓPEZ JUAN CARLOS (Escribe para autocompletar)"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm uppercase text-slate-900 dark:text-white placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <datalist id="workersDatalist"></datalist>
+          </div>
+
+          <!-- Col P: CARGO -->
+          <div class="sm:col-span-2">
+            <label for="cargoInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              P · CARGO
+            </label>
+            <input
+              id="cargoInput"
+              type="text"
+              placeholder="Ej. Operador de Planta, Guardia, Técnico..."
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- Col Q: EDAD -->
+          <div>
+            <label for="edadInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              Q · EDAD (AÑOS)
+            </label>
+            <input
+              id="edadInput"
+              type="number"
+              min="1"
+              max="120"
+              step="1"
+              placeholder="Ej. 32"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- Cols R-S: SEXO -->
+          <div>
+            <span class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              R–S · SEXO
+            </span>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-sexo="M"
+                class="sexo-btn py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-blue-400"
+              >
+                R · M (Masc.)
+              </button>
+              <button
+                type="button"
+                data-sexo="F"
+                class="sexo-btn py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-blue-400"
+              >
+                S · F (Fem.)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cols T-V: GRUPO DE EDAD -->
+        <div class="pt-1">
+          <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <span class="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+              T–V · GRUPO DE EDAD (Auto-calculado por Edad · Editable si se requiere)
+            </span>
+            <button
+              id="recalcAgeGroupBtn"
+              type="button"
+              class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              Re-sincronizar con Edad
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer hover:border-blue-400 transition">
+              <input id="ageGroup_T" type="checkbox" class="age-group-cb rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+              <span class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
+                <strong class="font-mono text-blue-600 dark:text-blue-400">T</strong> · 18 - 40 AÑOS
+              </span>
+            </label>
+
+            <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer hover:border-blue-400 transition">
+              <input id="ageGroup_U" type="checkbox" class="age-group-cb rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+              <span class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
+                <strong class="font-mono text-blue-600 dark:text-blue-400">U</strong> · 41 - 65 AÑOS
+              </span>
+            </label>
+
+            <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer hover:border-blue-400 transition">
+              <input id="ageGroup_V" type="checkbox" class="age-group-cb rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+              <span class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
+                <strong class="font-mono text-blue-600 dark:text-blue-400">V</strong> · &gt; 65 AÑOS
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Área de Trabajo (Cols C-N) -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 dark:text-white">2. Área de Trabajo</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Columnas C a N · Marca con <code class="font-mono">1</code> el área que aplique</p>
+          </div>
+          <button
+            type="button"
+            data-clear-group="area"
+            class="clear-group-btn text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+          >
+            Limpiar área
+          </button>
+        </div>
+
+        <div id="areaGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5"></div>
+      </div>
+
+      <!-- Card 3: Inmunización (Cols W-Z) & Motivo de Atención (Cols AA-AH) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Inmunización -->
+        <div class="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white">3. Inmunización</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Columnas W a Z · Marca con <code class="font-mono">1</code></p>
+            </div>
+            <button
+              type="button"
+              data-clear-group="inmunizacion"
+              class="clear-group-btn text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+            >
+              Limpiar
+            </button>
+          </div>
+          <div id="inmunizacionGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+        </div>
+
+        <!-- Motivo de Atención -->
+        <div class="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white">4. Motivo de Atención</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Columnas AA a AH · Marca con <code class="font-mono">1</code></p>
+            </div>
+            <button
+              type="button"
+              data-clear-group="motivo"
+              class="clear-group-btn text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+            >
+              Limpiar
+            </button>
+          </div>
+          <div id="motivoGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5"></div>
+        </div>
+      </div>
+
+      <!-- Card 4: CIE 10, Enfermedad, Accidente y Medicación -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-5">
+        <div class="border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h2 class="text-base font-bold text-slate-900 dark:text-white">5. Diagnóstico CIE-10, Enfermedad, Accidente y Medicación</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Columnas AI (CIE-10), AJ–AL (Enfermedad), AM–AO (Accidente/Incidente) y AP (Medicación)</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Col AI: CIE 10 -->
+          <div>
+            <label for="cie10Input" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              AI · IMPRESIÓN DIAGNÓSTICA CIE 10
+            </label>
+            <input
+              id="cie10Input"
+              type="text"
+              placeholder="Ej. J00 - Rinofaringitis aguda / M54.5 - Lumbago no especificado"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- Col AP: MEDICACION RECETADA - ENTREGADA -->
+          <div>
+            <label for="medicacionInput" class="block text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300 mb-1.5">
+              AP · MEDICACIÓN RECETADA - ENTREGADA
+            </label>
+            <input
+              id="medicacionInput"
+              type="text"
+              placeholder="Ej. Paracetamol 500 mg VO c/8h x 3 días, Loratadina 10 mg..."
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          <!-- Cols AJ-AL: ENFERMEDAD -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
+                AJ–AL · ENFERMEDAD
+              </span>
+              <span class="text-[11px] text-slate-500 dark:text-slate-400">Días de reposo en Col AL</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer hover:border-blue-400 transition">
+                <input id="enfComunInput" type="checkbox" class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                <span class="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <strong class="font-mono text-blue-600 dark:text-blue-400">AJ</strong> · ENFER. COMÚN (casa)
+                </span>
+              </label>
+
+              <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer hover:border-blue-400 transition">
+                <input id="enfOcupInput" type="checkbox" class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                <span class="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <strong class="font-mono text-blue-600 dark:text-blue-400">AK</strong> · ENFER. OCUPACIONAL
+                </span>
+              </label>
+            </div>
+
+            <div>
+              <label for="reposoEnfInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                AL · DÍAS DE REPOSO - JORNADAS PERDIDAS (Enfermedad)
+              </label>
+              <input
+                id="reposoEnfInput"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Vacío o número de días (ej. 2)"
+                class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <!-- Cols AM-AO: ACCIDENTE -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
+                AM–AO · ACCIDENTE
+              </span>
+              <span class="text-[11px] text-slate-500 dark:text-slate-400">Días de reposo en Col AO</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer hover:border-blue-400 transition">
+                <input id="accTrabajoInput" type="checkbox" class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                <span class="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <strong class="font-mono text-blue-600 dark:text-blue-400">AM</strong> · ACCIDENTE DE TRABAJO
+                </span>
+              </label>
+
+              <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer hover:border-blue-400 transition">
+                <input id="incPrimerosInput" type="checkbox" class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                <span class="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <strong class="font-mono text-blue-600 dark:text-blue-400">AN</strong> · INCIDENTE - PRIMEROS AUXILIOS
+                </span>
+              </label>
+            </div>
+
+            <div>
+              <label for="reposoAccInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                AO · DÍAS DE REPOSO - JORNADAS PERDIDAS (Accidente)
+              </label>
+              <input
+                id="reposoAccInput"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Vacío o número de días (ej. 0)"
+                class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 5: Patologías (Cols AQ-BG) -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 dark:text-white">6. Patologías</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Columnas AQ a BG · Marca con <code class="font-mono">1</code> las patologías que apliquen</p>
+          </div>
+          <button
+            type="button"
+            data-clear-group="patologia"
+            class="clear-group-btn text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+          >
+            Limpiar patologías
+          </button>
+        </div>
+
+        <div id="patologiasGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5"></div>
+      </div>
+
+      <!-- Form Action Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <button
+          id="clearFormBtn"
+          type="button"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+        >
+          Limpiar formulario
+        </button>
+
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button
+            id="saveAndCopyBtn"
+            type="button"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition cursor-pointer"
+          >
+            Guardar y Copiar Fila (Excel)
+          </button>
+
+          <button
+            id="submitRecordBtn"
+            type="submit"
+            class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white shadow-sm transition cursor-pointer"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span id="submitBtnText">Agregar Registro</span>
+          </button>
+        </div>
+      </div>
+    </form>
+
+    <!-- Live TSV Preview & Quick Copy Box -->
+    <section class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="tsvSectionTitle" class="text-base font-bold text-slate-900 dark:text-white">Vista Previa TSV del Mes (Listo para Pegar en Excel)</h2>
+          <p id="tsvPreviewMeta" class="text-xs text-slate-500 dark:text-slate-400">
+            Muestra la fila del formulario actual o los registros del mes separados por tabulaciones (\t)
+          </p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button
+            id="exportPdfReportBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition cursor-pointer"
+            title="Generar Informe Estadístico en PDF del mes activo (o del año completo)"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+            </svg>
+            Informe Estadístico PDF
+          </button>
+          <button
+            id="exportXlsxBtn"
+            type="button"
+            class="px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition cursor-pointer"
+            title="Exportar libro .xlsx con hoja del mes activo y hojas de meses con datos"
+          >
+            Exportar .xlsx (Meses)
+          </button>
+          <button
+            id="exportCsvBtn"
+            type="button"
+            class="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+          >
+            Exportar .csv (Mes)
+          </button>
+          <button
+            id="backupJsonBtn"
+            type="button"
+            class="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+          >
+            Respaldar .json (Todos los meses)
+          </button>
+          <label class="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer">
+            Restaurar .json
+            <input id="restoreJsonInput" type="file" accept=".json,application/json" class="hidden" />
+          </label>
+          <button
+            id="clearAllRecordsBtn"
+            type="button"
+            class="px-3 py-2 rounded-xl text-xs font-semibold border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 transition cursor-pointer"
+          >
+            Limpiar Mes
+          </button>
+        </div>
+      </div>
+
+      <!-- TSV Copy Actions & Read-Only Preview Box -->
+      <div class="space-y-2.5 pt-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="copyCurrentDraftTsvBtn"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+          >
+            Copiar Fila Actual del Formulario (TSV)
+          </button>
+          <button
+            id="copyAllTsvBtn"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+          >
+            Copiar Mes Activo para Excel (TSV)
+          </button>
+          <button
+            id="copyAllMonthsTsvBtn"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer"
+          >
+            Copiar Todos los Meses (TSV)
+          </button>
+        </div>
+
+        <textarea
+          id="tsvPreviewBox"
+          rows="3"
+          readonly
+          aria-label="Vista previa TSV para pegar en Excel"
+          class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/80 p-3 font-mono text-xs text-slate-800 dark:text-slate-200 focus:outline-none custom-scroll"
+        ></textarea>
+      </div>
+
+      <!-- Filter / Search bar -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="relative flex-1 max-w-md">
+          <input
+            id="searchRecordsInput"
+            type="search"
+            placeholder="Buscar por nombre, cargo, CIE-10, fecha o área..."
+            class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div id="visibleCountLabel" class="text-xs font-medium text-slate-500 dark:text-slate-400">
+          Mostrando 0 registros
+        </div>
+      </div>
+
+      <!-- Responsive Records Table -->
+      <div class="custom-scroll overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs sm:text-sm">
+          <thead class="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 font-semibold">
+            <tr>
+              <th class="py-3 px-3 whitespace-nowrap">#</th>
+              <th class="py-3 px-3 whitespace-nowrap">A · Fecha</th>
+              <th class="py-3 px-3 whitespace-nowrap">B · Hora</th>
+              <th class="py-3 px-3 whitespace-nowrap">O · Nombres y Apellidos</th>
+              <th class="py-3 px-3 whitespace-nowrap">P · Cargo</th>
+              <th class="py-3 px-3 whitespace-nowrap">Q/T–V · Edad</th>
+              <th class="py-3 px-3 whitespace-nowrap">R/S · Sexo</th>
+              <th class="py-3 px-3 whitespace-nowrap">C–N · Área</th>
+              <th class="py-3 px-3 whitespace-nowrap">AA–AH · Motivo</th>
+              <th class="py-3 px-3 whitespace-nowrap">AI · CIE-10</th>
+              <th class="py-3 px-3 whitespace-nowrap">AL+AO · Reposo</th>
+              <th class="py-3 px-3 whitespace-nowrap text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-slate-900">
+            <!-- Populated dynamically -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Confirm Modal (replaces browser confirm()) -->
+  <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl space-y-4">
+      <h3 id="confirmModalTitle" class="text-base font-bold text-slate-900 dark:text-white">Confirmar acción</h3>
+      <p id="confirmModalMessage" class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+        ¿Estás seguro de continuar?
+      </p>
+      <div class="flex items-center justify-end gap-2.5 pt-2">
+        <button
+          id="confirmCancelBtn"
+          type="button"
+          class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          id="confirmAcceptBtn"
+          type="button"
+          class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer"
+        >
+          Confirmar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    const THEME_KEY = 'pecs_ssa_md_19_theme_v1';
+    const MONTHLY_STORAGE_PREFIX = 'pecs_ssa_md_19_records_month_v1_';
+    const PERIOD_STATE_KEY = 'pecs_ssa_md_19_active_period_v1';
+    const LEGACY_STORAGE_KEY = 'pecs_ssa_md_19_records_v1';
+    const WORKERS_DIR_KEY = 'pecs_ssa_md_19_workers_directory_v1';
+
+    const MONTHS = [
+      { code: '01', name: 'Enero' },
+      { code: '02', name: 'Febrero' },
+      { code: '03', name: 'Marzo' },
+      { code: '04', name: 'Abril' },
+      { code: '05', name: 'Mayo' },
+      { code: '06', name: 'Junio' },
+      { code: '07', name: 'Julio' },
+      { code: '08', name: 'Agosto' },
+      { code: '09', name: 'Septiembre' },
+      { code: '10', name: 'Octubre' },
+      { code: '11', name: 'Noviembre' },
+      { code: '12', name: 'Diciembre' },
+    ];
+
+    const EXCEL_COLUMNS = [
+      { idx: 0, col: 'A', label: 'FECHA', group: null },
+      { idx: 1, col: 'B', label: 'HORA DE ATENCION', group: null },
+      { idx: 2, col: 'C', label: 'OFICINA STAFF', group: 'area' },
+      { idx: 3, col: 'D', label: 'BODEGA', group: 'area' },
+      { idx: 4, col: 'E', label: 'OPERACIONES', group: 'area' },
+      { idx: 5, col: 'F', label: 'PLANTA Y RECUPERACION', group: 'area' },
+      { idx: 6, col: 'G', label: 'MANTENIMIENTO', group: 'area' },
+      { idx: 7, col: 'H', label: 'TRATAMIENTO DE AGUA', group: 'area' },
+      { idx: 8, col: 'I', label: 'LAVADO DE SUELOS', group: 'area' },
+      { idx: 9, col: 'J', label: 'CDA E INCINERACIÓN', group: 'area' },
+      { idx: 10, col: 'K', label: 'CAMPAMENTO', group: 'area' },
+      { idx: 11, col: 'L', label: 'GUARDIA', group: 'area' },
+      { idx: 12, col: 'M', label: 'PROYECTOS', group: 'area' },
+      { idx: 13, col: 'N', label: 'CSI-GAV', group: 'area' },
+      { idx: 14, col: 'O', label: 'NOMBRES Y APELLIDOS', group: null },
+      { idx: 15, col: 'P', label: 'CARGO', group: null },
+      { idx: 16, col: 'Q', label: 'EDAD', group: null },
+      { idx: 17, col: 'R', label: 'M', group: 'sexo' },
+      { idx: 18, col: 'S', label: 'F', group: 'sexo' },
+      { idx: 19, col: 'T', label: '18 - 40 AÑOS', group: 'edad_grupo' },
+      { idx: 20, col: 'U', label: '41 - 65 AÑOS', group: 'edad_grupo' },
+      { idx: 21, col: 'V', label: '> 65 AÑOS', group: 'edad_grupo' },
+      { idx: 22, col: 'W', label: 'HEPATITIS A/B', group: 'inmunizacion' },
+      { idx: 23, col: 'X', label: 'DIFTERIA - TETANOS (0)', group: 'inmunizacion' },
+      { idx: 24, col: 'Y', label: 'FIEBRE TIFOIDEA', group: 'inmunizacion' },
+      { idx: 25, col: 'Z', label: 'INFLUENZA', group: 'inmunizacion' },
+      { idx: 26, col: 'AA', label: 'CONSULTA', group: 'motivo' },
+      { idx: 27, col: 'AB', label: 'SUBSECUENTE', group: 'motivo' },
+      { idx: 28, col: 'AC', label: 'URGENCIA', group: 'motivo' },
+      { idx: 29, col: 'AD', label: 'EXAM. PREOCUPACIONAL', group: 'motivo' },
+      { idx: 30, col: 'AE', label: 'EXAM. OCUPACIONAL', group: 'motivo' },
+      { idx: 31, col: 'AF', label: 'EXAM. REINTEGRO - ESPECIAL', group: 'motivo' },
+      { idx: 32, col: 'AG', label: 'EXAMEN DE ETIRO', group: 'motivo' },
+      { idx: 33, col: 'AH', label: 'OTROS', group: 'motivo' },
+      { idx: 34, col: 'AI', label: 'IMPRESIÓN DIAGNOSTICA CIE 10', group: null },
+      { idx: 35, col: 'AJ', label: 'ENFER. COMÚN (casa)', group: 'enfermedad' },
+      { idx: 36, col: 'AK', label: 'ENFER. OCUPACIONAL', group: 'enfermedad' },
+      { idx: 37, col: 'AL', label: 'DIAS DE REPOSO - JORNADAS PERDIDAS', group: null },
+      { idx: 38, col: 'AM', label: 'ACCIDENTE DE TRABAJO', group: 'accidente' },
+      { idx: 39, col: 'AN', label: 'INCIDENTE - PRIMEROS AUXILIOS', group: 'accidente' },
+      { idx: 40, col: 'AO', label: 'DIAS DE REPOSO - JORNADAS PERDIDAS', group: null },
+      { idx: 41, col: 'AP', label: 'MEDICACION RECETADA - ENTREGADA', group: null },
+      { idx: 42, col: 'AQ', label: 'ENF. RESPIRATORIAS', group: 'patologia' },
+      { idx: 43, col: 'AR', label: 'ENF. OSTEOMUSCULARES', group: 'patologia' },
+      { idx: 44, col: 'AS', label: 'ENF. DIGESTIVAS', group: 'patologia' },
+      { idx: 45, col: 'AT', label: 'ENF. ENDOCRINAS METABOLICAS', group: 'patologia' },
+      { idx: 46, col: 'AU', label: 'ENF. DERMATOLOGICAS', group: 'patologia' },
+      { idx: 47, col: 'AV', label: 'ENF. GENITOUROLOGICAS', group: 'patologia' },
+      { idx: 48, col: 'AW', label: 'ENF. CARDIOCIRCULATORIAS', group: 'patologia' },
+      { idx: 49, col: 'AX', label: 'ENF. OFTALMOLOGICAS', group: 'patologia' },
+      { idx: 50, col: 'AY', label: 'ENF. INFECCIOSAS Y PARASITARIAS', group: 'patologia' },
+      { idx: 51, col: 'AZ', label: 'ENF. SNC', group: 'patologia' },
+      { idx: 52, col: 'BA', label: 'ENF. OIDO, APOFISIS, MASTOIDES', group: 'patologia' },
+      { idx: 53, col: 'BB', label: 'ODONTOLOGICAS', group: 'patologia' },
+      { idx: 54, col: 'BC', label: 'CAIDAS Y GOLPES - TRAUMATISMOS', group: 'patologia' },
+      { idx: 55, col: 'BD', label: 'QUEMADURAS', group: 'patologia' },
+      { idx: 56, col: 'BE', label: 'DE LA SANGRE Y HEMATOPOYETICAS', group: 'patologia' },
+      { idx: 57, col: 'BF', label: 'ENVENENAMIENTO', group: 'patologia' },
+      { idx: 58, col: 'BG', label: 'OTRAS', group: 'patologia' },
+    ];
+
+    const els = {
+      yearSelect: document.getElementById('yearSelect'),
+      monthSelect: document.getElementById('monthSelect'),
+      monthTabsBar: document.getElementById('monthTabsBar'),
+      activePeriodTitle: document.getElementById('activePeriodTitle'),
+      yearTotalBadge: document.getElementById('yearTotalBadge'),
+      copyAllHeaderBtn: document.getElementById('copyAllHeaderBtn'),
+      copyMonthHeaderLabel: document.getElementById('copyMonthHeaderLabel'),
+      themeToggleBtn: document.getElementById('themeToggleBtn'),
+      sunIcon: document.getElementById('sunIcon'),
+      moonIcon: document.getElementById('moonIcon'),
+      kpiTotal: document.getElementById('kpiTotal'),
+      kpiMonthSub: document.getElementById('kpiMonthSub'),
+      kpiConsultas: document.getElementById('kpiConsultas'),
+      kpiExamenes: document.getElementById('kpiExamenes'),
+      kpiEventos: document.getElementById('kpiEventos'),
+      kpiReposo: document.getElementById('kpiReposo'),
+      recordForm: document.getElementById('recordForm'),
+      editingBanner: document.getElementById('editingBanner'),
+      cancelEditBtn: document.getElementById('cancelEditBtn'),
+      keepDateCheckbox: document.getElementById('keepDateCheckbox'),
+      fechaInput: document.getElementById('fechaInput'),
+      horaInput: document.getElementById('horaInput'),
+      nowTimeBtn: document.getElementById('nowTimeBtn'),
+      nombresInput: document.getElementById('nombresInput'),
+      workersDatalist: document.getElementById('workersDatalist'),
+      workersDirBadge: document.getElementById('workersDirBadge'),
+      cargoInput: document.getElementById('cargoInput'),
+      edadInput: document.getElementById('edadInput'),
+      recalcAgeGroupBtn: document.getElementById('recalcAgeGroupBtn'),
+      ageGroup_T: document.getElementById('ageGroup_T'),
+      ageGroup_U: document.getElementById('ageGroup_U'),
+      ageGroup_V: document.getElementById('ageGroup_V'),
+      areaGrid: document.getElementById('areaGrid'),
+      inmunizacionGrid: document.getElementById('inmunizacionGrid'),
+      motivoGrid: document.getElementById('motivoGrid'),
+      cie10Input: document.getElementById('cie10Input'),
+      medicacionInput: document.getElementById('medicacionInput'),
+      enfComunInput: document.getElementById('enfComunInput'),
+      enfOcupInput: document.getElementById('enfOcupInput'),
+      reposoEnfInput: document.getElementById('reposoEnfInput'),
+      accTrabajoInput: document.getElementById('accTrabajoInput'),
+      incPrimerosInput: document.getElementById('incPrimerosInput'),
+      reposoAccInput: document.getElementById('reposoAccInput'),
+      patologiasGrid: document.getElementById('patologiasGrid'),
+      clearFormBtn: document.getElementById('clearFormBtn'),
+      saveAndCopyBtn: document.getElementById('saveAndCopyBtn'),
+      submitRecordBtn: document.getElementById('submitRecordBtn'),
+      submitBtnText: document.getElementById('submitBtnText'),
+      tsvSectionTitle: document.getElementById('tsvSectionTitle'),
+      tsvPreviewMeta: document.getElementById('tsvPreviewMeta'),
+      copyCurrentDraftTsvBtn: document.getElementById('copyCurrentDraftTsvBtn'),
+      copyAllTsvBtn: document.getElementById('copyAllTsvBtn'),
+      copyAllMonthsTsvBtn: document.getElementById('copyAllMonthsTsvBtn'),
+      tsvPreviewBox: document.getElementById('tsvPreviewBox'),
+      tableSectionTitle: document.getElementById('tableSectionTitle'),
+      exportPdfReportBtn: document.getElementById('exportPdfReportBtn'),
+      exportXlsxBtn: document.getElementById('exportXlsxBtn'),
+      exportCsvBtn: document.getElementById('exportCsvBtn'),
+      backupJsonBtn: document.getElementById('backupJsonBtn'),
+      restoreJsonInput: document.getElementById('restoreJsonInput'),
+      clearAllRecordsBtn: document.getElementById('clearAllRecordsBtn'),
+      searchRecordsInput: document.getElementById('searchRecordsInput'),
+      visibleCountLabel: document.getElementById('visibleCountLabel'),
+      recordsTableBody: document.getElementById('recordsTableBody'),
+      confirmModal: document.getElementById('confirmModal'),
+      confirmModalTitle: document.getElementById('confirmModalTitle'),
+      confirmModalMessage: document.getElementById('confirmModalMessage'),
+      confirmCancelBtn: document.getElementById('confirmCancelBtn'),
+      confirmAcceptBtn: document.getElementById('confirmAcceptBtn'),
+      toastContainer: document.getElementById('toastContainer'),
+    };
+
+    let activeYear = '2026';
+    let activeMonth = '01';
+    let monthlyStore = {};
+    let workersDirectory = {};
+    let selectedSexo = '';
+    let editingId = null;
+    let editingMonthKey = null;
+    let pendingConfirmCallback = null;
+
+    function sanitizeCellText(val) {
+      if (val === null || val === undefined) return '';
+      return String(val).replace(/[\r\n\t]+/g, ' ').trim();
+    }
+
+    function getTodayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getNowHHMM() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+
+    function formatDateToDDMMYYYY(isoStr) {
+      const clean = sanitizeCellText(isoStr);
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+      if (!match) return clean;
+      return `${match[3]}/${match[2]}/${match[1]}`;
+    }
+
+    function formatDateToISO(ddmmyyyy) {
+      const clean = sanitizeCellText(ddmmyyyy);
+      const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(clean);
+      if (!match) return getDefaultDateForActivePeriod();
+      return `${match[3]}-${match[2]}-${match[1]}`;
+    }
+
+    function getActiveMonthKey() {
+      return `${activeYear}-${activeMonth}`;
+    }
+
+    function getMonthName(code) {
+      const found = MONTHS.find((m) => m.code === String(code).padStart(2, '0'));
+      return found ? found.name : String(code);
+    }
+
+    function getDefaultDateForActivePeriod() {
+      const today = getTodayISO();
+      const prefix = `${activeYear}-${activeMonth}-`;
+      if (today.startsWith(prefix)) return today;
+      return `${prefix}01`;
+    }
+
+    function inferMonthKeyFromRecord(rec) {
+      if (rec && rec.monthKey && /^\d{4}-\d{2}$/.test(rec.monthKey)) {
+        return rec.monthKey;
+      }
+      if (rec && rec.fechaISO && /^\d{4}-\d{2}-\d{2}$/.test(rec.fechaISO)) {
+        return rec.fechaISO.slice(0, 7);
+      }
+      if (rec && rec.fecha && /^\d{2}\/\d{2}\/\d{4}$/.test(rec.fecha)) {
+        const [, mm, yyyy] = rec.fecha.split('/');
+        return `${yyyy}-${mm}`;
+      }
+      return getActiveMonthKey();
+    }
+
+    function getMonthRecords(monthKey = getActiveMonthKey()) {
+      if (!Array.isArray(monthlyStore[monthKey])) {
+        monthlyStore[monthKey] = [];
+      }
+      return monthlyStore[monthKey];
+    }
+
+    function updateSexoButtonsUI() {
+      document.querySelectorAll('.sexo-btn').forEach((btn) => {
+        const val = btn.getAttribute('data-sexo');
+        const active = val === selectedSexo;
+        btn.classList.toggle('bg-blue-600', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('border-blue-600', active);
+        btn.classList.toggle('bg-slate-50', !active);
+        btn.classList.toggle('dark:bg-slate-800/80', !active);
+        btn.classList.toggle('text-slate-700', !active);
+        btn.classList.toggle('dark:text-slate-200', !active);
+      });
+    }
+
+    function setSexoSelection(sexo) {
+      selectedSexo = selectedSexo === sexo ? '' : sexo;
+      updateSexoButtonsUI();
+      updateTsvPreview();
+    }
+
+    function applyAgeGroupFromAge() {
+      const raw = els.edadInput.value.trim();
+      if (raw === '') return;
+      const age = parseInt(raw, 10);
+      if (Number.isNaN(age) || age <= 0) return;
+
+      els.ageGroup_T.checked = age >= 18 && age <= 40;
+      els.ageGroup_U.checked = age >= 41 && age <= 65;
+      els.ageGroup_V.checked = age > 65;
+    }
+
+    function renderCheckboxGroup(container, groupName) {
+      if (!container) return;
+      const items = EXCEL_COLUMNS.filter((c) => c.group === groupName);
+      container.innerHTML = items
+        .map(
+          (item) => `
+          <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 hover:border-blue-400 dark:hover:border-blue-500 transition cursor-pointer select-none">
+            <input
+              type="checkbox"
+              data-col-idx="${item.idx}"
+              data-group="${groupName}"
+              class="col-flag-cb rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 shrink-0"
+            />
+            <span class="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight">
+              <strong class="font-mono text-blue-600 dark:text-blue-400">${item.col}</strong> · ${escapeHtml(item.label)}
+            </span>
+          </label>
+        `
+        )
+        .join('');
+    }
+
+    function showToast(message, type = 'info') {
+      const styles = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-rose-600 text-white border-rose-700',
+        info: 'bg-slate-900 dark:bg-slate-800 text-white border-slate-700',
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg transition-all duration-200 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      els.toastContainer.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 220);
+      }, 3200);
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      pendingConfirmCallback = onConfirm;
+      els.confirmModalTitle.textContent = title;
+      els.confirmModalMessage.textContent = message;
+      els.confirmModal.classList.remove('hidden');
+      els.confirmModal.classList.add('flex');
+    }
+
+    function closeConfirmModal() {
+      pendingConfirmCallback = null;
+      els.confirmModal.classList.add('hidden');
+      els.confirmModal.classList.remove('flex');
+    }
+
+    /**
+     * Helper that returns 1 when a flag is active and "" otherwise.
+     */
+    function markOne(isChecked) {
+      return isChecked ? 1 : '';
+    }
+
+    /**
+     * Build the exact 59-cell row (Columns A through BG, indices 0 through 58)
+     * placing 1 (never "X") in marked indicator columns and "" when inactive.
+     */
+    function buildRowCells(rec) {
+      const flags = new Set(rec.checkedIndices || []);
+      const row = new Array(59).fill('');
+
+      // Col 01 (A): FECHA (DD/MM/AAAA)
+      row[0] = sanitizeCellText(rec.fecha || formatDateToDDMMYYYY(rec.fechaISO));
+      // Col 02 (B): HORA DE ATENCION (HH:MM)
+      row[1] = sanitizeCellText(rec.hora);
+
+      // Cols 03-14 (C..N): AREA DE TRABAJO -> 1 if checked, else ""
+      for (let idx = 2; idx <= 13; idx++) {
+        row[idx] = markOne(flags.has(idx));
+      }
+
+      // Col 15 (O): NOMBRES Y APELLIDOS
+      row[14] = sanitizeCellText(rec.nombres).toUpperCase();
+      // Col 16 (P): CARGO
+      row[15] = sanitizeCellText(rec.cargo);
+      // Col 17 (Q): EDAD
+      row[16] = rec.edad === '' || rec.edad === null || rec.edad === undefined ? '' : Number(rec.edad);
+
+      // Cols 18-19 (R..S): SEXO -> 1 if marked, else ""
+      const sexoVal = sanitizeCellText(rec.sexo).toUpperCase();
+      row[17] = markOne(sexoVal === 'M' || flags.has(17));
+      row[18] = markOne(sexoVal === 'F' || flags.has(18));
+
+      // Cols 20-22 (T..V): GRUPO DE EDAD (auto-derived from EDAD with manual override fallback)
+      const edadNum = Number(rec.edad);
+      const hasValidAge = rec.edad !== '' && rec.edad !== null && rec.edad !== undefined && !Number.isNaN(edadNum) && edadNum > 0;
+      const autoT = hasValidAge && edadNum >= 18 && edadNum <= 40;
+      const autoU = hasValidAge && edadNum >= 41 && edadNum <= 65;
+      const autoV = hasValidAge && edadNum > 65;
+
+      row[19] = markOne(hasValidAge ? autoT : flags.has(19));
+      row[20] = markOne(hasValidAge ? autoU : flags.has(20));
+      row[21] = markOne(hasValidAge ? autoV : flags.has(21));
+
+      // Cols 23-26 (W..Z): INMUNIZACION -> 1 if checked, else ""
+      for (let idx = 22; idx <= 25; idx++) {
+        row[idx] = markOne(flags.has(idx));
+      }
+
+      // Cols 27-34 (AA..AH): MOTIVO DE ATENCION -> 1 if checked, else ""
+      for (let idx = 26; idx <= 33; idx++) {
+        row[idx] = markOne(flags.has(idx));
+      }
+
+      // Col 35 (AI): IMPRESIÓN DIAGNOSTICA CIE 10
+      row[34] = sanitizeCellText(rec.cie10);
+
+      // Cols 36-38 (AJ..AL): ENFERMEDAD
+      row[35] = markOne(flags.has(35)); // AJ: ENFER. COMÚN (casa)
+      row[36] = markOne(flags.has(36)); // AK: ENFER. OCUPACIONAL
+      row[37] = rec.reposoEnf === '' || rec.reposoEnf === null || rec.reposoEnf === undefined ? '' : Math.max(0, Number(rec.reposoEnf) || 0); // AL: DIAS DE REPOSO
+
+      // Cols 39-41 (AM..AO): ACCIDENTE
+      row[38] = markOne(flags.has(38)); // AM: ACCIDENTE DE TRABAJO
+      row[39] = markOne(flags.has(39)); // AN: INCIDENTE - PRIMEROS AUXILIOS
+      row[40] = rec.reposoAcc === '' || rec.reposoAcc === null || rec.reposoAcc === undefined ? '' : Math.max(0, Number(rec.reposoAcc) || 0); // AO: DIAS DE REPOSO
+
+      // Col 42 (AP): MEDICACION RECETADA - ENTREGADA
+      row[41] = sanitizeCellText(rec.medicacion);
+
+      // Cols 43-59 (AQ..BG): PATOLOGIAS -> 1 if checked, else ""
+      for (let idx = 42; idx <= 58; idx++) {
+        row[idx] = markOne(flags.has(idx));
+      }
+
+      return row;
+    }
+
+    // Alias for backward compatibility across exports and previews
+    function recordTo59Row(rec) {
+      return buildRowCells(rec);
+    }
+
+    /**
+     * Serialize an array of records into tab-separated rows (\t) joined by \n
+     */
+    function recordsToTSV(records) {
+      return (records || [])
+        .map((rec) => buildRowCells(rec).map((cell) => sanitizeCellText(cell)).join('\t'))
+        .join('\n');
+    }
+
+    /**
+     * Copy text to clipboard with execCommand fallback for restricted/iframe environments
+     */
+    async function copyToClipboard(text) {
+      const str = String(text ?? '');
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(str);
+          return true;
+        }
+      } catch (_) {
+        // Fallback to execCommand below
+      }
+
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Boolean(ok);
+      } catch (err) {
+        console.error('Clipboard copy failed:', err);
+        return false;
+      }
+    }
+
+    /**
+     * Read current form state into a clean record object
+     */
+    function readFormData(existingId = null) {
+      const checkedIndices = new Set();
+      document.querySelectorAll('.col-flag-cb:checked').forEach((cb) => {
+        checkedIndices.add(Number(cb.getAttribute('data-col-idx')));
+      });
+
+      if (selectedSexo === 'M') checkedIndices.add(17); // R
+      if (selectedSexo === 'F') checkedIndices.add(18); // S
+
+      if (els.ageGroup_T.checked) checkedIndices.add(19); // T
+      if (els.ageGroup_U.checked) checkedIndices.add(20); // U
+      if (els.ageGroup_V.checked) checkedIndices.add(21); // V
+
+      if (els.enfComunInput.checked) checkedIndices.add(35); // AJ
+      if (els.enfOcupInput.checked) checkedIndices.add(36); // AK
+      if (els.accTrabajoInput.checked) checkedIndices.add(38); // AM
+      if (els.incPrimerosInput.checked) checkedIndices.add(39); // AN
+
+      const edadNum = els.edadInput.value.trim() === '' ? '' : parseInt(els.edadInput.value, 10);
+      const reposoEnfNum = els.reposoEnfInput.value.trim() === '' ? '' : Math.max(0, parseInt(els.reposoEnfInput.value, 10) || 0);
+      const reposoAccNum = els.reposoAccInput.value.trim() === '' ? '' : Math.max(0, parseInt(els.reposoAccInput.value, 10) || 0);
+      const fechaISO = sanitizeCellText(els.fechaInput.value);
+      const fechaFormatted = formatDateToDDMMYYYY(fechaISO);
+      const monthKey = inferMonthKeyFromRecord({ fechaISO, fecha: fechaFormatted });
+
+      return {
+        id: existingId || `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        monthKey,
+        fechaISO,
+        fecha: fechaFormatted,
+        hora: sanitizeCellText(els.horaInput.value),
+        nombres: sanitizeCellText(els.nombresInput.value).toUpperCase(),
+        cargo: sanitizeCellText(els.cargoInput.value),
+        edad: Number.isNaN(edadNum) ? '' : edadNum,
+        sexo: selectedSexo,
+        cie10: sanitizeCellText(els.cie10Input.value),
+        reposoEnf: reposoEnfNum,
+        reposoAcc: reposoAccNum,
+        medicacion: sanitizeCellText(els.medicacionInput.value),
+        checkedIndices: Array.from(checkedIndices).sort((a, b) => a - b),
+      };
+    }
+
+    /**
+     * Convert a record object into the exact 59-element array (Columns A..BG)
+     */
+    function loadRecordIntoForm(rec, sourceMonthKey = null) {
+      editingId = rec.id;
+      editingMonthKey = sourceMonthKey || inferMonthKeyFromRecord(rec);
+      els.editingBanner.classList.remove('hidden');
+      els.submitBtnText.textContent = 'Actualizar Registro';
+
+      els.fechaInput.value = rec.fechaISO || formatDateToISO(rec.fecha);
+      els.horaInput.value = rec.hora || '';
+      els.nombresInput.value = rec.nombres || '';
+      els.cargoInput.value = rec.cargo || '';
+      els.edadInput.value = rec.edad === '' ? '' : rec.edad;
+      selectedSexo = rec.sexo || '';
+      updateSexoButtonsUI();
+
+      const flags = new Set(rec.checkedIndices || []);
+      document.querySelectorAll('.col-flag-cb').forEach((cb) => {
+        cb.checked = flags.has(Number(cb.getAttribute('data-col-idx')));
+      });
+
+      els.ageGroup_T.checked = flags.has(19);
+      els.ageGroup_U.checked = flags.has(20);
+      els.ageGroup_V.checked = flags.has(21);
+
+      els.cie10Input.value = rec.cie10 || '';
+      els.enfComunInput.checked = flags.has(35);
+      els.enfOcupInput.checked = flags.has(36);
+      els.reposoEnfInput.value = rec.reposoEnf === '' ? '' : rec.reposoEnf;
+
+      els.accTrabajoInput.checked = flags.has(38);
+      els.incPrimerosInput.checked = flags.has(39);
+      els.reposoAccInput.value = rec.reposoAcc === '' ? '' : rec.reposoAcc;
+
+      els.medicacionInput.value = rec.medicacion || '';
+
+      updateTsvPreview();
+      els.recordForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      els.nombresInput.focus();
+    }
+
+    /**
+     * Reset form fields (optionally preserving FECHA)
+     */
+    function clearForm(keepDate = null) {
+      const shouldKeepDate = keepDate !== null ? keepDate : els.keepDateCheckbox.checked;
+      const previousDate = els.fechaInput.value;
+      const defaultPeriodDate = getDefaultDateForActivePeriod();
+
+      editingId = null;
+      editingMonthKey = null;
+      els.editingBanner.classList.add('hidden');
+      els.submitBtnText.textContent = 'Agregar Registro';
+
+      if (shouldKeepDate && previousDate && previousDate.startsWith(`${getActiveMonthKey()}-`)) {
+        els.fechaInput.value = previousDate;
+      } else {
+        els.fechaInput.value = defaultPeriodDate;
+      }
+      els.horaInput.value = getNowHHMM();
+      els.nombresInput.value = '';
+      els.cargoInput.value = '';
+      els.edadInput.value = '';
+      selectedSexo = '';
+      updateSexoButtonsUI();
+
+      document.querySelectorAll('.col-flag-cb').forEach((cb) => {
+        cb.checked = false;
+      });
+      els.ageGroup_T.checked = false;
+      els.ageGroup_U.checked = false;
+      els.ageGroup_V.checked = false;
+
+      els.cie10Input.value = '';
+      els.enfComunInput.checked = false;
+      els.enfOcupInput.checked = false;
+      els.reposoEnfInput.value = '';
+      els.accTrabajoInput.checked = false;
+      els.incPrimerosInput.checked = false;
+      els.reposoAccInput.value = '';
+      els.medicacionInput.value = '';
+
+      updateTsvPreview();
+    }
+
+    /**
+     * Save records separated by month (YYYY-MM) in localStorage, plus active period state
+     */
+    function persistRecords() {
+      try {
+        localStorage.setItem(PERIOD_STATE_KEY, JSON.stringify({ year: activeYear, month: activeMonth }));
+
+        // Ensure all known keys in monthlyStore are saved under MONTHLY_STORAGE_PREFIX + YYYY-MM
+        const keys = new Set(Object.keys(monthlyStore));
+        MONTHS.forEach((m) => keys.add(`${activeYear}-${m.code}`));
+
+        keys.forEach((mKey) => {
+          const list = Array.isArray(monthlyStore[mKey]) ? monthlyStore[mKey] : [];
+          if (list.length > 0) {
+            localStorage.setItem(`${MONTHLY_STORAGE_PREFIX}${mKey}`, JSON.stringify(list));
+          } else {
+            localStorage.removeItem(`${MONTHLY_STORAGE_PREFIX}${mKey}`);
+            delete monthlyStore[mKey];
+          }
+        });
+      } catch (err) {
+        console.error('Error saving monthly records to localStorage:', err);
+        showToast('No se pudo guardar en localStorage (espacio lleno o restringido).', 'error');
+      }
+    }
+
+    /**
+     * Load monthly records from localStorage and migrate legacy single-key records if present
+     */
+    function loadPersistedRecords() {
+      const store = {};
+
+      try {
+        const savedPeriod = JSON.parse(localStorage.getItem(PERIOD_STATE_KEY) || 'null');
+        if (savedPeriod && savedPeriod.year && savedPeriod.month) {
+          activeYear = String(savedPeriod.year);
+          activeMonth = String(savedPeriod.month).padStart(2, '0');
+        }
+      } catch (_) {
+        // Keep defaults
+      }
+
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith(MONTHLY_STORAGE_PREFIX)) {
+            const mKey = key.slice(MONTHLY_STORAGE_PREFIX.length);
+            const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              store[mKey] = parsed.map((rec) => ({ ...rec, monthKey: rec.monthKey || mKey }));
+            }
+          }
+        }
+
+        // Migrate legacy flat records array if found
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacyRaw) {
+          const legacyList = JSON.parse(legacyRaw);
+          if (Array.isArray(legacyList) && legacyList.length > 0) {
+            legacyList.forEach((rec) => {
+              const mKey = inferMonthKeyFromRecord(rec);
+              if (!Array.isArray(store[mKey])) store[mKey] = [];
+              store[mKey].push({ ...rec, monthKey: mKey });
+            });
+            localStorage.removeItem(LEGACY_STORAGE_KEY);
+          }
+        }
+      } catch (err) {
+        console.error('Error loading monthly records from localStorage:', err);
+      }
+
+      return store;
+    }
+
+    /**
+     * Load saved workers directory from localStorage and seed from existing records
+     */
+    function loadWorkersDirectory() {
+      let dir = {};
+      try {
+        const raw = localStorage.getItem(WORKERS_DIR_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            dir = parsed;
+          }
+        }
+      } catch (err) {
+        console.error('Error loading workers directory:', err);
+      }
+
+      // Also index any existing records from monthlyStore so historical names are available immediately
+      Object.values(monthlyStore).forEach((list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((rec) => {
+          const cleanName = sanitizeCellText(rec.nombres).toUpperCase();
+          if (!cleanName) return;
+          const areaIdx = (rec.checkedIndices || []).find((idx) => idx >= 2 && idx <= 13);
+          const existing = dir[cleanName] || {};
+          dir[cleanName] = {
+            nombres: cleanName,
+            cargo: sanitizeCellText(rec.cargo) || existing.cargo || '',
+            edad: rec.edad !== '' && rec.edad !== null && rec.edad !== undefined ? Number(rec.edad) : (existing.edad ?? ''),
+            sexo: sanitizeCellText(rec.sexo).toUpperCase() || existing.sexo || '',
+            areaIdx: areaIdx !== undefined ? areaIdx : (existing.areaIdx ?? null),
+            updatedAt: rec.fechaISO || existing.updatedAt || getTodayISO(),
+          };
+        });
+      });
+
+      return dir;
+    }
+
+    /**
+     * Save or update a worker profile in localStorage for future quick-fill
+     */
+    function saveWorkerToDirectory(rec) {
+      const cleanName = sanitizeCellText(rec.nombres).toUpperCase();
+      if (!cleanName) return;
+
+      const areaIdx = (rec.checkedIndices || []).find((idx) => idx >= 2 && idx <= 13);
+      const existing = workersDirectory[cleanName] || {};
+
+      workersDirectory[cleanName] = {
+        nombres: cleanName,
+        cargo: sanitizeCellText(rec.cargo) || existing.cargo || '',
+        edad: rec.edad !== '' && rec.edad !== null && rec.edad !== undefined ? Number(rec.edad) : (existing.edad ?? ''),
+        sexo: sanitizeCellText(rec.sexo).toUpperCase() || existing.sexo || '',
+        areaIdx: areaIdx !== undefined ? areaIdx : (existing.areaIdx ?? null),
+        updatedAt: rec.fechaISO || getTodayISO(),
+      };
+
+      try {
+        localStorage.setItem(WORKERS_DIR_KEY, JSON.stringify(workersDirectory));
+      } catch (err) {
+        console.error('Error saving worker directory:', err);
+      }
+      renderWorkersDatalist();
+    }
+
+    /**
+     * Populate <datalist> with saved workers and update badge count
+     */
+    function renderWorkersDatalist() {
+      const entries = Object.values(workersDirectory).sort((a, b) => a.nombres.localeCompare(b.nombres, 'es'));
+      if (els.workersDirBadge) {
+        els.workersDirBadge.textContent = `Directorio: ${entries.length} trabajador${entries.length === 1 ? '' : 'es'}`;
+      }
+      if (!els.workersDatalist) return;
+
+      els.workersDatalist.innerHTML = entries
+        .map((w) => {
+          const metaParts = [];
+          if (w.cargo) metaParts.push(w.cargo);
+          if (w.edad !== '' && w.edad !== null && w.edad !== undefined) metaParts.push(`${w.edad} años`);
+          if (w.sexo) metaParts.push(`Sexo: ${w.sexo}`);
+          const detail = metaParts.join(' · ');
+          return `<option value="${escapeHtml(w.nombres)}" label="${escapeHtml(detail)}">${escapeHtml(detail)}</option>`;
+        })
+        .join('');
+    }
+
+    /**
+     * Auto-fill cargo, edad, age group, sexo, and area when a saved worker name is matched
+     */
+    function tryAutofillWorkerFromDirectory(rawName) {
+      const key = sanitizeCellText(rawName).toUpperCase();
+      if (!key || !workersDirectory[key]) return false;
+
+      const worker = workersDirectory[key];
+      let filledSomething = false;
+
+      if (worker.cargo) {
+        els.cargoInput.value = worker.cargo;
+        filledSomething = true;
+      }
+      if (worker.edad !== '' && worker.edad !== null && worker.edad !== undefined) {
+        els.edadInput.value = worker.edad;
+        applyAgeGroupFromAge();
+        filledSomething = true;
+      }
+      if (worker.sexo === 'M' || worker.sexo === 'F') {
+        selectedSexo = worker.sexo;
+        updateSexoButtonsUI();
+        filledSomething = true;
+      }
+      if (worker.areaIdx !== null && worker.areaIdx !== undefined) {
+        const hasAnyArea = Array.from(document.querySelectorAll('.col-flag-cb[data-group="area"]')).some((cb) => cb.checked);
+        if (!hasAnyArea) {
+          const areaCb = document.querySelector(`.col-flag-cb[data-col-idx="${worker.areaIdx}"]`);
+          if (areaCb) {
+            areaCb.checked = true;
+            filledSomething = true;
+          }
+        }
+      }
+
+      if (filledSomething) {
+        updateTsvPreview();
+      }
+      return filledSomething;
+    }
+
+    /**
+     * Render month tabs and month dropdown with record counts
+     */
+    function renderMonthSelectors() {
+      const currentKey = getActiveMonthKey();
+      const monthName = getMonthName(activeMonth);
+
+      els.yearSelect.value = activeYear;
+      els.monthSelect.innerHTML = MONTHS.map((m) => {
+        const mKey = `${activeYear}-${m.code}`;
+        const count = (monthlyStore[mKey] || []).length;
+        return `<option value="${m.code}" ${m.code === activeMonth ? 'selected' : ''}>${m.name} (${count})</option>`;
+      }).join('');
+
+      els.monthTabsBar.innerHTML = MONTHS.map((m) => {
+        const mKey = `${activeYear}-${m.code}`;
+        const count = (monthlyStore[mKey] || []).length;
+        const isActive = m.code === activeMonth;
+        return `
+          <button
+            type="button"
+            data-month-code="${m.code}"
+            class="month-tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer border ${
+              isActive
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+            }"
+          >
+            ${m.name} <span class="ml-1 px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
+              isActive ? 'bg-blue-500/70 text-white' : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }">${count}</span>
+          </button>
+        `;
+      }).join('');
+
+      let yearTotal = 0;
+      MONTHS.forEach((m) => {
+        yearTotal += (monthlyStore[`${activeYear}-${m.code}`] || []).length;
+      });
+
+      els.activePeriodTitle.textContent = `Periodo Activo: ${monthName} ${activeYear} (${currentKey})`;
+      els.yearTotalBadge.textContent = `Total ${activeYear}: ${yearTotal} registro${yearTotal === 1 ? '' : 's'}`;
+      els.copyMonthHeaderLabel.textContent = `Copiar ${monthName} (Excel)`;
+      els.kpiMonthSub.textContent = `${monthName} ${activeYear} · A–BG`;
+      els.tsvSectionTitle.textContent = `Vista Previa TSV — ${monthName} ${activeYear} (Listo para Pegar en Excel)`;
+      if (els.tableSectionTitle) {
+        els.tableSectionTitle.textContent = `Registros Guardados — ${monthName} ${activeYear}`;
+      }
+    }
+
+    /**
+     * Switch active year or month
+     */
+    function setActivePeriod(newYear, newMonth, syncDateIfOutside = true) {
+      activeYear = String(newYear);
+      activeMonth = String(newMonth).padStart(2, '0');
+      const mKey = getActiveMonthKey();
+
+      if (syncDateIfOutside && !editingId) {
+        const curDate = els.fechaInput.value;
+        if (!curDate || !curDate.startsWith(`${mKey}-`)) {
+          els.fechaInput.value = getDefaultDateForActivePeriod();
+        }
+      }
+
+      persistRecords();
+      updateKPIs();
+      renderMonthSelectors();
+      renderTable();
+      updateTsvPreview();
+    }
+
+    /**
+     * Update top KPIs for active month
+     */
+    function updateKPIs() {
+      const monthRecords = getMonthRecords();
+      const total = monthRecords.length;
+      let consultas = 0;
+      let examenes = 0;
+      let eventos = 0;
+      let reposoTotal = 0;
+
+      monthRecords.forEach((rec) => {
+        const flags = new Set(rec.checkedIndices || []);
+        // AA (26), AB (27), AC (28)
+        if (flags.has(26) || flags.has(27) || flags.has(28)) {
+          consultas += 1;
+        }
+        // AD (29)..AH (33)
+        if (flags.has(29) || flags.has(30) || flags.has(31) || flags.has(32) || flags.has(33)) {
+          examenes += 1;
+        }
+        // AJ (35), AK (36), AM (38), AN (39)
+        if (flags.has(35) || flags.has(36) || flags.has(38) || flags.has(39)) {
+          eventos += 1;
+        }
+        const rEnf = Number(rec.reposoEnf) || 0;
+        const rAcc = Number(rec.reposoAcc) || 0;
+        reposoTotal += rEnf + rAcc;
+      });
+
+      els.kpiTotal.textContent = String(total);
+      els.kpiConsultas.textContent = String(consultas);
+      els.kpiExamenes.textContent = String(examenes);
+      els.kpiEventos.textContent = String(eventos);
+      els.kpiReposo.textContent = String(reposoTotal);
+    }
+
+    /**
+     * Summarize active flags for a record in a given column range
+     */
+    function getActiveLabelsInRange(rec, minIdx, maxIdx) {
+      const flags = new Set(rec.checkedIndices || []);
+      return EXCEL_COLUMNS
+        .filter((c) => c.idx >= minIdx && c.idx <= maxIdx && flags.has(c.idx))
+        .map((c) => c.label);
+    }
+
+    /**
+     * Render saved records table for active month with search filter
+     */
+    function renderTable() {
+      const monthRecords = getMonthRecords();
+      const query = sanitizeCellText(els.searchRecordsInput.value).toLowerCase();
+
+      const indexedRecords = monthRecords.map((rec, index) => ({ rec, index }));
+      const filtered = query
+        ? indexedRecords.filter(({ rec }) => {
+            const areas = getActiveLabelsInRange(rec, 2, 13).join(' ');
+            const motivos = getActiveLabelsInRange(rec, 26, 33).join(' ');
+            const patologias = getActiveLabelsInRange(rec, 42, 58).join(' ');
+            const hay = `${rec.fecha} ${rec.hora} ${rec.nombres} ${rec.cargo} ${rec.cie10} ${areas} ${motivos} ${patologias}`.toLowerCase();
+            return hay.includes(query);
+          })
+        : indexedRecords;
+
+      els.visibleCountLabel.textContent = `Mostrando ${filtered.length} de ${monthRecords.length} registro${monthRecords.length === 1 ? '' : 's'} en ${getMonthName(activeMonth)} ${activeYear}`;
+
+      if (filtered.length === 0) {
+        els.recordsTableBody.innerHTML = `
+          <tr>
+            <td colspan="12" class="py-8 px-4 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              ${monthRecords.length === 0
+                ? `Aún no hay registros guardados en ${getMonthName(activeMonth)} ${activeYear}. Completa el formulario superior y haz clic en "Agregar Registro".`
+                : 'No se encontraron registros que coincidan con la búsqueda en este mes.'}
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      els.recordsTableBody.innerHTML = filtered
+        .map(({ rec, index }) => {
+          const areas = getActiveLabelsInRange(rec, 2, 13);
+          const motivos = getActiveLabelsInRange(rec, 26, 33);
+          const ageGroupLabels = getActiveLabelsInRange(rec, 19, 21);
+          const reposoSum = (Number(rec.reposoEnf) || 0) + (Number(rec.reposoAcc) || 0);
+
+          return `
+            <tr class="hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition">
+              <td class="py-2.5 px-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">${index + 1}</td>
+              <td class="py-2.5 px-3 font-mono text-xs whitespace-nowrap">${escapeHtml(rec.fecha)}</td>
+              <td class="py-2.5 px-3 font-mono text-xs whitespace-nowrap">${escapeHtml(rec.hora)}</td>
+              <td class="py-2.5 px-3 font-semibold text-slate-900 dark:text-white whitespace-nowrap">${escapeHtml(rec.nombres || '—')}</td>
+              <td class="py-2.5 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">${escapeHtml(rec.cargo || '—')}</td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <span class="font-semibold">${rec.edad === '' ? '—' : escapeHtml(String(rec.edad))}</span>
+                ${ageGroupLabels.length ? `<span class="ml-1 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(ageGroupLabels.join(', '))}</span>` : ''}
+              </td>
+              <td class="py-2.5 px-3 font-mono text-xs font-bold whitespace-nowrap">${escapeHtml(rec.sexo || '—')}</td>
+              <td class="py-2.5 px-3 text-xs whitespace-nowrap">
+                ${areas.length ? `<span class="inline-block px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium">${escapeHtml(areas.join(', '))}</span>` : '<span class="text-slate-400">—</span>'}
+              </td>
+              <td class="py-2.5 px-3 text-xs whitespace-nowrap">
+                ${motivos.length ? `<span class="inline-block px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-medium">${escapeHtml(motivos.join(', '))}</span>` : '<span class="text-slate-400">—</span>'}
+              </td>
+              <td class="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 max-w-[200px] truncate" title="${escapeHtml(rec.cie10)}">${escapeHtml(rec.cie10 || '—')}</td>
+              <td class="py-2.5 px-3 font-mono text-xs font-semibold whitespace-nowrap ${reposoSum > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}">${reposoSum}</td>
+              <td class="py-2.5 px-3 whitespace-nowrap text-right">
+                <div class="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-action="copy-row"
+                    data-id="${rec.id}"
+                    class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                    title="Copiar esta fila (59 columnas TSV) para pegar en Excel"
+                  >
+                    Copiar Fila
+                  </button>
+                  <button
+                    type="button"
+                    data-action="edit-row"
+                    data-id="${rec.id}"
+                    class="px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    data-action="delete-row"
+                    data-id="${rec.id}"
+                    class="px-2.5 py-1 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/70 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 transition cursor-pointer"
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /**
+     * Update live TSV preview box for active month (or current draft if month is empty)
+     */
+    function updateTsvPreview() {
+      if (!els.tsvPreviewBox) return;
+      const monthRecords = getMonthRecords();
+      if (monthRecords.length > 0) {
+        const allTsv = recordsToTSV(monthRecords);
+        els.tsvPreviewBox.value = allTsv;
+        els.tsvPreviewMeta.textContent = `Mostrando ${monthRecords.length} fila${monthRecords.length === 1 ? '' : 's'} de ${getMonthName(activeMonth)} ${activeYear} · 59 columnas (A–BG) separadas por tabulador`;
+      } else {
+        const draft = readFormData();
+        els.tsvPreviewBox.value = recordTo59Row(draft).join('\t');
+        els.tsvPreviewMeta.textContent = `Sin registros guardados en ${getMonthName(activeMonth)} ${activeYear} · Vista previa en vivo de la fila actual (59 columnas A–BG)`;
+      }
+    }
+
+    function refreshAll() {
+      persistRecords();
+      renderMonthSelectors();
+      updateKPIs();
+      renderTable();
+      updateTsvPreview();
+    }
+
+    /**
+     * Export active month & populated months as .xlsx using SheetJS
+     */
+    function exportToXLSX() {
+      const monthRecords = getMonthRecords();
+      const sortedMonthKeys = Object.keys(monthlyStore)
+        .filter((k) => Array.isArray(monthlyStore[k]) && monthlyStore[k].length > 0)
+        .sort();
+
+      if (monthRecords.length === 0 && sortedMonthKeys.length === 0) {
+        showToast('No hay registros para exportar a .xlsx.', 'error');
+        return;
+      }
+
+      try {
+        const headers = EXCEL_COLUMNS.map((c) => `${c.col} - ${c.label}`);
+        const wb = XLSX.utils.book_new();
+
+        const keysToExport = sortedMonthKeys.length > 0 ? sortedMonthKeys : [getActiveMonthKey()];
+        keysToExport.forEach((mKey) => {
+          const list = monthlyStore[mKey] || [];
+          const rows = list.map((rec) => recordTo59Row(rec));
+          const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+          const sheetName = mKey.slice(0, 31);
+          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        });
+
+        const filename = `PECS-SSA-MD-19_Morbilidad_${getActiveMonthKey()}_${getTodayISO()}.xlsx`;
+        XLSX.writeFile(wb, filename);
+        showToast(`Exportado ${filename} (${keysToExport.length} hoja${keysToExport.length === 1 ? '' : 's'}).`, 'success');
+      } catch (err) {
+        console.error('XLSX export failed:', err);
+        showToast('Error al generar el archivo .xlsx.', 'error');
+      }
+    }
+
+    /**
+     * Export active month records as .csv
+     */
+    function exportToCSV() {
+      const monthRecords = getMonthRecords();
+      if (monthRecords.length === 0) {
+        showToast(`No hay registros en ${getMonthName(activeMonth)} ${activeYear} para exportar a .csv.`, 'error');
+        return;
+      }
+      const escapeCsvCell = (cell) => {
+        const clean = sanitizeCellText(cell);
+        if (clean.includes('"') || clean.includes(',') || clean.includes(';')) {
+          return `"${clean.replace(/"/g, '""')}"`;
+        }
+        return clean;
+      };
+
+      const headerLine = EXCEL_COLUMNS.map((c) => escapeCsvCell(`${c.col} - ${c.label}`)).join(',');
+      const dataLines = monthRecords.map((rec) => recordTo59Row(rec).map(escapeCsvCell).join(','));
+      const csvContent = '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PECS-SSA-MD-19_Morbilidad_${getActiveMonthKey()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Archivo .csv de ${getMonthName(activeMonth)} ${activeYear} descargado.`, 'success');
+    }
+
+    /**
+     * Compute comprehensive statistical breakdown from a list of records
+     */
+    function computeStatisticalSummary(records) {
+      const total = records.length;
+      const countFlagsRange = (minIdx, maxIdx) => {
+        return EXCEL_COLUMNS.filter((c) => c.idx >= minIdx && c.idx <= maxIdx).map((col) => {
+          let count = 0;
+          records.forEach((rec) => {
+            const row = buildRowCells(rec);
+            if (row[col.idx] === 1) count += 1;
+          });
+          const pct = total > 0 ? ((count / total) * 100).toFixed(1) : '0.0';
+          return { col: col.col, label: col.label, count, pct };
+        });
+      };
+
+      let sexoM = 0;
+      let sexoF = 0;
+      let enfComun = 0;
+      let enfOcup = 0;
+      let diasReposoEnf = 0;
+      let accTrabajo = 0;
+      let incPrimeros = 0;
+      let diasReposoAcc = 0;
+      const cie10Counter = {};
+
+      records.forEach((rec) => {
+        const row = buildRowCells(rec);
+        if (row[17] === 1) sexoM += 1;
+        if (row[18] === 1) sexoF += 1;
+        if (row[35] === 1) enfComun += 1;
+        if (row[36] === 1) enfOcup += 1;
+        diasReposoEnf += Number(row[37]) || 0;
+        if (row[38] === 1) accTrabajo += 1;
+        if (row[39] === 1) incPrimeros += 1;
+        diasReposoAcc += Number(row[40]) || 0;
+
+        const cie = sanitizeCellText(row[34]).toUpperCase();
+        if (cie) {
+          cie10Counter[cie] = (cie10Counter[cie] || 0) + 1;
+        }
+      });
+
+      const topCie10 = Object.entries(cie10Counter)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([diag, count]) => ({
+          diag,
+          count,
+          pct: total > 0 ? ((count / total) * 100).toFixed(1) : '0.0',
+        }));
+
+      return {
+        total,
+        sexo: [
+          { col: 'R', label: 'Masculino (M)', count: sexoM, pct: total > 0 ? ((sexoM / total) * 100).toFixed(1) : '0.0' },
+          { col: 'S', label: 'Femenino (F)', count: sexoF, pct: total > 0 ? ((sexoF / total) * 100).toFixed(1) : '0.0' },
+        ],
+        grupoEdad: countFlagsRange(19, 21),
+        areas: countFlagsRange(2, 13),
+        inmunizaciones: countFlagsRange(22, 25),
+        motivos: countFlagsRange(26, 33),
+        patologias: countFlagsRange(42, 58),
+        eventos: {
+          enfComun,
+          enfOcup,
+          diasReposoEnf,
+          accTrabajo,
+          incPrimeros,
+          diasReposoAcc,
+          diasReposoTotal: diasReposoEnf + diasReposoAcc,
+        },
+        topCie10,
+      };
+    }
+
+    /**
+     * Generate and download a structured PDF Statistical Report using jsPDF + AutoTable
+     */
+    function generateStatisticalPDF(scope = 'month') {
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        showToast('No se pudo cargar la librería PDF. Verifica tu conexión a internet.', 'error');
+        return;
+      }
+
+      const monthName = getMonthName(activeMonth);
+      let targetRecords = [];
+      let periodLabel = '';
+      let fileTag = '';
+
+      if (scope === 'year') {
+        MONTHS.forEach((m) => {
+          const list = monthlyStore[`${activeYear}-${m.code}`] || [];
+          targetRecords.push(...list);
+        });
+        periodLabel = `Consolidado Anual ${activeYear}`;
+        fileTag = `Anual_${activeYear}`;
+      } else {
+        targetRecords = [...getMonthRecords()];
+        periodLabel = `${monthName} ${activeYear} (${getActiveMonthKey()})`;
+        fileTag = getActiveMonthKey();
+      }
+
+      if (targetRecords.length === 0) {
+        showToast(`No hay registros en ${periodLabel} para generar el informe estadístico PDF.`, 'error');
+        return;
+      }
+
+      try {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const stats = computeStatisticalSummary(targetRecords);
+        const generatedAt = `${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`;
+
+        // Header Banner
+        doc.setFillColor(29, 78, 216); // brand blue
+        doc.rect(14, 12, 182, 24, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(13);
+        doc.text('INFORME ESTADÍSTICO DE MORBILIDAD E INMUNIZACIONES', 18, 21);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.text(`PECKSAMBIENTE S.A.  |  Código: PECS-SSA-MD-19  |  Periodo: ${periodLabel}`, 18, 27.5);
+        doc.setFontSize(8);
+        doc.text(`Generado: ${generatedAt}`, 18, 32.5);
+
+        // Executive KPI Summary Table
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('1. Resumen Ejecutivo e Indicadores Generales', 14, 44);
+
+        const totalConsultas = stats.motivos.slice(0, 3).reduce((acc, item) => acc + item.count, 0);
+        const totalExamenes = stats.motivos.slice(3).reduce((acc, item) => acc + item.count, 0);
+        const totalInmunizaciones = stats.inmunizaciones.reduce((acc, item) => acc + item.count, 0);
+
+        doc.autoTable({
+          startY: 47,
+          margin: { left: 14, right: 14 },
+          theme: 'grid',
+          headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 8.5, fontStyle: 'bold' },
+          bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+          head: [['Indicador Clave', 'Valor', 'Detalle / Columnas Excel']],
+          body: [
+            ['Total de Atenciones Registradas', String(stats.total), 'Registros válidos en el periodo (A–BG)'],
+            ['Consultas / Subsecuentes / Urgencias', String(totalConsultas), 'Cols AA (Consulta), AB (Subsecuente), AC (Urgencia)'],
+            ['Exámenes Ocupacionales y Otros', String(totalExamenes), 'Cols AD–AG (Exámenes), AH (Otros)'],
+            ['Dosis de Inmunización Aplicadas', String(totalInmunizaciones), 'Cols W–Z (Hepatitis A/B, DT, Tifoidea, Influenza)'],
+            ['Enfermedad Común / Ocupacional', `${stats.eventos.enfComun} / ${stats.eventos.enfOcup}`, `Días de reposo enfermedad (Col AL): ${stats.eventos.diasReposoEnf}`],
+            ['Accidente Trabajo / Incidente P.A.', `${stats.eventos.accTrabajo} / ${stats.eventos.incPrimeros}`, `Días de reposo accidente (Col AO): ${stats.eventos.diasReposoAcc}`],
+            ['Total Jornadas Perdidas (AL + AO)', String(stats.eventos.diasReposoTotal), 'Suma acumulada de días de reposo'],
+          ],
+        });
+
+        // Section 2: Sexo & Grupo Etario
+        let currentY = doc.lastAutoTable.finalY + 8;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('2. Distribución Demográfica (Sexo y Grupo de Edad)', 14, currentY);
+
+        doc.autoTable({
+          startY: currentY + 3,
+          margin: { left: 14, right: 14 },
+          theme: 'striped',
+          headStyles: { fillColor: [37, 99, 235], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8.5 },
+          head: [['Col', 'Categoría Demográfica', 'Atenciones', '% del Total']],
+          body: [
+            ...stats.sexo.map((s) => [s.col, s.label, String(s.count), `${s.pct}%`]),
+            ...stats.grupoEdad.map((g) => [g.col, `Grupo Etario: ${g.label}`, String(g.count), `${g.pct}%`]),
+          ],
+        });
+
+        // Section 3: Atenciones por Área de Trabajo
+        currentY = doc.lastAutoTable.finalY + 8;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('3. Atenciones por Área de Trabajo (Columnas C – N)', 14, currentY);
+
+        doc.autoTable({
+          startY: currentY + 3,
+          margin: { left: 14, right: 14 },
+          theme: 'striped',
+          headStyles: { fillColor: [37, 99, 235], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8 },
+          head: [['Col', 'Área de Trabajo', 'Atenciones', '% del Total']],
+          body: stats.areas.map((a) => [a.col, a.label, String(a.count), `${a.pct}%`]),
+        });
+
+        // Section 4: Motivos de Atención & Inmunizaciones
+        currentY = doc.lastAutoTable.finalY + 8;
+        if (currentY > 240) {
+          doc.addPage();
+          currentY = 18;
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('4. Motivo de Atención (AA – AH) e Inmunizaciones (W – Z)', 14, currentY);
+
+        doc.autoTable({
+          startY: currentY + 3,
+          margin: { left: 14, right: 14 },
+          theme: 'striped',
+          headStyles: { fillColor: [79, 70, 229], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8 },
+          head: [['Col', 'Clasificación / Vacuna', 'Cantidad', '% del Total']],
+          body: [
+            ...stats.motivos.map((m) => [m.col, `Motivo: ${m.label}`, String(m.count), `${m.pct}%`]),
+            ...stats.inmunizaciones.map((i) => [i.col, `Inmunización: ${i.label}`, String(i.count), `${i.pct}%`]),
+          ],
+        });
+
+        // Section 5: Morbilidad por Grupo de Patologías (AQ - BG)
+        currentY = doc.lastAutoTable.finalY + 8;
+        if (currentY > 235) {
+          doc.addPage();
+          currentY = 18;
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('5. Morbilidad por Grupo de Patologías (Columnas AQ – BG)', 14, currentY);
+
+        doc.autoTable({
+          startY: currentY + 3,
+          margin: { left: 14, right: 14 },
+          theme: 'striped',
+          headStyles: { fillColor: [225, 29, 72], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8 },
+          head: [['Col', 'Grupo de Patología', 'Casos', '% del Total']],
+          body: stats.patologias.map((p) => [p.col, p.label, String(p.count), `${p.pct}%`]),
+        });
+
+        // Section 6: Top CIE-10 Diagnoses
+        if (stats.topCie10.length > 0) {
+          currentY = doc.lastAutoTable.finalY + 8;
+          if (currentY > 240) {
+            doc.addPage();
+            currentY = 18;
+          }
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10.5);
+          doc.text('6. Principales Impresiones Diagnósticas CIE-10 (Columna AI)', 14, currentY);
+
+          doc.autoTable({
+            startY: currentY + 3,
+            margin: { left: 14, right: 14 },
+            theme: 'grid',
+            headStyles: { fillColor: [15, 118, 110], textColor: 255, fontSize: 8.5 },
+            bodyStyles: { fontSize: 8 },
+            head: [['#', 'Impresión Diagnóstica CIE-10', 'Frecuencia', '% del Total']],
+            body: stats.topCie10.map((item, idx) => [String(idx + 1), item.diag, String(item.count), `${item.pct}%`]),
+          });
+        }
+
+        // Section 7: Monthly Breakdown when generating Annual PDF
+        if (scope === 'year') {
+          currentY = doc.lastAutoTable.finalY + 8;
+          if (currentY > 235) {
+            doc.addPage();
+            currentY = 18;
+          }
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10.5);
+          doc.text(`7. Evolución Mensual ${activeYear}`, 14, currentY);
+
+          const monthlyRows = MONTHS.map((m) => {
+            const mList = monthlyStore[`${activeYear}-${m.code}`] || [];
+            const mStats = computeStatisticalSummary(mList);
+            return [
+              m.name,
+              String(mStats.total),
+              String(mStats.inmunizaciones.reduce((a, b) => a + b.count, 0)),
+              String(mStats.eventos.enfComun + mStats.eventos.enfOcup),
+              String(mStats.eventos.accTrabajo + mStats.eventos.incPrimeros),
+              String(mStats.eventos.diasReposoTotal),
+            ];
+          });
+
+          doc.autoTable({
+            startY: currentY + 3,
+            margin: { left: 14, right: 14 },
+            theme: 'grid',
+            headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 8.5 },
+            bodyStyles: { fontSize: 8 },
+            head: [['Mes', 'Atenciones', 'Inmuniz.', 'Enfermedades', 'Acc./Inc.', 'Días Reposo']],
+            body: monthlyRows,
+          });
+        }
+
+        // Footer page numbers on all pages
+        const pageCount = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= pageCount; i++) {
+          doc.setPage(i);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(100, 116, 139);
+          doc.text(
+            `PECS-SSA-MD-19 · Matriz Registro de Morbilidad e Inmunizaciones · Página ${i} de ${pageCount}`,
+            14,
+            290
+          );
+        }
+
+        const pdfFilename = `Informe_Estadistico_PECS-SSA-MD-19_${fileTag}.pdf`;
+        doc.save(pdfFilename);
+        showToast(`Informe PDF "${pdfFilename}" descargado correctamente.`, 'success');
+      } catch (err) {
+        console.error('PDF generation failed:', err);
+        showToast('Error al generar el informe estadístico PDF.', 'error');
+      }
+    }
+
+    /**
+     * Backup all monthly records to .json
+     */
+    function backupToJSON() {
+      const payload = {
+        system: 'PECS-SSA-MD-19',
+        company: 'PECKSAMBIENTE S.A.',
+        activePeriod: getActiveMonthKey(),
+        exportedAt: new Date().toISOString(),
+        months: monthlyStore,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `respaldo_morbilidad_mensual_${activeYear}_${getTodayISO()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Respaldo .json de todos los meses descargado.', 'success');
+    }
+
+    /**
+     * Restore monthly records from .json file (supports monthly map or legacy flat array)
+     */
+    function handleRestoreJSON(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const nextStore = {};
+          let totalCount = 0;
+
+          if (parsed && typeof parsed === 'object' && parsed.months && typeof parsed.months === 'object') {
+            Object.entries(parsed.months).forEach(([mKey, list]) => {
+              if (Array.isArray(list) && list.length > 0) {
+                nextStore[mKey] = list.map((rec) => ({ ...rec, monthKey: rec.monthKey || mKey }));
+                totalCount += list.length;
+              }
+            });
+          } else {
+            const flatList = Array.isArray(parsed) ? parsed : parsed.records;
+            if (!Array.isArray(flatList)) {
+              showToast('El archivo .json no tiene un formato válido.', 'error');
+              return;
+            }
+            flatList.forEach((rec) => {
+              const mKey = inferMonthKeyFromRecord(rec);
+              if (!Array.isArray(nextStore[mKey])) nextStore[mKey] = [];
+              nextStore[mKey].push({ ...rec, monthKey: mKey });
+              totalCount += 1;
+            });
+          }
+
+          openConfirmModal(
+            'Restaurar respaldo .json por mes',
+            `Se restaurarán ${totalCount} registro(s) organizados por mes. ¿Deseas continuar?`,
+            () => {
+              // Clear existing monthly keys first
+              Object.keys(localStorage).forEach((k) => {
+                if (k.startsWith(MONTHLY_STORAGE_PREFIX)) {
+                  localStorage.removeItem(k);
+                }
+              });
+              monthlyStore = nextStore;
+              if (parsed.activePeriod && /^\d{4}-\d{2}$/.test(parsed.activePeriod)) {
+                const [y, m] = parsed.activePeriod.split('-');
+                activeYear = y;
+                activeMonth = m;
+              }
+              refreshAll();
+              showToast(`Restaurados ${totalCount} registro(s) por mes.`, 'success');
+            }
+          );
+        } catch (err) {
+          console.error('JSON parse error:', err);
+          showToast('Error al leer el archivo .json.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    /**
+     * Theme initialization & toggle
+     */
+    function initTheme() {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = savedTheme ? savedTheme === 'dark' : prefersDark;
+      applyTheme(isDark);
+    }
+
+    function applyTheme(isDark) {
+      const root = document.documentElement;
+      if (isDark) {
+        root.classList.add('dark');
+        els.sunIcon.classList.remove('hidden');
+        els.moonIcon.classList.add('hidden');
+      } else {
+        root.classList.remove('dark');
+        els.sunIcon.classList.add('hidden');
+        els.moonIcon.classList.remove('hidden');
+      }
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    }
+
+    /**
+     * Bind all event listeners
+     */
+    function bindEvents() {
+      // Year & Month selectors
+      els.yearSelect.addEventListener('change', (e) => {
+        setActivePeriod(e.target.value, activeMonth, true);
+      });
+
+      els.monthSelect.addEventListener('change', (e) => {
+        setActivePeriod(activeYear, e.target.value, true);
+      });
+
+      els.monthTabsBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-month-code]');
+        if (!btn) return;
+        setActivePeriod(activeYear, btn.getAttribute('data-month-code'), true);
+      });
+
+      // Auto-sync active month when FECHA changes to another YYYY-MM
+      els.fechaInput.addEventListener('change', (e) => {
+        const iso = sanitizeCellText(e.target.value);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+          const [y, m] = iso.split('-');
+          if (y !== activeYear || m !== activeMonth) {
+            setActivePeriod(y, m, false);
+            showToast(`Mes sincronizado automáticamente a ${getMonthName(m)} ${y}.`, 'info');
+          }
+        }
+        updateTsvPreview();
+      });
+
+      // Theme toggle
+      els.themeToggleBtn.addEventListener('click', () => {
+        const currentlyDark = document.documentElement.classList.contains('dark');
+        applyTheme(!currentlyDark);
+      });
+
+      // Now time button
+      els.nowTimeBtn.addEventListener('click', () => {
+        els.horaInput.value = getNowHHMM();
+        updateTsvPreview();
+      });
+
+      // Worker directory autocomplete on name selection or exact match
+      els.nombresInput.addEventListener('change', () => {
+        if (!editingId && tryAutofillWorkerFromDirectory(els.nombresInput.value)) {
+          showToast('Datos del trabajador autocompletados (Cargo, Edad y Sexo).', 'info');
+        }
+      });
+
+      // Age auto-group sync
+      els.edadInput.addEventListener('input', () => {
+        applyAgeGroupFromAge();
+        updateTsvPreview();
+      });
+      els.recalcAgeGroupBtn.addEventListener('click', () => {
+        applyAgeGroupFromAge();
+        updateTsvPreview();
+      });
+
+      // Live TSV preview updates on any form input or checkbox change
+      const liveInputs = [
+        els.horaInput,
+        els.nombresInput,
+        els.cargoInput,
+        els.ageGroup_T,
+        els.ageGroup_U,
+        els.ageGroup_V,
+        els.cie10Input,
+        els.medicacionInput,
+        els.enfComunInput,
+        els.enfOcupInput,
+        els.reposoEnfInput,
+        els.accTrabajoInput,
+        els.incPrimerosInput,
+        els.reposoAccInput,
+      ];
+      liveInputs.forEach((el) => {
+        el.addEventListener('input', updateTsvPreview);
+        el.addEventListener('change', updateTsvPreview);
+      });
+
+      document.querySelectorAll('.sexo-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setSexoSelection(btn.getAttribute('data-sexo'));
+        });
+      });
+
+      document.querySelectorAll('.col-flag-cb').forEach((cb) => {
+        cb.addEventListener('change', updateTsvPreview);
+      });
+
+      // Clear group buttons
+      document.querySelectorAll('.clear-group-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const group = btn.getAttribute('data-clear-group');
+          document.querySelectorAll(`.col-flag-cb[data-group="${group}"]`).forEach((cb) => {
+            cb.checked = false;
+          });
+          updateTsvPreview();
+        });
+      });
+
+      // Clear form & cancel edit
+      els.clearFormBtn.addEventListener('click', () => {
+        clearForm(els.keepDateCheckbox.checked);
+        showToast('Formulario limpiado.', 'info');
+      });
+
+      els.cancelEditBtn.addEventListener('click', () => {
+        clearForm(els.keepDateCheckbox.checked);
+        showToast('Edición cancelada.', 'info');
+      });
+
+      // Submit form (Add or Update record into its corresponding YYYY-MM bucket)
+      const saveRecordFromForm = async (shouldCopyRowAfter = false) => {
+        const nombresClean = sanitizeCellText(els.nombresInput.value);
+        if (!els.fechaInput.value) {
+          showToast('Selecciona una FECHA válida (Columna A).', 'error');
+          els.fechaInput.focus();
+          return false;
+        }
+        if (!els.horaInput.value) {
+          showToast('Selecciona una HORA DE ATENCIÓN (Columna B).', 'error');
+          els.horaInput.focus();
+          return false;
+        }
+        if (!nombresClean) {
+          showToast('Ingresa NOMBRES Y APELLIDOS del trabajador (Columna O).', 'error');
+          els.nombresInput.focus();
+          return false;
+        }
+
+        const recordData = readFormData(editingId);
+        const targetMonthKey = recordData.monthKey || getActiveMonthKey();
+        const [recYear, recMonth] = targetMonthKey.split('-');
+
+        // Persist worker's name, cargo, edad, sexo & area in directory for future days
+        saveWorkerToDirectory(recordData);
+
+        if (editingId) {
+          if (editingMonthKey && editingMonthKey !== targetMonthKey && Array.isArray(monthlyStore[editingMonthKey])) {
+            monthlyStore[editingMonthKey] = monthlyStore[editingMonthKey].filter((r) => r.id !== editingId);
+          }
+          const destList = getMonthRecords(targetMonthKey);
+          const idx = destList.findIndex((r) => r.id === editingId);
+          if (idx !== -1) {
+            destList[idx] = recordData;
+          } else {
+            destList.push(recordData);
+          }
+          activeYear = recYear;
+          activeMonth = recMonth;
+          refreshAll();
+          showToast(`Registro actualizado en ${getMonthName(activeMonth)} ${activeYear}.`, 'success');
+        } else {
+          const destList = getMonthRecords(targetMonthKey);
+          destList.push(recordData);
+          activeYear = recYear;
+          activeMonth = recMonth;
+          refreshAll();
+          showToast(`Registro guardado en ${getMonthName(activeMonth)} ${activeYear}.`, 'success');
+        }
+
+        if (shouldCopyRowAfter) {
+          const tsvRow = recordTo59Row(recordData).join('\t');
+          const copied = await copyToClipboard(tsvRow);
+          if (copied) {
+            showToast('Registro guardado y fila copiada al portapapeles para Excel.', 'success');
+          } else {
+            showToast('Registro guardado, pero no se pudo copiar automáticamente.', 'info');
+          }
+        }
+
+        clearForm(els.keepDateCheckbox.checked);
+        return true;
+      };
+
+      els.recordForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await saveRecordFromForm(false);
+      });
+
+      els.saveAndCopyBtn.addEventListener('click', async () => {
+        await saveRecordFromForm(true);
+      });
+
+      // Copy current draft TSV
+      if (els.copyCurrentDraftTsvBtn) {
+        els.copyCurrentDraftTsvBtn.addEventListener('click', async () => {
+          const draft = readFormData();
+          const tsv = recordTo59Row(draft).join('\t');
+          const ok = await copyToClipboard(tsv);
+          showToast(ok ? 'Fila actual del formulario copiada (59 columnas TSV).' : 'No se pudo copiar al portapapeles.', ok ? 'success' : 'error');
+        });
+      }
+
+      // Copy active month TSV
+      const handleCopyMonthTSV = async () => {
+        const monthRecords = getMonthRecords();
+        const mLabel = `${getMonthName(activeMonth)} ${activeYear}`;
+        if (monthRecords.length === 0) {
+          showToast(`No hay registros guardados en ${mLabel} para copiar.`, 'error');
+          return;
+        }
+        const monthTsv = recordsToTSV(monthRecords);
+        const ok = await copyToClipboard(monthTsv);
+        showToast(
+          ok
+            ? `Copiadas ${monthRecords.length} fila${monthRecords.length === 1 ? '' : 's'} de ${mLabel} (59 columnas A–BG) para Excel.`
+            : 'No se pudo copiar al portapapeles.',
+          ok ? 'success' : 'error'
+        );
+      };
+
+      if (els.copyAllTsvBtn) els.copyAllTsvBtn.addEventListener('click', handleCopyMonthTSV);
+      if (els.copyAllHeaderBtn) els.copyAllHeaderBtn.addEventListener('click', handleCopyMonthTSV);
+
+      // Copy all months TSV
+      if (els.copyAllMonthsTsvBtn) {
+        els.copyAllMonthsTsvBtn.addEventListener('click', async () => {
+          const sortedKeys = Object.keys(monthlyStore)
+            .filter((k) => Array.isArray(monthlyStore[k]) && monthlyStore[k].length > 0)
+            .sort();
+          const combined = sortedKeys.flatMap((k) => monthlyStore[k]);
+          if (combined.length === 0) {
+            showToast('No hay registros guardados en ningún mes.', 'error');
+            return;
+          }
+          const ok = await copyToClipboard(recordsToTSV(combined));
+          showToast(
+            ok
+              ? `Copiados ${combined.length} registro(s) de ${sortedKeys.length} mes(es) en formato TSV.`
+              : 'No se pudo copiar al portapapeles.',
+            ok ? 'success' : 'error'
+          );
+        });
+      }
+
+      // Table row actions (event delegation)
+      els.recordsTableBody.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-action');
+        const id = btn.getAttribute('data-id');
+        const mKey = getActiveMonthKey();
+        const monthList = getMonthRecords(mKey);
+        const target = monthList.find((r) => r.id === id);
+        if (!target) return;
+
+        if (action === 'copy-row') {
+          const rowTsv = recordTo59Row(target).join('\t');
+          const ok = await copyToClipboard(rowTsv);
+          showToast(
+            ok ? `Fila de "${target.nombres || 'registro'}" copiada para pegar en Excel.` : 'Error al copiar fila.',
+            ok ? 'success' : 'error'
+          );
+        } else if (action === 'edit-row') {
+          loadRecordIntoForm(target, mKey);
+        } else if (action === 'delete-row') {
+          openConfirmModal(
+            'Eliminar registro',
+            `¿Deseas eliminar el registro de "${target.nombres || 'este trabajador'}" (${target.fecha})?`,
+            () => {
+              monthlyStore[mKey] = monthList.filter((r) => r.id !== id);
+              if (editingId === id) {
+                clearForm(els.keepDateCheckbox.checked);
+              }
+              refreshAll();
+              showToast('Registro eliminado.', 'info');
+            }
+          );
+        }
+      });
+
+      // Search filter
+      els.searchRecordsInput.addEventListener('input', renderTable);
+
+      // Export & Backup actions
+      els.exportPdfReportBtn.addEventListener('click', () => {
+        const monthCount = getMonthRecords().length;
+        const yearCount = MONTHS.reduce((acc, m) => acc + (monthlyStore[`${activeYear}-${m.code}`] || []).length, 0);
+
+        if (monthCount === 0 && yearCount === 0) {
+          showToast('No hay registros guardados para generar el informe estadístico PDF.', 'error');
+          return;
+        }
+
+        if (yearCount > monthCount && monthCount > 0) {
+          openConfirmModal(
+            'Generar Informe Estadístico PDF',
+            `Haz clic en "Confirmar" para generar el informe del mes activo (${getMonthName(activeMonth)} ${activeYear}: ${monthCount} registros), o cancela para elegir.`,
+            () => generateStatisticalPDF('month')
+          );
+          // Also offer immediate monthly generation if user prefers direct click
+        } else if (monthCount > 0) {
+          generateStatisticalPDF('month');
+        } else {
+          generateStatisticalPDF('year');
+        }
+      });
+      els.exportXlsxBtn.addEventListener('click', exportToXLSX);
+      els.exportCsvBtn.addEventListener('click', exportToCSV);
+      els.backupJsonBtn.addEventListener('click', backupToJSON);
+      els.restoreJsonInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) {
+          handleRestoreJSON(file);
+          e.target.value = '';
+        }
+      });
+
+      // Clear active month records
+      els.clearAllRecordsBtn.addEventListener('click', () => {
+        const mKey = getActiveMonthKey();
+        const monthList = getMonthRecords(mKey);
+        const mLabel = `${getMonthName(activeMonth)} ${activeYear}`;
+        if (monthList.length === 0) {
+          showToast(`Ya no hay registros guardados en ${mLabel}.`, 'info');
+          return;
+        }
+        openConfirmModal(
+          `Limpiar registros de ${mLabel}`,
+          `Se eliminarán permanentemente los ${monthList.length} registro(s) guardados en ${mLabel}. ¿Estás seguro?`,
+          () => {
+            monthlyStore[mKey] = [];
+            clearForm();
+            refreshAll();
+            showToast(`Registros de ${mLabel} eliminados.`, 'info');
+          }
+        );
+      });
+
+      // Confirm modal buttons
+      els.confirmCancelBtn.addEventListener('click', closeConfirmModal);
+      els.confirmAcceptBtn.addEventListener('click', () => {
+        const cb = pendingConfirmCallback;
+        closeConfirmModal();
+        if (typeof cb === 'function') cb();
+      });
+      els.confirmModal.addEventListener('click', (e) => {
+        if (e.target === els.confirmModal) closeConfirmModal();
+      });
+    }
+
+    /**
+     * Boot application
+     */
+    function init() {
+      initTheme();
+      renderCheckboxGroup(els.areaGrid, 'area');
+      renderCheckboxGroup(els.inmunizacionGrid, 'inmunizacion');
+      renderCheckboxGroup(els.motivoGrid, 'motivo');
+      renderCheckboxGroup(els.patologiasGrid, 'patologia');
+
+      monthlyStore = loadPersistedRecords();
+      workersDirectory = loadWorkersDirectory();
+      try {
+        localStorage.setItem(WORKERS_DIR_KEY, JSON.stringify(workersDirectory));
+      } catch (_) {}
+      renderWorkersDatalist();
+
+      els.yearSelect.value = activeYear;
+      els.fechaInput.value = getDefaultDateForActivePeriod();
+      els.horaInput.value = getNowHHMM();
+
+      bindEvents();
+      refreshAll();
+    }
+
+    document.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
