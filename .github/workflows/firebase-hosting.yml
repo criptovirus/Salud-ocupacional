@@ -27,7 +27,20 @@ jobs:
       - name: Install dependencies and build
         run: npm install && npm run build
 
+      - name: Check Firebase secret
+        id: check_secret
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "FIREBASE_SERVICE_ACCOUNT secret is not set yet; skipping Firebase Hosting deploy."
+          fi
+
       - name: Deploy to Firebase Hosting
+        if: steps.check_secret.outputs.configured == 'true'
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
