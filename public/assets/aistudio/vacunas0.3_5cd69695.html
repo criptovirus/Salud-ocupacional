@@ -1,0 +1,1688 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control Esquema de Vacunación | PECS-SSA-DM-16</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💉</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slate: { 850: '#172033', 950: '#0b1120' }
+          }
+        }
+      }
+    }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 9999px; }
+    .tab-active { border-bottom: 2px solid #10b981; color: #10b981; font-weight: 600; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors duration-200">
+
+  <!-- HEADER COMPACTO -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 py-2 shadow-sm">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-lg">💉</div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight leading-none">Control de Inmunizaciones SSO</h1>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">PECS-SSA-DM-16</span>
+            <span id="templateStatusBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30" title="Plantilla original de Excel guardada para preservar estilos y estructura">📑 Plantilla Original Activa</span>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">PECSAMBIENTE S.A. & PECSAGRO · Fecha corte: <span id="headerDate" class="font-semibold text-slate-700 dark:text-slate-300"></span></p>
+        </div>
+      </div>
+
+      <!-- ACCIONES PRINCIPALES -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition">
+          <span>📥 Cargar Excel</span>
+          <input type="file" id="excelInput" accept=".xlsx,.xls" class="hidden" />
+        </label>
+        <button onclick="openNewWorkerModal()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition">
+          <span>+ Trabajador / Dosis</span>
+        </button>
+        <button onclick="exportFullExcel()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition" title="Exportar Matriz Completa XLSX conservando formato original">
+          <span>📊 XLSX Original</span>
+        </button>
+        <button onclick="exportJSON()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition" title="Respaldo JSON">
+          <span>💾 JSON</span>
+        </button>
+        <label class="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition" title="Restaurar JSON">
+          <span>📂 Restaurar</span>
+          <input type="file" id="jsonInput" accept=".json" class="hidden" />
+        </label>
+        <button onclick="resetToEmbedded()" class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition" title="Limpiar base local">
+          <span>🔄</span>
+        </button>
+        <button onclick="toggleTheme()" id="themeBtn" class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-xs bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition" title="Cambiar tema">
+          ☀️
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1600px] mx-auto px-3 py-3 space-y-3">
+
+    <!-- BANNER DE ALERTA INMEDIATA -->
+    <div id="alertBanner" class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <span class="text-lg">🔔</span>
+        <div class="text-xs">
+          <span class="font-bold text-amber-600 dark:text-amber-400" id="bannerTitle">Alerta de Pedido de Biológicos:</span>
+          <span id="bannerText" class="text-slate-700 dark:text-slate-200">Cargando análisis...</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="text-[11px] text-slate-500 dark:text-slate-400">Ventana alerta:</span>
+        <select id="windowDaysSelect" onchange="recalculateAll()" class="text-xs rounded-lg px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold">
+          <option value="15">15 días</option>
+          <option value="30" selected>30 días (1 Mes)</option>
+          <option value="60">60 días (2 Meses)</option>
+          <option value="90">90 días (Trimestre)</option>
+        </select>
+        <select id="companyFilterGlobal" onchange="recalculateAll()" class="text-xs rounded-lg px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold">
+          <option value="ACTIVOS">Todos Activos (PECSAMBIENTE + PECSAGRO)</option>
+          <option value="PECSAMBIENTE">Solo PECSAMBIENTE</option>
+          <option value="PECSAGRO">Solo PECSAGRO</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- 4 KPIs SUPERIORES -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">Trabajadores Activos</span>
+          <span class="text-base">👷</span>
+        </div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpiActive" class="text-2xl font-bold text-slate-900 dark:text-white">0</span>
+          <span id="kpiRetiredInfo" class="text-[11px] text-slate-500 dark:text-slate-400">0 retirados excluidos</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium uppercase tracking-wider text-amber-600 dark:text-amber-400">Dosis a Pedir (Ventana)</span>
+          <span class="text-base">📦</span>
+        </div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpiUpcomingDoses" class="text-2xl font-bold text-amber-600 dark:text-amber-400">0</span>
+          <span id="kpiUpcomingWorkers" class="text-[11px] text-slate-500 dark:text-slate-400">en 0 trabajadores</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-rose-500/40 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium uppercase tracking-wider text-rose-600 dark:text-rose-400">Dosis Vencidas / Sin 1ra</span>
+          <span class="text-base">⚠️</span>
+        </div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpiOverdueDoses" class="text-2xl font-bold text-rose-600 dark:text-rose-400">0</span>
+          <span id="kpiOverdueWorkers" class="text-[11px] text-slate-500 dark:text-slate-400">requieren regularización</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-emerald-500/40 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Cumplimiento Vigente</span>
+          <span class="text-base">🛡️</span>
+        </div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpiCompliance" class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">0%</span>
+          <span class="text-[11px] text-slate-500 dark:text-slate-400">4 biológicos clave</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- GRÁFICOS INTERACTIVOS -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div class="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Demanda por Biológico (Próxima Ventana vs Vencidas)</h2>
+        </div>
+        <div class="h-56">
+          <canvas id="vaccineChart"></canvas>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Distribución por Área / Frente Operativo (Top 10 Áreas)</h2>
+        </div>
+        <div class="h-56">
+          <canvas id="areaChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- NAVEGACIÓN DE PESTAÑAS -->
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
+      <div class="flex flex-wrap border-b border-slate-200 dark:border-slate-800 px-3 bg-slate-50/60 dark:bg-slate-900">
+        <button id="tabBtnPedido" onclick="switchTab('pedido')" class="tab-active px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition">
+          <span>📋 Pedido de Biológicos (Próximas)</span>
+          <span id="badgePedido" class="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold">0</span>
+        </button>
+        <button id="tabBtnVencidas" onclick="switchTab('vencidas')" class="px-3.5 py-2.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1.5 transition">
+          <span>🚨 Alertas Vencidas / Sin Esquema</span>
+          <span id="badgeVencidas" class="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-500/20 text-rose-600 dark:text-rose-400 font-bold">0</span>
+        </button>
+        <button id="tabBtnDirectorio" onclick="switchTab('directorio')" class="px-3.5 py-2.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1.5 transition">
+          <span>👥 Matriz Completa del Personal</span>
+          <span id="badgeDirectorio" class="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-500/20 text-slate-600 dark:text-slate-300 font-bold">0</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: PEDIDO DE BIOLÓGICOS (VENTANA 1 MES) -->
+      <div id="tabPedido" class="p-3 space-y-3">
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+          <div class="xl:col-span-7 overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase text-[10px]">
+                <tr>
+                  <th class="px-3 py-2">Biológico (Enfoque SSO)</th>
+                  <th class="px-3 py-2 text-center">Dosis a Pedir</th>
+                  <th class="px-3 py-2">Desglose por Tipo de Dosis</th>
+                </tr>
+              </thead>
+              <tbody id="summaryOrderBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+
+          <div class="xl:col-span-5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2.5">
+            <div class="text-xs font-bold text-slate-700 dark:text-slate-200">Exportar Orden de Compra / Requerimiento Médico</div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Genera el listado consolidado para farmacia/proveedor o pega directamente en tu hoja de Excel sin saltos de línea.</p>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="copyOrderTSV()" class="flex-1 min-w-[160px] px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition flex items-center justify-center gap-1.5">
+                <span>📋 Copiar TSV para Excel</span>
+              </button>
+              <button onclick="exportOrderPDF()" class="flex-1 min-w-[160px] px-3 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-sm transition flex items-center justify-center gap-1.5">
+                <span>📄 Orden de Pedido PDF</span>
+              </button>
+            </div>
+            <div id="copyFeedback" class="hidden text-[11px] text-emerald-500 font-semibold">✅ Tabla copiada al portapapeles en formato TSV (lista para pegar con Ctrl+V en Excel).</div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <input type="text" id="orderSearch" oninput="renderOrderTable()" placeholder="Buscar por nombre, cédula o cargo..." class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 w-60" />
+          <select id="orderVacFilter" onchange="renderOrderTable()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+            <option value="ALL">Todas las vacunas (4)</option>
+            <option value="Hepatitis A y B">Hepatitis A y B</option>
+            <option value="Tétanos / Difteria">Tétanos / Difteria</option>
+            <option value="Tifoidea">Tifoidea</option>
+            <option value="Fiebre Amarilla">Fiebre Amarilla</option>
+          </select>
+          <select id="orderAreaFilter" onchange="renderOrderTable()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+            <option value="ALL">Todas las áreas</option>
+          </select>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[480px] scrollbar-thin">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
+              <tr>
+                <th class="px-2.5 py-2">Fecha Prog.</th>
+                <th class="px-2.5 py-2 text-center">Plazo</th>
+                <th class="px-2.5 py-2">Empresa</th>
+                <th class="px-2.5 py-2">Apellidos y Nombres</th>
+                <th class="px-2.5 py-2">Cédula</th>
+                <th class="px-2.5 py-2">Cargo</th>
+                <th class="px-2.5 py-2">Área</th>
+                <th class="px-2.5 py-2">Vacuna a Pedir</th>
+                <th class="px-2.5 py-2">Dosis / Esquema</th>
+                <th class="px-2.5 py-2 text-center">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="orderTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 2: ALERTAS VENCIDAS / SIN PRIMERA DOSIS -->
+      <div id="tabVencidas" class="hidden p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="overdueSearch" oninput="renderOverdueTable()" placeholder="Buscar trabajador o área..." class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 w-60" />
+            <select id="overdueTypeFilter" onchange="renderOverdueTable()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+              <option value="ALL">Todas las alertas (Vencidas + Sin 1ra dosis)</option>
+              <option value="VENCIDA">Solo Dosis Programadas Vencidas</option>
+              <option value="SIN_INICIAR">Solo Sin 1ra Dosis Registrada</option>
+            </select>
+            <select id="overdueVacFilter" onchange="renderOverdueTable()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+              <option value="ALL">Todas las vacunas</option>
+              <option value="Hepatitis A y B">Hepatitis A y B</option>
+              <option value="Tétanos / Difteria">Tétanos / Difteria</option>
+              <option value="Tifoidea">Tifoidea</option>
+              <option value="Fiebre Amarilla">Fiebre Amarilla</option>
+            </select>
+          </div>
+          <button onclick="copyOverdueTSV()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">
+            📋 Copiar Vencidas TSV
+          </button>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[500px] scrollbar-thin">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
+              <tr>
+                <th class="px-2.5 py-2">Estado</th>
+                <th class="px-2.5 py-2">Fecha Vencida</th>
+                <th class="px-2.5 py-2">Empresa</th>
+                <th class="px-2.5 py-2">Apellidos y Nombres</th>
+                <th class="px-2.5 py-2">Cédula</th>
+                <th class="px-2.5 py-2">Área</th>
+                <th class="px-2.5 py-2">Biológico</th>
+                <th class="px-2.5 py-2">Dosis Pendiente</th>
+                <th class="px-2.5 py-2 text-center">Registrar</th>
+              </tr>
+            </thead>
+            <tbody id="overdueTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 3: DIRECTORIO GENERAL -->
+      <div id="tabDirectorio" class="hidden p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="dirSearch" oninput="renderDirectoryTable()" placeholder="Buscar por nombre, cédula, cargo o área..." class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 w-64" />
+            <select id="dirStatusFilter" onchange="renderDirectoryTable()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+              <option value="ACTIVOS">Activos (PECSAMBIENTE / PECSAGRO)</option>
+              <option value="RETIRADOS">Solo Retirados</option>
+              <option value="ALL">Todos (Activos + Retirados)</option>
+            </select>
+          </div>
+          <span id="dirCountLabel" class="text-xs text-slate-500 dark:text-slate-400"></span>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[520px] scrollbar-thin">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
+              <tr>
+                <th class="px-2.5 py-2">Empresa</th>
+                <th class="px-2.5 py-2">Apellidos y Nombres</th>
+                <th class="px-2.5 py-2">Cédula</th>
+                <th class="px-2.5 py-2">Cargo / Área</th>
+                <th class="px-2.5 py-2 text-center">F. Amarilla</th>
+                <th class="px-2.5 py-2 text-center">Tifoidea</th>
+                <th class="px-2.5 py-2 text-center">Hepatitis A/B</th>
+                <th class="px-2.5 py-2 text-center">Tétanos/Dift.</th>
+                <th class="px-2.5 py-2 text-center">Gestión / Estado</th>
+              </tr>
+            </thead>
+            <tbody id="dirTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- MODAL DE EDICIÓN / REGISTRO DE VACUNAS -->
+  <div id="workerModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
+        <div>
+          <h3 id="modalTitle" class="text-sm font-bold">Ficha de Vacunación del Trabajador</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Al ingresar una dosis aplicada, puedes autocalcular las fechas de dosis subsecuentes según protocolo PECS-SSA-DM-16.</p>
+        </div>
+        <button onclick="closeWorkerModal()" class="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-bold">✕</button>
+      </div>
+
+      <form id="workerForm" onsubmit="saveWorkerForm(event)" class="p-4 space-y-4 text-xs">
+        <input type="hidden" id="editWorkerId" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1">Empresa / Estado</label>
+            <select id="fEmpresa" onchange="toggleRetirementField()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+              <option value="PECSAMBIENTE">PECSAMBIENTE (Activo)</option>
+              <option value="PECSAGRO">PECSAGRO (Activo)</option>
+              <option value="RETIRADOS">RETIRADOS (Inactivo)</option>
+            </select>
+          </div>
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-semibold mb-1">Apellidos y Nombres *</label>
+            <input type="text" id="fNombre" required class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-1">N° Cédula</label>
+            <input type="text" id="fCedula" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-1">Cargo</label>
+            <input type="text" id="fCargo" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase" />
+          </div>
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-semibold mb-1">Área de Trabajo</label>
+            <input type="text" id="fArea" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase" />
+          </div>
+          <div id="retireDateBox" class="hidden">
+            <label class="block text-[11px] font-semibold mb-1 text-rose-500">Fecha / Nota Retiro</label>
+            <input type="text" id="fFechaRetiro" placeholder="YYYY-MM-DD" class="w-full px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/40" />
+          </div>
+          <div class="lg:col-span-2 flex items-end">
+            <button type="button" onclick="autoCalculateProtocolDates()" class="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-500 border border-blue-500/40 hover:bg-blue-600/30 font-semibold transition">
+              ⚡ Autocalcular fechas futuras
+            </button>
+          </div>
+        </div>
+
+        <!-- BLOQUES DE VACUNAS -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <!-- HEPATITIS A Y B -->
+          <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 space-y-2">
+            <div class="font-bold text-emerald-500">1. Hepatitis A y B (1ra, +1m, +6m, Refuerzos 5 años)</div>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="text-[10px] text-slate-400">1ra Dosis</label><input type="text" id="hep0" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">2da (+1 mes)</label><input type="text" id="hep1" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">3ra (+6 meses)</label><input type="text" id="hep2" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Ref. 1 (5 años)</label><input type="text" id="hep3" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Ref. 2 (5 años)</label><input type="text" id="hep4" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Ref. 3 (5 años)</label><input type="text" id="hep5" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+            </div>
+          </div>
+
+          <!-- TÉTANOS / DIFTERIA -->
+          <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 space-y-2">
+            <div class="font-bold text-blue-500">2. Tétanos / Difteria (5 dosis + Refuerzos 10 años)</div>
+            <div class="grid grid-cols-4 gap-2">
+              <div><label class="text-[10px] text-slate-400">1ra Dosis</label><input type="text" id="tet0" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">2da (+1m)</label><input type="text" id="tet1" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">3ra (+6m)</label><input type="text" id="tet2" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">4ta (+1a)</label><input type="text" id="tet3" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">5ta (+1a)</label><input type="text" id="tet4" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Ref. 1 (10a)</label><input type="text" id="tet5" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div class="col-span-2"><label class="text-[10px] text-slate-400">Ref. 2 (10a)</label><input type="text" id="tet6" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+            </div>
+          </div>
+
+          <!-- TIFOIDEA -->
+          <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 space-y-2">
+            <div class="font-bold text-amber-500">3. Fiebre Tifoidea (Dosis Única + Refuerzo 3 años)</div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-[10px] text-slate-400">Dosis Única</label><input type="text" id="tif0" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Refuerzo (3 años)</label><input type="text" id="tif1" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+            </div>
+          </div>
+
+          <!-- FIEBRE AMARILLA -->
+          <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 space-y-2">
+            <div class="font-bold text-purple-500">4. Fiebre Amarilla (Dosis Única + Refuerzo 10 años)</div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-[10px] text-slate-400">Dosis Única</label><input type="text" id="fa0" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+              <div><label class="text-[10px] text-slate-400">Refuerzo (10 años)</label><input type="text" id="fa1" placeholder="YYYY-MM-DD" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div id="modalQuickStatusArea"></div>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" onclick="closeWorkerModal()" class="px-3.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-medium">Cancelar</button>
+            <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow">Guardar Cambios</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const EMBEDDED_SEED = [];
+    const STORAGE_KEY = 'pecs_ssa_dm16_vacunas_v2';
+    const TEMPLATE_B64_KEY = 'pecs_ssa_dm16_template_b64_v2';
+    const TEMPLATE_META_KEY = 'pecs_ssa_dm16_template_meta_v2';
+
+    let workers = [];
+    let templateWorkbookBase64 = null;
+    let templateSheetMeta = {}; // { PECSAMBIENTE: { startRow: 7, colOffset: 0 }, ... }
+    let upcomingItems = [];
+    let overdueItems = [];
+    let vaccineChartInstance = null;
+    let areaChartInstance = null;
+
+    const LABELS = {
+      fa: ['Dosis Única', 'Refuerzo (10 años)'],
+      tif: ['Dosis Única', 'Refuerzo (3 años)'],
+      hep: ['1ra Dosis', '2da Dosis (+1 mes)', '3ra Dosis (+6 meses)', 'Refuerzo 1 (5 años)', 'Refuerzo 2 (5 años)', 'Refuerzo 3 (5 años)'],
+      tet: ['1ra Dosis', '2da Dosis (+1 mes)', '3ra Dosis (+6 meses)', '4ta Dosis (+1 año)', '5ta Dosis (+1 año)', 'Refuerzo 1 (10 años)', 'Refuerzo 2 (10 años)']
+    };
+
+    function arrayBufferToBase64(buffer) {
+      let binary = '';
+      const bytes = new Uint8Array(buffer);
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return window.btoa(binary);
+    }
+
+    function base64ToUint8Array(base64) {
+      const binaryString = window.atob(base64);
+      const len = binaryString.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    function unpackSeed(packed) {
+      const empMap = ['PECSAMBIENTE', 'PECSAGRO', 'RETIRADOS'];
+      return packed.map((r, idx) => ({
+        id: 'W-' + (idx + 1),
+        empresa: empMap[r[0]] || 'PECSAMBIENTE',
+        empresaOrigen: (r[0] !== 2 ? (empMap[r[0]] || 'PECSAMBIENTE') : 'PECSAMBIENTE'),
+        activo: r[0] !== 2,
+        fechaRetiro: '',
+        nombre: r[1] || '',
+        cedula: r[2] || '',
+        cargo: r[3] || '',
+        area: r[4] || '',
+        estadoDoc: r[5] || '',
+        fa: r[6] || ['', ''],
+        tif: r[7] || ['', ''],
+        hep: r[8] || ['', '', '', '', '', ''],
+        tet: r[9] || ['', '', '', '', '', '', ''],
+        cov: r[10] || ['', '', '', ''],
+        inf: r[11] || '',
+        sar: r[12] || '',
+        extraCols: {}
+      }));
+    }
+
+    function initApp() {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        try {
+          workers = JSON.parse(saved);
+        } catch (e) {
+          workers = unpackSeed(EMBEDDED_SEED);
+        }
+      } else {
+        workers = unpackSeed(EMBEDDED_SEED);
+        saveToStorage();
+      }
+
+      templateWorkbookBase64 = localStorage.getItem(TEMPLATE_B64_KEY) || null;
+      try {
+        templateSheetMeta = JSON.parse(localStorage.getItem(TEMPLATE_META_KEY) || '{}');
+      } catch (e) {
+        templateSheetMeta = {};
+      }
+      updateTemplateBadge();
+
+      const today = getTodayLocal();
+      document.getElementById('headerDate').textContent = formatDateISO(today);
+      populateAreaFilter();
+      recalculateAll();
+    }
+
+    function updateTemplateBadge() {
+      const badge = document.getElementById('templateStatusBadge');
+      if (templateWorkbookBase64) {
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function saveToStorage() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(workers));
+    }
+
+    function saveTemplateToStorage(b64, meta) {
+      templateWorkbookBase64 = b64;
+      templateSheetMeta = meta;
+      localStorage.setItem(TEMPLATE_META_KEY, JSON.stringify(meta));
+      try {
+        localStorage.setItem(TEMPLATE_B64_KEY, b64);
+      } catch (e) {
+        console.warn('Plantilla Excel supera límite de localStorage; se mantendrá activa en memoria durante esta sesión.');
+      }
+      updateTemplateBadge();
+    }
+
+    function resetToEmbedded() {
+      if (!confirm('¿Limpiar la base local actual? Si tienes una plantilla cargada también se desvinculará.')) return;
+      workers = unpackSeed(EMBEDDED_SEED);
+      templateWorkbookBase64 = null;
+      templateSheetMeta = {};
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(TEMPLATE_B64_KEY);
+      localStorage.removeItem(TEMPLATE_META_KEY);
+      updateTemplateBadge();
+      populateAreaFilter();
+      recalculateAll();
+    }
+
+    function getTodayLocal() {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    }
+
+    function formatDateISO(d) {
+      if (!d || isNaN(d.getTime())) return '';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function addDays(d, days) {
+      const res = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      res.setDate(res.getDate() + days);
+      return res;
+    }
+
+    function addMonths(d, months) {
+      const res = new Date(d.getFullYear(), d.getMonth() + months, d.getDate());
+      return res;
+    }
+
+    function addYears(d, years) {
+      const res = new Date(d.getFullYear() + years, d.getMonth(), d.getDate());
+      return res;
+    }
+
+    function parseSmartDate(raw) {
+      if (!raw) return null;
+      if (raw instanceof Date && !isNaN(raw.getTime())) {
+        let y = raw.getFullYear();
+        if (y >= 1930 && y <= 1939) y += 100;
+        return new Date(y, raw.getMonth(), raw.getDate());
+      }
+      if (typeof raw === 'number' && raw > 10000 && raw < 90000) {
+        const utcDays = Math.floor(raw - 25569);
+        const d = new Date(utcDays * 86400 * 1000);
+        let y = d.getUTCFullYear();
+        if (y >= 1930 && y <= 1939) y += 100;
+        return new Date(y, d.getUTCMonth(), d.getUTCDate());
+      }
+      const s = String(raw).trim();
+      if (!s) return null;
+
+      const isoMatch = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (isoMatch) {
+        let y = parseInt(isoMatch[1], 10);
+        if (y >= 1930 && y <= 1939) y += 100;
+        return new Date(y, parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+      }
+
+      const dmyMatch = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+      if (dmyMatch) {
+        const day = parseInt(dmyMatch[1], 10);
+        const mon = parseInt(dmyMatch[2], 10);
+        let y = parseInt(dmyMatch[3], 10);
+        if (y < 100) y += (y >= 30 && y <= 99 ? 1900 : 2000);
+        if (y >= 1930 && y <= 1939) y += 100;
+        if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+          return new Date(y, mon - 1, day);
+        }
+      }
+
+      const monthsMap = { jan:0, ene:0, feb:1, mar:2, apr:3, abr:4, may:4, jun:5, jul:6, aug:7, ago:7, sep:8, set:8, oct:9, nov:10, dec:11, dic:11 };
+      const textMonthMatch = s.match(/(\d{1,2})[\-\/\s]([a-zA-Z]{3})[\-\/\s](\d{2,4})/);
+      if (textMonthMatch) {
+        const day = parseInt(textMonthMatch[1], 10);
+        const mKey = textMonthMatch[2].toLowerCase();
+        let y = parseInt(textMonthMatch[3], 10);
+        if (y < 100) y += (y >= 40 ? 1900 : 2000);
+        if (y >= 1930 && y <= 1939) y += 100;
+        if (monthsMap[mKey] !== undefined) {
+          return new Date(y, monthsMap[mKey], day);
+        }
+      }
+      return null;
+    }
+
+    function populateAreaFilter() {
+      const areas = [...new Set(workers.filter(w => w.activo && w.area).map(w => w.area))].sort();
+      const sel = document.getElementById('orderAreaFilter');
+      const current = sel.value;
+      sel.innerHTML = '<option value="ALL">Todas las áreas</option>' + areas.map(a => `<option value="${a}">${a}</option>`).join('');
+      if (areas.includes(current)) sel.value = current;
+    }
+
+    // MOVER TRABAJADOR ENTRE ACTIVOS Y RETIRADOS
+    function moveWorkerToRetired(id) {
+      const w = workers.find(x => x.id === id);
+      if (!w) return;
+      if (!confirm(`¿Pasar a "${w.nombre}" a la hoja RETIRADOS?\n\nDejará de contar en alertas activas y al exportar Excel aparecerá en la pestaña RETIRADOS.`)) return;
+
+      if (w.empresa !== 'RETIRADOS') {
+        w.empresaOrigen = w.empresa;
+      }
+      w.empresa = 'RETIRADOS';
+      w.activo = false;
+      w.fechaRetiro = formatDateISO(getTodayLocal());
+      w.estadoDoc = `RETIRADO (${w.fechaRetiro})`;
+
+      saveToStorage();
+      populateAreaFilter();
+      recalculateAll();
+    }
+
+    function reactivateWorker(id, targetCompany) {
+      const w = workers.find(x => x.id === id);
+      if (!w) return;
+      const dest = targetCompany || w.empresaOrigen || 'PECSAMBIENTE';
+      if (!confirm(`¿Reactivar a "${w.nombre}" en ${dest}?`)) return;
+
+      w.empresa = dest;
+      w.empresaOrigen = dest;
+      w.activo = true;
+      w.fechaRetiro = '';
+      w.estadoDoc = 'EN ESQUEMA';
+
+      saveToStorage();
+      populateAreaFilter();
+      recalculateAll();
+    }
+
+    // MOTOR PRINCIPAL DE EVALUACIÓN CLÍNICA
+    function recalculateAll() {
+      const today = getTodayLocal();
+      const windowDays = parseInt(document.getElementById('windowDaysSelect').value, 10) || 30;
+      const windowEnd = addDays(today, windowDays);
+      const compFilter = document.getElementById('companyFilterGlobal').value;
+
+      const retiredCount = workers.filter(w => !w.activo || w.empresa === 'RETIRADOS').length;
+      const activeWorkers = workers.filter(w => {
+        if (!w.activo || w.empresa === 'RETIRADOS') return false;
+        if (compFilter === 'PECSAMBIENTE') return w.empresa === 'PECSAMBIENTE';
+        if (compFilter === 'PECSAGRO') return w.empresa === 'PECSAGRO';
+        return true;
+      });
+
+      upcomingItems = [];
+      overdueItems = [];
+      let totalEvaluatedSlots = activeWorkers.length * 4;
+      let compliantSlots = 0;
+
+      const vacTypes = [
+        { key: 'hep', name: 'Hepatitis A y B', labels: LABELS.hep },
+        { key: 'tet', name: 'Tétanos / Difteria', labels: LABELS.tet },
+        { key: 'tif', name: 'Tifoidea', labels: LABELS.tif },
+        { key: 'fa',  name: 'Fiebre Amarilla', labels: LABELS.fa }
+      ];
+
+      activeWorkers.forEach(w => {
+        vacTypes.forEach(vt => {
+          const arr = w[vt.key] || [];
+          const parsed = arr.map(v => parseSmartDate(v));
+          const hasAnyEntry = arr.some(v => v && String(v).trim() !== '');
+
+          if (!hasAnyEntry) {
+            overdueItems.push({
+              workerId: w.id,
+              tipo: 'SIN_INICIAR',
+              fecha: null,
+              fechaStr: 'Sin registro',
+              dias: null,
+              empresa: w.empresa,
+              nombre: w.nombre,
+              cedula: w.cedula,
+              cargo: w.cargo,
+              area: w.area,
+              vacuna: vt.name,
+              dosis: vt.labels[0] + ' (Iniciar esquema)'
+            });
+            return;
+          }
+
+          let workerHasIssueInThisVac = false;
+
+          for (let i = 0; i < arr.length; i++) {
+            const d = parsed[i];
+            if (!d) continue;
+
+            const diffDays = Math.round((d - today) / (1000 * 60 * 60 * 24));
+            if (d >= today && d <= windowEnd) {
+              upcomingItems.push({
+                workerId: w.id,
+                fecha: d,
+                fechaStr: formatDateISO(d),
+                dias: diffDays,
+                empresa: w.empresa,
+                nombre: w.nombre,
+                cedula: w.cedula,
+                cargo: w.cargo,
+                area: w.area,
+                vacuna: vt.name,
+                dosis: vt.labels[i]
+              });
+              workerHasIssueInThisVac = true;
+            } else if (d < today && i > 0) {
+              const hasLater = arr.slice(i + 1).some(v => v && String(v).trim() !== '');
+              if (!hasLater) {
+                overdueItems.push({
+                  workerId: w.id,
+                  tipo: 'VENCIDA',
+                  fecha: d,
+                  fechaStr: formatDateISO(d),
+                  dias: diffDays,
+                  empresa: w.empresa,
+                  nombre: w.nombre,
+                  cedula: w.cedula,
+                  cargo: w.cargo,
+                  area: w.area,
+                  vacuna: vt.name,
+                  dosis: vt.labels[i]
+                });
+                workerHasIssueInThisVac = true;
+              }
+            }
+          }
+
+          if (!workerHasIssueInThisVac) {
+            compliantSlots++;
+          }
+        });
+      });
+
+      upcomingItems.sort((a, b) => a.fecha - b.fecha || a.nombre.localeCompare(b.nombre));
+      overdueItems.sort((a, b) => {
+        if (a.tipo !== b.tipo) return a.tipo === 'VENCIDA' ? -1 : 1;
+        if (a.fecha && b.fecha) return b.fecha - a.fecha;
+        return a.nombre.localeCompare(b.nombre);
+      });
+
+      const uniqueUpcomingWorkers = new Set(upcomingItems.map(x => x.workerId)).size;
+      const uniqueOverdueWorkers = new Set(overdueItems.map(x => x.workerId)).size;
+      const compliancePct = totalEvaluatedSlots > 0 ? Math.round((compliantSlots / totalEvaluatedSlots) * 100) : 0;
+
+      document.getElementById('kpiActive').textContent = activeWorkers.length;
+      document.getElementById('kpiRetiredInfo').textContent = `${retiredCount} retirados excluidos`;
+      document.getElementById('kpiUpcomingDoses').textContent = upcomingItems.length;
+      document.getElementById('kpiUpcomingWorkers').textContent = `en ${uniqueUpcomingWorkers} trabajadores`;
+      document.getElementById('kpiOverdueDoses').textContent = overdueItems.length;
+      document.getElementById('kpiOverdueWorkers').textContent = `${uniqueOverdueWorkers} trabajadores con pendientes`;
+      document.getElementById('kpiCompliance').textContent = `${compliancePct}%`;
+
+      document.getElementById('badgePedido').textContent = upcomingItems.length;
+      document.getElementById('badgeVencidas').textContent = overdueItems.length;
+      document.getElementById('badgeDirectorio').textContent = workers.length;
+
+      const countsByVac = {
+        'Hepatitis A y B': upcomingItems.filter(x => x.vacuna === 'Hepatitis A y B').length,
+        'Tétanos / Difteria': upcomingItems.filter(x => x.vacuna === 'Tétanos / Difteria').length,
+        'Tifoidea': upcomingItems.filter(x => x.vacuna === 'Tifoidea').length,
+        'Fiebre Amarilla': upcomingItems.filter(x => x.vacuna === 'Fiebre Amarilla').length
+      };
+      document.getElementById('bannerText').innerHTML =
+        `En los próximos <strong>${windowDays} días</strong> debes solicitar <strong>${upcomingItems.length} dosis</strong> para <strong>${uniqueUpcomingWorkers} trabajadores</strong>: ` +
+        `<span class="font-semibold text-emerald-600 dark:text-emerald-400">${countsByVac['Hepatitis A y B']} Hepatitis A/B</span>, ` +
+        `<span class="font-semibold text-blue-600 dark:text-blue-400">${countsByVac['Tétanos / Difteria']} Tétanos/Difteria</span>, ` +
+        `<span class="font-semibold text-amber-600 dark:text-amber-400">${countsByVac['Tifoidea']} Tifoidea</span> y ` +
+        `<span class="font-semibold text-purple-600 dark:text-purple-400">${countsByVac['Fiebre Amarilla']} Fiebre Amarilla</span>.`;
+
+      renderSummaryOrderTable(countsByVac);
+      renderOrderTable();
+      renderOverdueTable();
+      renderDirectoryTable();
+      updateCharts(countsByVac, activeWorkers);
+    }
+
+    function renderSummaryOrderTable(countsByVac) {
+      const orderList = ['Hepatitis A y B', 'Tétanos / Difteria', 'Tifoidea', 'Fiebre Amarilla'];
+      const tbody = document.getElementById('summaryOrderBody');
+      let total = 0;
+
+      const rowsHtml = orderList.map(vac => {
+        const items = upcomingItems.filter(x => x.vacuna === vac);
+        const count = items.length;
+        total += count;
+        const doseBreakdown = {};
+        items.forEach(it => { doseBreakdown[it.dosis] = (doseBreakdown[it.dosis] || 0) + 1; });
+        const breakdownStr = Object.entries(doseBreakdown).map(([k, v]) => `${v} × ${k}`).join(' · ') || 'Sin dosis programadas en esta ventana';
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <td class="px-3 py-2 font-semibold">${vac}</td>
+            <td class="px-3 py-2 text-center">
+              <span class="px-2 py-0.5 rounded-full font-bold ${count > 0 ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400' : 'bg-slate-200 dark:bg-slate-800 text-slate-500'}">${count}</span>
+            </td>
+            <td class="px-3 py-2 text-slate-600 dark:text-slate-300">${breakdownStr}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.innerHTML = rowsHtml + `
+        <tr class="bg-slate-100/80 dark:bg-slate-800/60 font-bold">
+          <td class="px-3 py-2">TOTAL BIOLÓGICOS A SOLICITAR</td>
+          <td class="px-3 py-2 text-center text-emerald-600 dark:text-emerald-400 text-sm">${total}</td>
+          <td class="px-3 py-2 text-slate-500 dark:text-slate-400 font-normal">Para ${new Set(upcomingItems.map(x => x.workerId)).size} trabajadores activos</td>
+        </tr>
+      `;
+    }
+
+    function getFilteredOrderItems() {
+      const q = document.getElementById('orderSearch').value.trim().toLowerCase();
+      const vacF = document.getElementById('orderVacFilter').value;
+      const areaF = document.getElementById('orderAreaFilter').value;
+      return upcomingItems.filter(it => {
+        if (vacF !== 'ALL' && it.vacuna !== vacF) return false;
+        if (areaF !== 'ALL' && it.area !== areaF) return false;
+        if (q && !(it.nombre.toLowerCase().includes(q) || it.cedula.toLowerCase().includes(q) || it.cargo.toLowerCase().includes(q))) return false;
+        return true;
+      });
+    }
+
+    function renderOrderTable() {
+      const list = getFilteredOrderItems();
+      const tbody = document.getElementById('orderTableBody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="10" class="px-3 py-6 text-center text-slate-500">No hay dosis próximas que coincidan con los filtros seleccionados.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(it => {
+        const badgeClass = it.dias <= 7
+          ? 'bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+          : 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30';
+        const plazoTxt = it.dias === 0 ? 'HOY' : `En ${it.dias} d`;
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <td class="px-2.5 py-2 font-mono font-semibold">${it.fechaStr}</td>
+            <td class="px-2.5 py-2 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}">${plazoTxt}</span></td>
+            <td class="px-2.5 py-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">${it.empresa}</td>
+            <td class="px-2.5 py-2 font-semibold">${it.nombre}</td>
+            <td class="px-2.5 py-2 font-mono text-[11px]">${it.cedula}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.cargo}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.area}</td>
+            <td class="px-2.5 py-2 font-bold text-emerald-600 dark:text-emerald-400">${it.vacuna}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.dosis}</td>
+            <td class="px-2.5 py-2 text-center">
+              <button onclick="openEditWorkerModal('${it.workerId}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[11px] font-medium transition">Editar</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderOverdueTable() {
+      const q = document.getElementById('overdueSearch').value.trim().toLowerCase();
+      const typeF = document.getElementById('overdueTypeFilter').value;
+      const vacF = document.getElementById('overdueVacFilter').value;
+
+      const list = overdueItems.filter(it => {
+        if (typeF !== 'ALL' && it.tipo !== typeF) return false;
+        if (vacF !== 'ALL' && it.vacuna !== vacF) return false;
+        if (q && !(it.nombre.toLowerCase().includes(q) || it.cedula.toLowerCase().includes(q) || it.area.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('overdueTableBody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="px-3 py-6 text-center text-slate-500">Sin registros pendientes bajo este filtro.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.slice(0, 250).map(it => {
+        const isVenc = it.tipo === 'VENCIDA';
+        const pill = isVenc
+          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-500 border border-rose-500/30">VENCIDA (${Math.abs(it.dias)}d)</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-500/20 text-slate-400 border border-slate-500/30">SIN 1RA DOSIS</span>`;
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <td class="px-2.5 py-2">${pill}</td>
+            <td class="px-2.5 py-2 font-mono text-[11px]">${it.fechaStr}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.empresa}</td>
+            <td class="px-2.5 py-2 font-semibold">${it.nombre}</td>
+            <td class="px-2.5 py-2 font-mono text-[11px]">${it.cedula}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.area}</td>
+            <td class="px-2.5 py-2 font-semibold">${it.vacuna}</td>
+            <td class="px-2.5 py-2 text-[11px]">${it.dosis}</td>
+            <td class="px-2.5 py-2 text-center">
+              <button onclick="openEditWorkerModal('${it.workerId}')" class="px-2 py-1 rounded bg-blue-600/20 text-blue-500 hover:bg-blue-600 hover:text-white text-[11px] font-medium transition">Actualizar</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function getVacBadge(arr) {
+      const today = getTodayLocal();
+      const windowEnd = addDays(today, parseInt(document.getElementById('windowDaysSelect').value, 10) || 30);
+      const hasAny = arr.some(v => v && String(v).trim() !== '');
+      if (!hasAny) return '<span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-500/20 text-slate-400">Sin datos</span>';
+
+      for (let i = 0; i < arr.length; i++) {
+        const d = parseSmartDate(arr[i]);
+        if (!d) continue;
+        if (d >= today && d <= windowEnd) {
+          return `<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-500 font-bold" title="${formatDateISO(d)}">Próx: ${formatDateISO(d)}</span>`;
+        }
+        if (d < today && i > 0) {
+          const hasLater = arr.slice(i + 1).some(v => v && String(v).trim() !== '');
+          if (!hasLater) {
+            return `<span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-500 font-bold" title="${formatDateISO(d)}">Venc: ${formatDateISO(d)}</span>`;
+          }
+        }
+      }
+      return '<span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-500 font-semibold">Al día</span>';
+    }
+
+    function renderDirectoryTable() {
+      const q = document.getElementById('dirSearch').value.trim().toLowerCase();
+      const st = document.getElementById('dirStatusFilter').value;
+
+      const list = workers.filter(w => {
+        if (st === 'ACTIVOS' && (!w.activo || w.empresa === 'RETIRADOS')) return false;
+        if (st === 'RETIRADOS' && (w.activo && w.empresa !== 'RETIRADOS')) return false;
+        if (q && !(w.nombre.toLowerCase().includes(q) || w.cedula.toLowerCase().includes(q) || w.cargo.toLowerCase().includes(q) || w.area.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      document.getElementById('dirCountLabel').textContent = `Mostrando ${list.length} de ${workers.length} trabajadores`;
+      const tbody = document.getElementById('dirTableBody');
+
+      tbody.innerHTML = list.map(w => {
+        const isRetired = !w.activo || w.empresa === 'RETIRADOS';
+        const empBadge = isRetired
+          ? `<div><span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-400 font-semibold">RETIRADO</span></div>${w.fechaRetiro ? `<div class="text-[10px] text-slate-400 mt-0.5">${w.fechaRetiro}</div>` : ''}`
+          : `<span class="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/15 text-blue-400 font-semibold">${w.empresa}</span>`;
+
+        const statusActionBtn = isRetired
+          ? `<button onclick="reactivateWorker('${w.id}')" class="px-2 py-1 rounded bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-semibold transition" title="Volver a personal activo (${w.empresaOrigen || 'PECSAMBIENTE'})">↩ Reactivar</button>`
+          : `<button onclick="moveWorkerToRetired('${w.id}')" class="px-2 py-1 rounded bg-rose-600/15 text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-semibold transition" title="Mover trabajador a hoja RETIRADOS">🚪 Retirar</button>`;
+
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <td class="px-2.5 py-2">${empBadge}</td>
+            <td class="px-2.5 py-2 font-semibold">${w.nombre}</td>
+            <td class="px-2.5 py-2 font-mono text-[11px]">${w.cedula}</td>
+            <td class="px-2.5 py-2 text-[11px]"><div>${w.cargo}</div><div class="text-slate-400">${w.area}</div></td>
+            <td class="px-2.5 py-2 text-center">${getVacBadge(w.fa)}</td>
+            <td class="px-2.5 py-2 text-center">${getVacBadge(w.tif)}</td>
+            <td class="px-2.5 py-2 text-center">${getVacBadge(w.hep)}</td>
+            <td class="px-2.5 py-2 text-center">${getVacBadge(w.tet)}</td>
+            <td class="px-2.5 py-2 text-center">
+              <div class="inline-flex items-center gap-1">
+                <button onclick="openEditWorkerModal('${w.id}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-500 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition">Ficha</button>
+                ${statusActionBtn}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // GRÁFICOS CHART.JS
+    function updateCharts(countsByVac, activeWorkers) {
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+
+      const vacNames = ['Hepatitis A y B', 'Tétanos / Difteria', 'Tifoidea', 'Fiebre Amarilla'];
+      const proxData = vacNames.map(v => countsByVac[v] || 0);
+      const vencData = vacNames.map(v => overdueItems.filter(x => x.vacuna === v && x.tipo === 'VENCIDA').length);
+
+      if (vaccineChartInstance) vaccineChartInstance.destroy();
+      vaccineChartInstance = new Chart(document.getElementById('vaccineChart'), {
+        type: 'bar',
+        data: {
+          labels: vacNames,
+          datasets: [
+            { label: 'Próximas (Ventana Pedido)', data: proxData, backgroundColor: '#f59e0b', borderRadius: 6 },
+            { label: 'Dosis Vencidas', data: vencData, backgroundColor: '#f43f5e', borderRadius: 6 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: textColor, font: { size: 11 } } } },
+          scales: {
+            x: { ticks: { color: textColor, font: { size: 10 } }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: textColor, precision: 0 }, grid: { color: gridColor } }
+          }
+        }
+      });
+
+      const areaStats = {};
+      activeWorkers.forEach(w => {
+        const a = w.area || 'SIN ÁREA';
+        if (!areaStats[a]) areaStats[a] = { prox: 0, venc: 0, total: 0 };
+        areaStats[a].total++;
+      });
+      upcomingItems.forEach(it => { const a = it.area || 'SIN ÁREA'; if (areaStats[a]) areaStats[a].prox++; });
+      overdueItems.filter(x => x.tipo === 'VENCIDA').forEach(it => { const a = it.area || 'SIN ÁREA'; if (areaStats[a]) areaStats[a].venc++; });
+
+      const topAreas = Object.entries(areaStats)
+        .sort((a, b) => (b[1].prox + b[1].venc) - (a[1].prox + a[1].venc))
+        .slice(0, 10);
+
+      if (areaChartInstance) areaChartInstance.destroy();
+      areaChartInstance = new Chart(document.getElementById('areaChart'), {
+        type: 'bar',
+        data: {
+          labels: topAreas.map(x => x[0]),
+          datasets: [
+            { label: 'Próximas a Pedir', data: topAreas.map(x => x[1].prox), backgroundColor: '#10b981', borderRadius: 4 },
+            { label: 'Dosis Vencidas', data: topAreas.map(x => x[1].venc), backgroundColor: '#fb7185', borderRadius: 4 }
+          ]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: textColor, font: { size: 11 } } } },
+          scales: {
+            x: { stacked: true, beginAtZero: true, ticks: { color: textColor, precision: 0 }, grid: { color: gridColor } },
+            y: { stacked: true, ticks: { color: textColor, font: { size: 10 } }, grid: { display: false } }
+          }
+        }
+      });
+    }
+
+    // EXPORTAR TSV PARA EXCEL (SIN SALTOS DE LÍNEA INTERNOS)
+    function copyOrderTSV() {
+      const list = getFilteredOrderItems();
+      const clean = s => String(s || '').replace(/[\r\n\t]+/g, ' ').trim();
+      const header = ['Fecha Programada', 'Días Restantes', 'Empresa', 'Apellidos y Nombres', 'Cédula', 'Cargo', 'Área de Trabajo', 'Vacuna a Solicitar', 'Dosis / Esquema'].join('\t');
+      const rows = list.map(it => [
+        clean(it.fechaStr),
+        it.dias,
+        clean(it.empresa),
+        clean(it.nombre),
+        clean(it.cedula),
+        clean(it.cargo),
+        clean(it.area),
+        clean(it.vacuna),
+        clean(it.dosis)
+      ].join('\t'));
+
+      navigator.clipboard.writeText([header, ...rows].join('\n')).then(() => {
+        const fb = document.getElementById('copyFeedback');
+        fb.classList.remove('hidden');
+        setTimeout(() => fb.classList.add('hidden'), 4500);
+      });
+    }
+
+    function copyOverdueTSV() {
+      const clean = s => String(s || '').replace(/[\r\n\t]+/g, ' ').trim();
+      const header = ['Estado', 'Fecha Vencida', 'Empresa', 'Apellidos y Nombres', 'Cédula', 'Área', 'Biológico', 'Dosis Pendiente'].join('\t');
+      const rows = overdueItems.map(it => [
+        it.tipo,
+        clean(it.fechaStr),
+        clean(it.empresa),
+        clean(it.nombre),
+        clean(it.cedula),
+        clean(it.area),
+        clean(it.vacuna),
+        clean(it.dosis)
+      ].join('\t'));
+      navigator.clipboard.writeText([header, ...rows].join('\n')).then(() => {
+        alert(`✅ Copiados ${overdueItems.length} registros vencidos/incompletos en formato TSV para Excel.`);
+      });
+    }
+
+    // EXPORTAR ORDEN DE PEDIDO EN PDF
+    function exportOrderPDF() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const list = getFilteredOrderItems();
+      const windowDays = document.getElementById('windowDaysSelect').value;
+      const todayStr = formatDateISO(getTodayLocal());
+
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, 297, 22, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(13);
+      doc.setFont('helvetica', 'bold');
+      doc.text('ORDEN DE PEDIDO Y SEGUIMIENTO DE VACUNACIÓN (PECS-SSA-DM-16)', 14, 10);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`PECSAMBIENTE S.A. / PECSAGRO · Fecha de emisión: ${todayStr} · Ventana de proyección: ${windowDays} días`, 14, 16);
+
+      const vacNames = ['Hepatitis A y B', 'Tétanos / Difteria', 'Tifoidea', 'Fiebre Amarilla'];
+      const summaryRows = vacNames.map(v => [v, list.filter(x => x.vacuna === v).length]);
+      summaryRows.push(['TOTAL DOSIS A SOLICITAR', list.length]);
+
+      doc.autoTable({
+        startY: 26,
+        head: [['Biológico Requerido', 'Cantidad de Dosis']],
+        body: summaryRows,
+        theme: 'grid',
+        tableWidth: 110,
+        styles: { fontSize: 8.5, cellPadding: 2 },
+        headStyles: { fillColor: [16, 185, 129] }
+      });
+
+      doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 6,
+        head: [['Fecha Prog.', 'Plazo', 'Empresa', 'Apellidos y Nombres', 'Cédula', 'Cargo', 'Área', 'Biológico', 'Dosis']],
+        body: list.map(it => [
+          it.fechaStr,
+          `${it.dias} d`,
+          it.empresa,
+          it.nombre,
+          it.cedula,
+          it.cargo,
+          it.area,
+          it.vacuna,
+          it.dosis
+        ]),
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.8 },
+        headStyles: { fillColor: [30, 41, 59] }
+      });
+
+      doc.save(`Orden_Pedido_Vacunas_PECS-SSA-DM-16_${todayStr}.pdf`);
+    }
+
+    // EXPORTACIÓN EXCEL CONSERVANDO ESTILOS Y ESTRUCTURA ORIGINAL CON EXCELJS
+    function formatCellOutputValue(val) {
+      if (val === null || val === undefined || val === '') return null;
+      const s = String(val).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        const [y, m, d] = s.split('-').map(Number);
+        return new Date(Date.UTC(y, m - 1, d));
+      }
+      return s;
+    }
+
+    function deepCloneStyle(obj) {
+      return obj ? JSON.parse(JSON.stringify(obj)) : undefined;
+    }
+
+    async function exportFullExcel() {
+      const todayStr = formatDateISO(getTodayLocal());
+
+      // Si existe una plantilla .xlsx original cargada, clonar libro y preservar estilos/encabezados con ExcelJS
+      if (templateWorkbookBase64 && window.ExcelJS) {
+        try {
+          const wb = new ExcelJS.Workbook();
+          const buffer = base64ToUint8Array(templateWorkbookBase64).buffer;
+          await wb.xlsx.load(buffer);
+
+          const targetSheets = ['PECSAMBIENTE', 'PECSAGRO', 'RETIRADOS'];
+
+          targetSheets.forEach(sname => {
+            const ws = wb.getWorksheet(sname);
+            if (!ws) return;
+
+            const meta = templateSheetMeta[sname] || { startRow1Based: 7, colOffset: (sname === 'PECSAGRO' ? 1 : 0) };
+            const startRow = meta.startRow1Based || 7;
+            const off = meta.colOffset || 0;
+
+            // Capturar plantilla de estilos de la primera fila de datos original
+            const styleTemplateRow = ws.getRow(startRow);
+            const rowHeight = styleTemplateRow.height || 20;
+            const colStyles = {};
+            const maxCol = Math.max(ws.columnCount || 30, 30 + off);
+            for (let c = 1; c <= maxCol; c++) {
+              const cell = styleTemplateRow.getCell(c);
+              colStyles[c] = {
+                font: deepCloneStyle(cell.font),
+                alignment: deepCloneStyle(cell.alignment),
+                border: deepCloneStyle(cell.border),
+                fill: deepCloneStyle(cell.fill),
+                numFmt: cell.numFmt
+              };
+            }
+
+            // Limpiar filas de datos antiguas desde startRow hacia abajo sin tocar cabeceras (1 a startRow-1)
+            const existingRowCount = ws.rowCount;
+            if (existingRowCount >= startRow) {
+              ws.spliceRows(startRow, existingRowCount - startRow + 1);
+            }
+
+            const sheetWorkers = workers.filter(w => {
+              if (sname === 'RETIRADOS') return !w.activo || w.empresa === 'RETIRADOS';
+              return w.activo && w.empresa === sname;
+            });
+
+            sheetWorkers.forEach((w, idx) => {
+              const rNum = startRow + idx;
+              const row = ws.getRow(rNum);
+              row.height = rowHeight;
+
+              // Aplicar estilos clonados de la fila modelo original
+              for (let c = 1; c <= maxCol; c++) {
+                const cell = row.getCell(c);
+                const st = colStyles[c];
+                if (st) {
+                  if (st.font) cell.font = deepCloneStyle(st.font);
+                  if (st.alignment) cell.alignment = deepCloneStyle(st.alignment);
+                  if (st.border) cell.border = deepCloneStyle(st.border);
+                  if (st.fill) cell.fill = deepCloneStyle(st.fill);
+                  if (st.numFmt) cell.numFmt = st.numFmt;
+                }
+              }
+
+              // Restaurar cualquier columna extra original que tuviera este registro
+              if (w.extraCols) {
+                Object.entries(w.extraCols).forEach(([colIdx1Based, rawVal]) => {
+                  const cIdx = parseInt(colIdx1Based, 10);
+                  if (!isNaN(cIdx)) {
+                    row.getCell(cIdx).value = rawVal;
+                  }
+                });
+              }
+
+              // Columna N° renumerada limpiamente (1-based: 1 + off)
+              row.getCell(1 + off).value = idx + 1;
+              row.getCell(2 + off).value = w.nombre || '';
+              row.getCell(3 + off).value = w.cedula || '';
+              row.getCell(4 + off).value = w.cargo || '';
+              row.getCell(5 + off).value = w.area || '';
+
+              const todayLocal = getTodayLocal();
+              const windowDaysExport = parseInt(document.getElementById('windowDaysSelect').value, 10) || 30;
+              const windowEndExport = addDays(todayLocal, windowDaysExport);
+
+              // Vacunas (1-based: indices 6+off .. 29+off)
+              // Las fechas de próximas vacunas (dentro de la ventana seleccionada) se resaltan en rojo
+              const setVacCell = (col1Based, val) => {
+                const cell = row.getCell(col1Based);
+                const parsedVal = formatCellOutputValue(val);
+                cell.value = parsedVal;
+                if (parsedVal instanceof Date) {
+                  if (!cell.numFmt) cell.numFmt = 'dd/mm/yyyy';
+                  const dLocal = new Date(parsedVal.getUTCFullYear(), parsedVal.getUTCMonth(), parsedVal.getUTCDate());
+                  if (sname !== 'RETIRADOS' && dLocal >= todayLocal && dLocal <= windowEndExport) {
+                    cell.fill = {
+                      type: 'pattern',
+                      pattern: 'solid',
+                      fgColor: { argb: 'FFFFC7CE' }
+                    };
+                    cell.font = Object.assign({}, cell.font || {}, {
+                      color: { argb: 'FF9C0006' },
+                      bold: true
+                    });
+                  }
+                }
+              };
+
+              setVacCell(6 + off, w.fa[0]);
+              setVacCell(7 + off, w.fa[1]);
+              setVacCell(8 + off, w.tif[0]);
+              setVacCell(9 + off, w.tif[1]);
+
+              for (let i = 0; i < 6; i++) setVacCell(10 + off + i, w.hep[i]);
+              for (let i = 0; i < 7; i++) setVacCell(16 + off + i, w.tet[i]);
+              for (let i = 0; i < 4; i++) setVacCell(23 + off + i, (w.cov || [])[i]);
+
+              setVacCell(27 + off, w.inf);
+              setVacCell(28 + off, w.sar);
+              row.getCell(29 + off).value = w.estadoDoc || (sname === 'RETIRADOS' ? (w.fechaRetiro ? `RETIRADO (${w.fechaRetiro})` : 'RETIRADO') : 'EN ESQUEMA');
+
+              row.commit();
+            });
+          });
+
+          const outBuffer = await wb.xlsx.writeBuffer();
+          const blob = new Blob([outBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `PECS-SSA-DM-16_Actualizado_${todayStr}.xlsx`;
+          a.click();
+          return;
+        } catch (err) {
+          console.error('Error exportando con ExcelJS, usando respaldo estructural SheetJS:', err);
+        }
+      }
+
+      // Respaldo estructural con SheetJS si aún no se ha cargado el archivo Excel original
+      const wb = XLSX.utils.book_new();
+      const mapSheet = (list, isRetiredSheet) => list.map((w, idx) => ({
+        'N°': idx + 1,
+        'APELLIDOS Y NOMBRES': w.nombre,
+        'N° DE CÉDULA': w.cedula,
+        'CARGO': w.cargo,
+        'ÁREA DE TRABAJO': w.area,
+        'F. AMARILLA ÚNICA': w.fa[0] || '',
+        'F. AMARILLA REFUERZO (10A)': w.fa[1] || '',
+        'TIFOIDEA ÚNICA': w.tif[0] || '',
+        'TIFOIDEA REFUERZO (3A)': w.tif[1] || '',
+        'HEPATITIS 1RA': w.hep[0] || '',
+        'HEPATITIS 2DA (+1M)': w.hep[1] || '',
+        'HEPATITIS 3RA (+6M)': w.hep[2] || '',
+        'HEPATITIS REF 1 (5A)': w.hep[3] || '',
+        'HEPATITIS REF 2 (5A)': w.hep[4] || '',
+        'HEPATITIS REF 3 (5A)': w.hep[5] || '',
+        'TÉTANOS 1RA': w.tet[0] || '',
+        'TÉTANOS 2DA (+1M)': w.tet[1] || '',
+        'TÉTANOS 3RA (+6M)': w.tet[2] || '',
+        'TÉTANOS 4TA (+1A)': w.tet[3] || '',
+        'TÉTANOS 5TA (+1A)': w.tet[4] || '',
+        'TÉTANOS REF 1 (10A)': w.tet[5] || '',
+        'TÉTANOS REF 2 (10A)': w.tet[6] || '',
+        'ESTADO': w.estadoDoc || (isRetiredSheet ? 'RETIRADO' : 'EN ESQUEMA')
+      }));
+
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(mapSheet(workers.filter(w => w.activo && w.empresa === 'PECSAMBIENTE'), false)), 'PECSAMBIENTE');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(mapSheet(workers.filter(w => w.activo && w.empresa === 'PECSAGRO'), false)), 'PECSAGRO');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(mapSheet(workers.filter(w => !w.activo || w.empresa === 'RETIRADOS'), true)), 'RETIRADOS');
+
+      XLSX.writeFile(wb, `PECS-SSA-DM-16_Actualizado_${todayStr}.xlsx`);
+    }
+
+    // IMPORTADOR DE EXCEL (.XLSX / .XLS) GUARDANDO PLANTILLA ESTRUCTURAL Y VISUAL
+    document.getElementById('excelInput').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        const arrayBuffer = evt.target.result;
+        const data = new Uint8Array(arrayBuffer);
+        const wb = XLSX.read(data, { type: 'array', cellDates: true });
+        const imported = [];
+        const targetSheets = ['PECSAMBIENTE', 'PECSAGRO', 'RETIRADOS'];
+        const detectedMeta = {};
+
+        targetSheets.forEach(sname => {
+          if (!wb.Sheets[sname]) return;
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[sname], { header: 1, defval: '' });
+
+          // Detectar fila de encabezados (ej. donde aparece APELLIDOS) y offset de columnas
+          let headerRowIdx0 = 5;
+          let off = sname === 'PECSAGRO' ? 1 : 0;
+
+          for (let h = 0; h < Math.min(rows.length, 12); h++) {
+            if (!rows[h]) continue;
+            const nameColIdx = rows[h].findIndex(c => String(c).toUpperCase().includes('APELLIDOS'));
+            if (nameColIdx >= 1) {
+              headerRowIdx0 = h;
+              off = nameColIdx - 1;
+              break;
+            }
+          }
+
+          const startRow0 = headerRowIdx0 + 1;
+          detectedMeta[sname] = {
+            startRow1Based: startRow0 + 1,
+            colOffset: off
+          };
+
+          for (let r = startRow0; r < rows.length; r++) {
+            const row = rows[r];
+            if (!row) continue;
+            const rawName = String(row[1 + off] || '').trim();
+            if (!rawName || rawName.toUpperCase().includes('APELLIDOS') || rawName.toUpperCase().includes('TOTAL')) continue;
+
+            const normCell = (val) => {
+              if (!val) return '';
+              const d = parseSmartDate(val);
+              return d ? formatDateISO(d) : String(val).trim();
+            };
+
+            // Capturar columnas adicionales si el archivo tiene más de 29 columnas o columnas previas al offset
+            const extraCols = {};
+            for (let c = 0; c < row.length; c++) {
+              if (c < off || c > 28 + off) {
+                if (row[c] !== '' && row[c] !== null && row[c] !== undefined) {
+                  extraCols[c + 1] = row[c];
+                }
+              }
+            }
+
+            const isRetiredSheet = sname === 'RETIRADOS';
+            imported.push({
+              id: `${sname.slice(0, 3)}-${r}-${Date.now().toString(36).slice(-3)}`,
+              empresa: sname,
+              empresaOrigen: isRetiredSheet ? 'PECSAMBIENTE' : sname,
+              activo: !isRetiredSheet,
+              fechaRetiro: '',
+              nombre: rawName.replace(/\s+/g, ' '),
+              cedula: String(row[2 + off] || '').trim(),
+              cargo: String(row[3 + off] || '').replace(/\s+/g, ' ').trim(),
+              area: String(row[4 + off] || '').replace(/\s+/g, ' ').trim(),
+              estadoDoc: String(row[28 + off] || '').trim(),
+              fa: [normCell(row[5 + off]), normCell(row[6 + off])],
+              tif: [normCell(row[7 + off]), normCell(row[8 + off])],
+              hep: [normCell(row[9 + off]), normCell(row[10 + off]), normCell(row[11 + off]), normCell(row[12 + off]), normCell(row[13 + off]), normCell(row[14 + off])],
+              tet: [normCell(row[15 + off]), normCell(row[16 + off]), normCell(row[17 + off]), normCell(row[18 + off]), normCell(row[19 + off]), normCell(row[20 + off]), normCell(row[21 + off])],
+              cov: [normCell(row[22 + off]), normCell(row[23 + off]), normCell(row[24 + off]), normCell(row[25 + off])],
+              inf: normCell(row[26 + off]),
+              sar: normCell(row[27 + off]),
+              extraCols
+            });
+          }
+        });
+
+        if (imported.length > 0) {
+          workers = imported;
+          saveToStorage();
+          if (file.name.toLowerCase().endsWith('.xlsx')) {
+            const b64 = arrayBufferToBase64(arrayBuffer);
+            saveTemplateToStorage(b64, detectedMeta);
+          } else {
+            templateWorkbookBase64 = null;
+            templateSheetMeta = detectedMeta;
+            localStorage.setItem(TEMPLATE_META_KEY, JSON.stringify(detectedMeta));
+            updateTemplateBadge();
+          }
+          populateAreaFilter();
+          recalculateAll();
+          alert(`✅ Matriz cargada exitosamente: ${imported.length} registros importados.\n📑 Estructura y estilos originales guardados para la exportación.`);
+        } else {
+          alert('⚠️ No se encontraron filas válidas en las hojas PECSAMBIENTE, PECSAGRO o RETIRADOS.');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+      e.target.value = '';
+    });
+
+    // RESPALDO / RESTAURACIÓN JSON
+    function exportJSON() {
+      const payload = {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        workers,
+        templateSheetMeta,
+        templateWorkbookBase64
+      };
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Respaldo_Vacunas_PECS-SSA-DM-16_${formatDateISO(getTodayLocal())}.json`;
+      a.click();
+    }
+
+    document.getElementById('jsonInput').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const parsed = JSON.parse(evt.target.result);
+          if (Array.isArray(parsed)) {
+            workers = parsed;
+            saveToStorage();
+          } else if (parsed && Array.isArray(parsed.workers)) {
+            workers = parsed.workers;
+            saveToStorage();
+            if (parsed.templateWorkbookBase64) {
+              saveTemplateToStorage(parsed.templateWorkbookBase64, parsed.templateSheetMeta || {});
+            }
+          }
+          populateAreaFilter();
+          recalculateAll();
+          alert(`✅ Respaldo JSON restaurado (${workers.length} trabajadores).`);
+        } catch (err) {
+          alert('❌ Error al leer el archivo JSON.');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+
+    // MODAL DE EDICIÓN Y AUTOCÁLCULO DE PROTOCOLO
+    function toggleRetirementField() {
+      const emp = document.getElementById('fEmpresa').value;
+      const box = document.getElementById('retireDateBox');
+      if (emp === 'RETIRADOS') {
+        box.classList.remove('hidden');
+        if (!document.getElementById('fFechaRetiro').value) {
+          document.getElementById('fFechaRetiro').value = formatDateISO(getTodayLocal());
+        }
+      } else {
+        box.classList.add('hidden');
+      }
+    }
+
+    function openNewWorkerModal() {
+      document.getElementById('editWorkerId').value = '';
+      document.getElementById('modalTitle').textContent = 'Registrar Nuevo Trabajador en Matriz de Vacunación';
+      document.getElementById('workerForm').reset();
+      document.getElementById('modalQuickStatusArea').innerHTML = '';
+      toggleRetirementField();
+      document.getElementById('workerModal').classList.remove('hidden');
+    }
+
+    function openEditWorkerModal(id) {
+      const w = workers.find(x => x.id === id);
+      if (!w) return;
+      document.getElementById('editWorkerId').value = w.id;
+      document.getElementById('modalTitle').textContent = `Ficha de Vacunación: ${w.nombre}`;
+      document.getElementById('fEmpresa').value = w.empresa;
+      document.getElementById('fNombre').value = w.nombre;
+      document.getElementById('fCedula').value = w.cedula;
+      document.getElementById('fCargo').value = w.cargo;
+      document.getElementById('fArea').value = w.area;
+      document.getElementById('fFechaRetiro').value = w.fechaRetiro || '';
+
+      for (let i = 0; i < 6; i++) document.getElementById(`hep${i}`).value = w.hep[i] || '';
+      for (let i = 0; i < 7; i++) document.getElementById(`tet${i}`).value = w.tet[i] || '';
+      for (let i = 0; i < 2; i++) document.getElementById(`tif${i}`).value = w.tif[i] || '';
+      for (let i = 0; i < 2; i++) document.getElementById(`fa${i}`).value = w.fa[i] || '';
+
+      const quickArea = document.getElementById('modalQuickStatusArea');
+      if (w.empresa === 'RETIRADOS' || !w.activo) {
+        quickArea.innerHTML = `<button type="button" onclick="closeWorkerModal(); reactivateWorker('${w.id}')" class="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 border border-blue-500/40 hover:bg-blue-600 hover:text-white font-semibold transition">↩ Reactivar en ${w.empresaOrigen || 'PECSAMBIENTE'}</button>`;
+      } else {
+        quickArea.innerHTML = `<button type="button" onclick="closeWorkerModal(); moveWorkerToRetired('${w.id}')" class="px-3 py-1.5 rounded-lg bg-rose-600/20 text-rose-400 border border-rose-500/40 hover:bg-rose-600 hover:text-white font-semibold transition">🚪 Pasar a Retirados</button>`;
+      }
+
+      toggleRetirementField();
+      document.getElementById('workerModal').classList.remove('hidden');
+    }
+
+    function closeWorkerModal() {
+      document.getElementById('workerModal').classList.add('hidden');
+    }
+
+    function autoCalculateProtocolDates() {
+      const fa0 = parseSmartDate(document.getElementById('fa0').value);
+      if (fa0 && !document.getElementById('fa1').value) {
+        document.getElementById('fa1').value = formatDateISO(addYears(fa0, 10));
+      }
+
+      const tif0 = parseSmartDate(document.getElementById('tif0').value);
+      if (tif0 && !document.getElementById('tif1').value) {
+        document.getElementById('tif1').value = formatDateISO(addYears(tif0, 3));
+      }
+
+      const h0 = parseSmartDate(document.getElementById('hep0').value);
+      if (h0 && !document.getElementById('hep1').value) document.getElementById('hep1').value = formatDateISO(addMonths(h0, 1));
+      const h1 = parseSmartDate(document.getElementById('hep1').value);
+      if (h1 && !document.getElementById('hep2').value) document.getElementById('hep2').value = formatDateISO(addMonths(h1, 5));
+      const h2 = parseSmartDate(document.getElementById('hep2').value);
+      if (h2 && !document.getElementById('hep3').value) document.getElementById('hep3').value = formatDateISO(addYears(h2, 5));
+      const h3 = parseSmartDate(document.getElementById('hep3').value);
+      if (h3 && !document.getElementById('hep4').value) document.getElementById('hep4').value = formatDateISO(addYears(h3, 5));
+      const h4 = parseSmartDate(document.getElementById('hep4').value);
+      if (h4 && !document.getElementById('hep5').value) document.getElementById('hep5').value = formatDateISO(addYears(h4, 5));
+
+      const t0 = parseSmartDate(document.getElementById('tet0').value);
+      if (t0 && !document.getElementById('tet1').value) document.getElementById('tet1').value = formatDateISO(addMonths(t0, 1));
+      const t1 = parseSmartDate(document.getElementById('tet1').value);
+      if (t1 && !document.getElementById('tet2').value) document.getElementById('tet2').value = formatDateISO(addMonths(t1, 5));
+      const t2 = parseSmartDate(document.getElementById('tet2').value);
+      if (t2 && !document.getElementById('tet3').value) document.getElementById('tet3').value = formatDateISO(addYears(t2, 1));
+      const t3 = parseSmartDate(document.getElementById('tet3').value);
+      if (t3 && !document.getElementById('tet4').value) document.getElementById('tet4').value = formatDateISO(addYears(t3, 1));
+      const t4 = parseSmartDate(document.getElementById('tet4').value);
+      if (t4 && !document.getElementById('tet5').value) document.getElementById('tet5').value = formatDateISO(addYears(t4, 10));
+      const t5 = parseSmartDate(document.getElementById('tet5').value);
+      if (t5 && !document.getElementById('tet6').value) document.getElementById('tet6').value = formatDateISO(addYears(t5, 10));
+    }
+
+    function saveWorkerForm(e) {
+      e.preventDefault();
+      const id = document.getElementById('editWorkerId').value;
+      const emp = document.getElementById('fEmpresa').value;
+      const isRetired = emp === 'RETIRADOS';
+      const fRet = isRetired ? (document.getElementById('fFechaRetiro').value.trim() || formatDateISO(getTodayLocal())) : '';
+
+      const existing = id ? workers.find(x => x.id === id) : null;
+      const origen = !isRetired ? emp : (existing?.empresaOrigen || 'PECSAMBIENTE');
+
+      const payload = {
+        id: id || 'W-' + Date.now(),
+        empresa: emp,
+        empresaOrigen: origen,
+        activo: !isRetired,
+        fechaRetiro: fRet,
+        nombre: document.getElementById('fNombre').value.trim().toUpperCase(),
+        cedula: document.getElementById('fCedula').value.trim(),
+        cargo: document.getElementById('fCargo').value.trim().toUpperCase(),
+        area: document.getElementById('fArea').value.trim().toUpperCase(),
+        estadoDoc: isRetired ? `RETIRADO (${fRet})` : 'EN ESQUEMA',
+        hep: [0,1,2,3,4,5].map(i => document.getElementById(`hep${i}`).value.trim()),
+        tet: [0,1,2,3,4,5,6].map(i => document.getElementById(`tet${i}`).value.trim()),
+        tif: [0,1].map(i => document.getElementById(`tif${i}`).value.trim()),
+        fa:  [0,1].map(i => document.getElementById(`fa${i}`).value.trim()),
+        cov: existing ? (existing.cov || ['', '', '', '']) : ['', '', '', ''],
+        inf: existing ? (existing.inf || '') : '',
+        sar: existing ? (existing.sar || '') : '',
+        extraCols: existing ? (existing.extraCols || {}) : {}
+      };
+
+      if (id) {
+        const idx = workers.findIndex(x => x.id === id);
+        if (idx !== -1) workers[idx] = payload;
+      } else {
+        workers.unshift(payload);
+      }
+
+      saveToStorage();
+      populateAreaFilter();
+      recalculateAll();
+      closeWorkerModal();
+    }
+
+    function switchTab(tab) {
+      ['pedido', 'vencidas', 'directorio'].forEach(t => {
+        const cap = t.charAt(0).toUpperCase() + t.slice(1);
+        document.getElementById(`tab${cap}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`tabBtn${cap}`);
+        if (t === tab) {
+          btn.classList.add('tab-active');
+          btn.classList.remove('text-slate-500', 'dark:text-slate-400');
+        } else {
+          btn.classList.remove('tab-active');
+          btn.classList.add('text-slate-500', 'dark:text-slate-400');
+        }
+      });
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      html.classList.toggle('dark');
+      const isDark = html.classList.contains('dark');
+      document.getElementById('themeBtn').textContent = isDark ? '☀️' : '🌙';
+      recalculateAll();
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>

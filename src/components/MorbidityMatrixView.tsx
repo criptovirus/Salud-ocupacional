@@ -1,46 +1,124 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Copy, FileSpreadsheet, FileText, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
+import { Chart, registerables } from 'chart.js';
+import { Trash2, X } from 'lucide-react';
 import {
   calculateAgeFromBirthDate,
-  EXCEL_COLUMNS,
   getWorkAreaLabel,
-  MONTHS,
-  type MorbidityRecord,
+  MD19_AREAS,
+  MD19_MONTHS,
+  type Md19Record,
+  type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
 import {
-  buildRowCells,
-  copyToClipboard,
-  formatDateToDDMMYYYY,
-  formatDateToISO,
-  getActiveLabelsInRange,
-  getMonthName,
-  getNowHHMM,
-  getTodayISO,
-  inferMonthKeyFromRecord,
-  recordsToTSV,
-  sanitizeCellText,
-} from '../utils/morbidityHelpers';
+  normalizeMd19Record,
+  unpackMorbiditySeed,
+} from '../utils/clinicalCloudSync';
+import { AutocompleteInput } from './AutocompleteInput';
+import {
+  loadFieldHistory,
+  mergeUniquePhrases,
+  recordFieldPhrases,
+  removeFieldPhrase,
+} from '../utils/fieldSuggestions';
 
-const MONTHLY_STORAGE_PREFIX = 'pecs_ssa_md_19_records_month_v1_';
-const PERIOD_STATE_KEY = 'pecs_ssa_md_19_active_period_v1';
-const LEGACY_STORAGE_KEY = 'pecs_ssa_md_19_records_v1';
-const WORKERS_DIR_KEY = 'pecs_ssa_md_19_workers_directory_v1';
+Chart.register(...registerables);
 
-interface MorbidityWorkerEntry {
-  nombres: string;
-  workerId?: string;
+export type { Md19Record };
+
+const TEMPLATE_B64_KEY = 'pecs_ssa_md19_template_b64_v1';
+
+const MONTHS = MD19_MONTHS;
+
+const SHEET_MAP: Record<string, string> = {
+  ENERO: 'ENERO',
+  FEBRERO: 'FEBRERO',
+  MARZO: 'MARZO',
+  ABRIL: 'ABRIL ',
+  MAYO: 'MAYO',
+  JUNIO: 'JUNIO',
+  JULIO: 'JULIO',
+  AGOSTO: 'AGOSTO ',
+  SEPTIEMBRE: 'SEPTIEMBRE',
+  OCTUBRE: 'OCTUBRE',
+  NOVIEMBRE: 'NOVIEMBRE',
+  DICIEMBRE: 'DICIEMBRE',
+};
+
+const AREAS = MD19_AREAS;
+
+const PATOLOGIAS = [
+  'Enf. Respiratorias',
+  'Enf. Osteomusculares',
+  'Enf. Digestivas',
+  'Enf. Endocrinas Metabólicas',
+  'Enf. Dermatológicas',
+  'Enf. Genitourológicas',
+  'Enf. Cardiocirculatorias',
+  'Enf. Oftalmológicas',
+  'Enf. Infecciosas y Parasitarias',
+  'Enf. SNC',
+  'Enf. Oído, Apófisis, Mastoides',
+  'Odontológicas',
+  'Caídas y Golpes - Traumatismos',
+  'Quemaduras',
+  'De la Sangre y Hematopoyéticas',
+  'Envenenamiento',
+  'Otras',
+] as const;
+
+const MOTIVO_LABELS = [
+  'Consulta',
+  'Subsecuente',
+  'Urgencia',
+  'Preocupac.',
+  'Ocupacional',
+  'Reintegro',
+  'Retiro',
+  'Otros',
+] as const;
+
+const VAC_LABELS = [
+  'Hepatitis A/B',
+  'Difteria - Tétanos',
+  'Fiebre Tifoidea',
+  'Influenza',
+] as const;
+
+const VAC_BADGE_LABELS = ['Hep A/B', 'Tétanos', 'Tifoidea', 'Influenza'] as const;
+
+interface WorkerQuickInfo {
+  nombre: string;
   cargo: string;
+  areaIdx: number;
   edad: number | '';
-  sexo: 'M' | 'F' | '';
-  areaIdx: number | null;
-  updatedAt: string;
+  sexo: 'M' | 'F';
 }
 
 interface MorbidityMatrixViewProps {
+  records: Md19Record[];
   sharedWorkers: WorkerProfile[];
+  immunizationWorkers?: VaccineWorkerRecord[];
   canEdit: boolean;
+  isDark: boolean;
+  onSaveRecords: (nextRecords: Md19Record[], forceAllMonths?: boolean) => Promise<void> | void;
   onSyncWorkerProfile?: (worker: WorkerProfile) => Promise<void>;
+  onSyncVaccineFromMorbidity?: (payload: {
+    workerName: string;
+    fecha: string;
+    cargo?: string;
+    area?: string;
+    hep?: boolean;
+    tet?: boolean;
+    tif?: boolean;
+  }) => Promise<void>;
   onRequestConfirm: (
     title: string,
     message: string,
@@ -50,2260 +128,2350 @@ interface MorbidityMatrixViewProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-function loadInitialMonthlyStore(): {
-  store: Record<string, MorbidityRecord[]>;
-  year: string;
-  month: string;
-} {
-  let year = '2026';
-  let month = '01';
-  const store: Record<string, MorbidityRecord[]> = {};
-
+function loadInitialTemplate(): string | null {
   try {
-    const savedPeriod = JSON.parse(
-      localStorage.getItem(PERIOD_STATE_KEY) || 'null'
-    );
-    if (savedPeriod?.year && savedPeriod?.month) {
-      year = String(savedPeriod.year);
-      month = String(savedPeriod.month).padStart(2, '0');
-    }
+    return localStorage.getItem(TEMPLATE_B64_KEY) || null;
   } catch {
-    // ignore
+    return null;
   }
-
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith(MONTHLY_STORAGE_PREFIX)) {
-        const mKey = key.slice(MONTHLY_STORAGE_PREFIX.length);
-        const parsed = JSON.parse(localStorage.getItem(key) || '[]');
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          store[mKey] = parsed.map((r) => ({ ...r, monthKey: r.monthKey || mKey }));
-        }
-      }
-    }
-
-    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacyRaw) {
-      const legacyList = JSON.parse(legacyRaw);
-      if (Array.isArray(legacyList) && legacyList.length > 0) {
-        legacyList.forEach((rec) => {
-          const mKey = inferMonthKeyFromRecord(rec, `${year}-${month}`);
-          if (!Array.isArray(store[mKey])) store[mKey] = [];
-          store[mKey].push({ ...rec, monthKey: mKey });
-        });
-        localStorage.removeItem(LEGACY_STORAGE_KEY);
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return { store, year, month };
 }
 
-function getDefaultDateForPeriod(year: string, month: string): string {
-  const today = getTodayISO();
-  const prefix = `${year}-${month}-`;
-  return today.startsWith(prefix) ? today : `${prefix}01`;
+function buildExcelRowArray(r: Md19Record, ordNum: number): Array<string | number> {
+  const row: Array<string | number> = new Array(60).fill('');
+  row[0] = ordNum; // A: ORD.
+  row[1] = r.fecha || ''; // B: FECHA
+  row[2] = r.hora || ''; // C: HORA
+  if (r.areaIdx >= 0 && r.areaIdx < 12) row[3 + r.areaIdx] = 1; // D..O: AREAS
+  row[15] = r.nombre || ''; // P: NOMBRES Y APELLIDOS
+  row[16] = r.cargo || ''; // Q: CARGO
+  row[17] = r.edad !== '' ? Number(r.edad) : ''; // R: EDAD
+  if (r.sexo === 'F') row[19] = 1;
+  else row[18] = 1; // S..T: SEXO
+  if (r.grupoEdadIdx >= 0 && r.grupoEdadIdx < 3) row[20 + r.grupoEdadIdx] = 1; // U..W: GRUPO EDAD
+  for (let i = 0; i < 4; i++) if ((r.inmun || [])[i] > 0) row[23 + i] = r.inmun[i]; // X..AA
+  for (let i = 0; i < 8; i++) if ((r.motivo || [])[i] > 0) row[27 + i] = r.motivo[i]; // AB..AI
+  row[35] = r.dx || ''; // AJ: CIE-10
+  for (let i = 0; i < 3; i++) if ((r.enf || [])[i] > 0) row[36 + i] = r.enf[i]; // AK..AM
+  for (let i = 0; i < 3; i++) if ((r.acc || [])[i] > 0) row[39 + i] = r.acc[i]; // AN..AP
+  row[42] = r.med || ''; // AQ: MEDICACION
+  for (let i = 0; i < 17; i++) if ((r.pat || [])[i] > 0) row[43 + i] = r.pat[i]; // AR..BH
+  return row;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const bin = window.atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function colNumToLetter(col: number): string {
+  let temp: number;
+  let letter = '';
+  let c = col;
+  while (c > 0) {
+    temp = (c - 1) % 26;
+    letter = String.fromCharCode(temp + 65) + letter;
+    c = (c - temp - 1) / 26;
+  }
+  return letter;
+}
+
+function resolveSharedAreaIdx(w: { workArea?: string; areaIdx?: number | null }): number {
+  const label = getWorkAreaLabel(w)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (label) {
+    const matched = AREAS.findIndex((a) => {
+      const aNorm = a
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return aNorm === label || aNorm.includes(label) || label.includes(aNorm);
+    });
+    if (matched >= 0) return matched;
+  }
+  if (typeof w.areaIdx === 'number') {
+    if (w.areaIdx >= 2 && w.areaIdx <= 13) return w.areaIdx - 2;
+    if (w.areaIdx >= 0 && w.areaIdx < 12) return w.areaIdx;
+  }
+  return 0;
+}
+
+interface RecordFormState {
+  id: string;
+  mes: string;
+  fecha: string;
+  hora: string;
+  areaIdx: number;
+  nombre: string;
+  cargo: string;
+  edad: string;
+  sexo: 'M' | 'F';
+  inmun: number[];
+  motivo: number[];
+  dx: string;
+  enfComun: boolean;
+  enfOcup: boolean;
+  enfDias: string;
+  accTrab: boolean;
+  accInc: boolean;
+  accDias: string;
+  med: string;
+  pat: number[];
+}
+
+function createEmptyFormState(defaultMes: string): RecordFormState {
+  const now = new Date();
+  return {
+    id: '',
+    mes: defaultMes === 'ALL' ? 'DICIEMBRE' : defaultMes,
+    fecha: now.toISOString().slice(0, 10),
+    hora: now.toTimeString().slice(0, 5),
+    areaIdx: 0,
+    nombre: '',
+    cargo: '',
+    edad: '',
+    sexo: 'M',
+    inmun: [0, 0, 0, 0],
+    motivo: [1, 0, 0, 0, 0, 0, 0, 0],
+    dx: '',
+    enfComun: false,
+    enfOcup: false,
+    enfDias: '0',
+    accTrab: false,
+    accInc: false,
+    accDias: '0',
+    med: '',
+    pat: new Array(17).fill(0),
+  };
 }
 
 export function MorbidityMatrixView({
+  records,
   sharedWorkers,
+  immunizationWorkers = [],
   canEdit,
+  isDark,
+  onSaveRecords,
   onSyncWorkerProfile,
+  onSyncVaccineFromMorbidity,
   onRequestConfirm,
   onNotify,
 }: MorbidityMatrixViewProps) {
-  const initialData = useMemo(() => loadInitialMonthlyStore(), []);
-
-  const [activeYear, setActiveYear] = useState(initialData.year);
-  const [activeMonth, setActiveMonth] = useState(initialData.month);
-  const [monthlyStore, setMonthlyStore] = useState<
-    Record<string, MorbidityRecord[]>
-  >(initialData.store);
-
-  const [morbidityWorkers, setMorbidityWorkers] = useState<
-    Record<string, MorbidityWorkerEntry>
-  >(() => {
-    let dir: Record<string, MorbidityWorkerEntry> = {};
-    try {
-      const raw = localStorage.getItem(WORKERS_DIR_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') dir = parsed;
-      }
-    } catch {
-      // ignore
-    }
-    Object.values(initialData.store).forEach((list) => {
-      list.forEach((rec) => {
-        const cleanName = sanitizeCellText(rec.nombres).toUpperCase();
-        if (!cleanName) return;
-        const areaIdx =
-          (rec.checkedIndices || []).find((idx) => idx >= 2 && idx <= 13) ??
-          null;
-        const existing = dir[cleanName];
-        dir[cleanName] = {
-          nombres: cleanName,
-          cargo: sanitizeCellText(rec.cargo) || existing?.cargo || '',
-          edad:
-            rec.edad !== '' && rec.edad !== undefined
-              ? Number(rec.edad)
-              : existing?.edad ?? '',
-          sexo:
-            (sanitizeCellText(rec.sexo).toUpperCase() as 'M' | 'F' | '') ||
-            existing?.sexo ||
-            '',
-          areaIdx: areaIdx !== null ? areaIdx : existing?.areaIdx ?? null,
-          updatedAt: rec.fechaISO || existing?.updatedAt || getTodayISO(),
-        };
-      });
-    });
-    return dir;
-  });
-
-  // Form state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingMonthKey, setEditingMonthKey] = useState<string | null>(null);
-  const [keepDate, setKeepDate] = useState(true);
-  const [fechaISO, setFechaISO] = useState(() =>
-    getDefaultDateForPeriod(initialData.year, initialData.month)
+  const [templateWorkbookBase64, setTemplateWorkbookBase64] = useState<string | null>(() =>
+    loadInitialTemplate()
   );
-  const [hora, setHora] = useState(() => getNowHHMM());
-  const [nombres, setNombres] = useState('');
-  const [cargo, setCargo] = useState('');
-  const [edad, setEdad] = useState('');
-  const [sexo, setSexo] = useState<'M' | 'F' | ''>('');
-  const [ageGroupT, setAgeGroupT] = useState(false);
-  const [ageGroupU, setAgeGroupU] = useState(false);
-  const [ageGroupV, setAgeGroupV] = useState(false);
-  const [checkedFlags, setCheckedFlags] = useState<Set<number>>(new Set());
-  const [cie10, setCie10] = useState('');
-  const [medicacion, setMedicacion] = useState('');
-  const [enfComun, setEnfComun] = useState(false);
-  const [enfOcup, setEnfOcup] = useState(false);
-  const [reposoEnf, setReposoEnf] = useState('');
-  const [accTrabajo, setAccTrabajo] = useState(false);
-  const [incPrimeros, setIncPrimeros] = useState(false);
-  const [reposoAcc, setReposoAcc] = useState('');
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showAutocomplete, setShowAutocomplete] = useState(false);
-  const [openSections, setOpenSections] = useState({
-    area: true,
-    inmunizacion: true,
-    motivo: true,
-    diagnostico: true,
-    patologia: true,
-  });
-  const nombresRef = useRef<HTMLInputElement | null>(null);
+  const [monthFilter, setMonthFilter] = useState<string>('DICIEMBRE');
+  const [areaFilter, setAreaFilter] = useState<string>('ALL');
+  const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeSubTab, setActiveSubTab] = useState<'registros' | 'consolidado' | 'patologias'>(
+    'registros'
+  );
+  const [tsvToastMsg, setTsvToastMsg] = useState<string | null>(null);
 
-  const toggleSection = (key: keyof typeof openSections) => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const [modalOpen, setModalOpen] = useState(false);
+  const [formState, setFormState] = useState<RecordFormState>(() =>
+    createEmptyFormState('DICIEMBRE')
+  );
+  const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
+    loadFieldHistory()
+  );
+
+  const patCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const areaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const patChartRef = useRef<Chart | null>(null);
+  const areaChartRef = useRef<Chart | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const persistRecords = (nextRecords: Md19Record[], forceAllMonths = false) => {
+    void onSaveRecords(nextRecords, forceAllMonths);
   };
 
-  const activeMonthKey = `${activeYear}-${activeMonth}`;
-  const activeMonthName = getMonthName(activeMonth);
-  const monthRecords = monthlyStore[activeMonthKey] || [];
+  useEffect(() => {
+    return () => {
+      if (patChartRef.current) patChartRef.current.destroy();
+      if (areaChartRef.current) areaChartRef.current.destroy();
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
-  // Merge shared WorkersDirectory into local autocomplete options
-  const mergedDirectory = useMemo(() => {
-    const map: Record<string, MorbidityWorkerEntry> = { ...morbidityWorkers };
+  // Directorio rápido combinando sharedWorkers + Inmunizaciones + registros propios
+  const workerDirectoryMap = useMemo(() => {
+    const map = new Map<string, WorkerQuickInfo>();
+    immunizationWorkers.forEach((w) => {
+      const key = (w.nombre || '').trim().toUpperCase();
+      if (!key) return;
+      const areaMatched = resolveSharedAreaIdx({ workArea: w.area });
+      map.set(key, {
+        nombre: key,
+        cargo: (w.cargo || '').trim().toUpperCase(),
+        areaIdx: areaMatched,
+        edad: '',
+        sexo: 'M',
+      });
+    });
     sharedWorkers.forEach((w) => {
-      const cleanName = sanitizeCellText(w.workerName).toUpperCase();
-      if (!cleanName) return;
-      const liveAgeStr =
-        calculateAgeFromBirthDate(w.birthDate) || w.workerAge || '';
-      const liveAgeNum = liveAgeStr ? Number(liveAgeStr) || '' : '';
-      if (!map[cleanName]) {
-        map[cleanName] = {
-          nombres: cleanName,
-          workerId: w.workerId || '',
-          cargo: w.workerRole || '',
-          edad: liveAgeNum,
-          sexo: w.sexo || '',
-          areaIdx: w.areaIdx ?? null,
-          updatedAt: w.updatedAt || getTodayISO(),
-        };
-      } else {
-        map[cleanName] = {
-          ...map[cleanName],
-          workerId: map[cleanName].workerId || w.workerId || '',
-          cargo: map[cleanName].cargo || w.workerRole || '',
-          edad:
-            liveAgeNum !== '' && w.birthDate
-              ? liveAgeNum
-              : map[cleanName].edad !== ''
-              ? map[cleanName].edad
-              : liveAgeNum,
-          sexo: map[cleanName].sexo || w.sexo || '',
-          areaIdx: w.areaIdx ?? map[cleanName].areaIdx ?? null,
-        };
-      }
+      const key = (w.workerName || '').trim().toUpperCase();
+      if (!key) return;
+      const calcAge = calculateAgeFromBirthDate(w.birthDate) || w.workerAge || '';
+      const numericAge =
+        calcAge !== '' && !Number.isNaN(Number(calcAge)) ? Number(calcAge) : '';
+      const prev = map.get(key);
+      map.set(key, {
+        nombre: key,
+        cargo: (w.workerRole || '').trim().toUpperCase() || prev?.cargo || '',
+        areaIdx: resolveSharedAreaIdx(w),
+        edad: numericAge !== '' ? numericAge : (prev?.edad ?? ''),
+        sexo: w.sexo === 'F' ? 'F' : prev?.sexo || 'M',
+      });
+    });
+    records.forEach((r) => {
+      if (!r.nombre) return;
+      const key = r.nombre.trim().toUpperCase();
+      const prev = map.get(key);
+      map.set(key, {
+        nombre: key,
+        cargo: r.cargo || prev?.cargo || '',
+        areaIdx: r.areaIdx >= 0 ? r.areaIdx : prev?.areaIdx ?? 0,
+        edad: r.edad !== '' ? r.edad : prev?.edad ?? '',
+        sexo: r.sexo || prev?.sexo || 'M',
+      });
     });
     return map;
-  }, [morbidityWorkers, sharedWorkers]);
+  }, [records, sharedWorkers, immunizationWorkers]);
 
-  const sortedWorkersList = useMemo(
-    () =>
-      Object.values(mergedDirectory).sort((a, b) =>
-        a.nombres.localeCompare(b.nombres, 'es')
-      ),
-    [mergedDirectory]
+  const workerNameSuggestions = useMemo(
+    () => Array.from(workerDirectoryMap.keys()).sort(),
+    [workerDirectoryMap]
   );
 
-  const matchedWorkers = useMemo(() => {
-    const q = nombres.trim().toLowerCase();
-    if (!q) return [];
-    return sortedWorkersList
-      .filter(
-        (w) =>
-          (w.nombres || '').toLowerCase().includes(q) ||
-          (w.workerId || '').toLowerCase().includes(q)
-      )
-      .slice(0, 8);
-  }, [nombres, sortedWorkersList]);
+  const cargoSuggestions = useMemo(
+    () =>
+      mergeUniquePhrases(
+        fieldHistory['morb.cargo'] || [],
+        records.map((r) => r.cargo),
+        sharedWorkers.map((w) => w.workerRole)
+      ),
+    [fieldHistory, records, sharedWorkers]
+  );
 
-  // Persist monthlyStore & period to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        PERIOD_STATE_KEY,
-        JSON.stringify({ year: activeYear, month: activeMonth })
-      );
-      const keys = new Set(Object.keys(monthlyStore));
-      MONTHS.forEach((m) => keys.add(`${activeYear}-${m.code}`));
-      keys.forEach((mKey) => {
-        const list = monthlyStore[mKey] || [];
-        if (list.length > 0) {
-          localStorage.setItem(
-            `${MONTHLY_STORAGE_PREFIX}${mKey}`,
-            JSON.stringify(list)
-          );
-        } else {
-          localStorage.removeItem(`${MONTHLY_STORAGE_PREFIX}${mKey}`);
-        }
-      });
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [monthlyStore, activeYear, activeMonth]);
+  const dxSuggestions = useMemo(
+    () =>
+      mergeUniquePhrases(
+        fieldHistory['morb.cie10'] || [],
+        records.map((r) => r.dx)
+      ),
+    [fieldHistory, records]
+  );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(WORKERS_DIR_KEY, JSON.stringify(morbidityWorkers));
-    } catch {
-      // ignore
-    }
-  }, [morbidityWorkers]);
+  const medSuggestions = useMemo(
+    () =>
+      mergeUniquePhrases(
+        fieldHistory['morb.medicacion'] || [],
+        records.map((r) => r.med)
+      ),
+    [fieldHistory, records]
+  );
 
-  const applyAgeGroupFromValue = (rawEdad: string) => {
-    const age = parseInt(rawEdad, 10);
-    if (Number.isNaN(age) || age <= 0) return;
-    setAgeGroupT(age >= 18 && age <= 40);
-    setAgeGroupU(age >= 41 && age <= 65);
-    setAgeGroupV(age > 65);
-  };
-
-  const handlePeriodChange = (
-    newYear: string,
-    newMonth: string,
-    syncDate = true
-  ) => {
-    setActiveYear(newYear);
-    setActiveMonth(newMonth);
-    const nextKey = `${newYear}-${newMonth}`;
-    if (syncDate && !editingId) {
-      if (!fechaISO || !fechaISO.startsWith(`${nextKey}-`)) {
-        setFechaISO(getDefaultDateForPeriod(newYear, newMonth));
+  const filteredRecords = useMemo(() => {
+    return records.filter((r) => {
+      if (monthFilter !== 'ALL' && r.mes !== monthFilter) return false;
+      if (areaFilter !== 'ALL' && String(r.areaIdx) !== areaFilter) return false;
+      if (
+        typeFilter === 'MORBILIDAD' &&
+        !(r.enf[0] > 0 || r.enf[1] > 0 || (r.pat || []).some((x) => x > 0))
+      ) {
+        return false;
       }
-    }
-  };
-
-  const handleFechaChange = (val: string) => {
-    setFechaISO(val);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-      const [y, m] = val.split('-');
-      if (y !== activeYear || m !== activeMonth) {
-        setActiveYear(y);
-        setActiveMonth(m);
-        onNotify(
-          `Mes sincronizado automáticamente a ${getMonthName(m)} ${y}.`,
-          'info'
-        );
+      if (typeFilter === 'VACUNACION' && !(r.inmun || []).some((x) => x > 0)) return false;
+      if (typeFilter === 'ACCIDENTES' && !(r.acc[0] > 0 || r.acc[1] > 0)) return false;
+      if (typeFilter === 'REPOSO' && !((r.enf[2] || 0) > 0 || (r.acc[2] || 0) > 0)) {
+        return false;
       }
-    }
-  };
-
-  const toggleFlag = (idx: number) => {
-    setCheckedFlags((prev) => {
-      const next = new Set(prev);
-      if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
-      return next;
+      return true;
     });
-  };
+  }, [records, monthFilter, areaFilter, typeFilter]);
 
-  const clearFlagGroup = (groupName: string) => {
-    const indicesToRemove = EXCEL_COLUMNS.filter(
-      (c) => c.group === groupName
-    ).map((c) => c.idx);
-    setCheckedFlags((prev) => {
-      const next = new Set(prev);
-      indicesToRemove.forEach((i) => next.delete(i));
-      return next;
-    });
-  };
-
-  const buildCurrentRecord = (existingId: string | null = null): MorbidityRecord => {
-    const indices = new Set(checkedFlags);
-    if (sexo === 'M') indices.add(17);
-    if (sexo === 'F') indices.add(18);
-    if (ageGroupT) indices.add(19);
-    if (ageGroupU) indices.add(20);
-    if (ageGroupV) indices.add(21);
-    if (enfComun) indices.add(35);
-    if (enfOcup) indices.add(36);
-    if (accTrabajo) indices.add(38);
-    if (incPrimeros) indices.add(39);
-
-    const edadNum = edad.trim() === '' ? '' : parseInt(edad, 10);
-    const rEnf =
-      reposoEnf.trim() === ''
-        ? ''
-        : Math.max(0, parseInt(reposoEnf, 10) || 0);
-    const rAcc =
-      reposoAcc.trim() === ''
-        ? ''
-        : Math.max(0, parseInt(reposoAcc, 10) || 0);
-    const fechaFormatted = formatDateToDDMMYYYY(fechaISO);
-    const mKey = inferMonthKeyFromRecord(
-      { fechaISO, fecha: fechaFormatted },
-      activeMonthKey
+  const searchedRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return filteredRecords;
+    return filteredRecords.filter(
+      (r) =>
+        (r.nombre || '').toLowerCase().includes(q) ||
+        (r.dx || '').toLowerCase().includes(q) ||
+        (r.med || '').toLowerCase().includes(q) ||
+        (r.cargo || '').toLowerCase().includes(q)
     );
+  }, [filteredRecords, searchQuery]);
+
+  const kpiStats = useMemo(() => {
+    let hCount = 0;
+    let fCount = 0;
+    let enfComun = 0;
+    let enfOcup = 0;
+    let vacDoses = 0;
+    let vacWorkers = 0;
+    let accTrab = 0;
+    let incTrab = 0;
+    let diasReposo = 0;
+
+    const patTotals = new Array(17).fill(0);
+    const areaTotals = new Array(12).fill(0);
+
+    filteredRecords.forEach((r) => {
+      if (r.sexo === 'F') fCount++;
+      else hCount++;
+
+      if (r.areaIdx >= 0 && r.areaIdx < 12) areaTotals[r.areaIdx]++;
+
+      if (r.enf[0] > 0) enfComun += r.enf[0];
+      if (r.enf[1] > 0) enfOcup += r.enf[1];
+      diasReposo += (Number(r.enf[2]) || 0) + (Number(r.acc[2]) || 0);
+
+      const rowVac = (r.inmun || []).reduce((a, b) => a + (Number(b) || 0), 0);
+      if (rowVac > 0) {
+        vacDoses += rowVac;
+        vacWorkers++;
+      }
+
+      if (r.acc[0] > 0) accTrab += r.acc[0];
+      if (r.acc[1] > 0) incTrab += r.acc[1];
+
+      (r.pat || []).forEach((v, i) => {
+        if (v > 0) patTotals[i] += Number(v) || 0;
+      });
+    });
 
     return {
-      id:
-        existingId ||
-        `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      monthKey: mKey,
-      fechaISO,
-      fecha: fechaFormatted,
-      hora: sanitizeCellText(hora),
-      nombres: sanitizeCellText(nombres).toUpperCase(),
-      cargo: sanitizeCellText(cargo),
-      edad: Number.isNaN(edadNum as number) ? '' : edadNum,
-      sexo,
-      cie10: sanitizeCellText(cie10),
-      reposoEnf: rEnf,
-      reposoAcc: rAcc,
-      medicacion: sanitizeCellText(medicacion),
-      checkedIndices: Array.from(indices).sort((a, b) => a - b),
+      total: filteredRecords.length,
+      hCount,
+      fCount,
+      enfComun,
+      enfOcup,
+      vacDoses,
+      vacWorkers,
+      accTrab,
+      incTrab,
+      diasReposo,
+      patTotals,
+      areaTotals,
     };
-  };
+  }, [filteredRecords]);
 
-  const clearForm = (overrideKeepDate?: boolean) => {
-    const shouldKeep = overrideKeepDate !== undefined ? overrideKeepDate : keepDate;
-    setEditingId(null);
-    setEditingMonthKey(null);
-    if (!shouldKeep || !fechaISO.startsWith(`${activeMonthKey}-`)) {
-      setFechaISO(getDefaultDateForPeriod(activeYear, activeMonth));
-    }
-    setHora(getNowHHMM());
-    setNombres('');
-    setCargo('');
-    setEdad('');
-    setSexo('');
-    setAgeGroupT(false);
-    setAgeGroupU(false);
-    setAgeGroupV(false);
-    setCheckedFlags(new Set());
-    setCie10('');
-    setMedicacion('');
-    setEnfComun(false);
-    setEnfOcup(false);
-    setReposoEnf('');
-    setAccTrabajo(false);
-    setIncPrimeros(false);
-    setReposoAcc('');
-  };
+  // Gráficos Chart.js
+  useEffect(() => {
+    const textColor = isDark ? '#cbd5e1' : '#334155';
+    const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
 
-  const handleSelectWorker = (found: MorbidityWorkerEntry) => {
-    setNombres(found.nombres);
-    if (found.cargo) {
-      setCargo(found.cargo);
+    if (patCanvasRef.current) {
+      if (patChartRef.current) patChartRef.current.destroy();
+      const patPairs = PATOLOGIAS.map((name, i) => ({
+        name: name.replace('Enf. ', ''),
+        val: kpiStats.patTotals[i],
+      }))
+        .filter((x) => x.val > 0)
+        .sort((a, b) => b.val - a.val);
+
+      patChartRef.current = new Chart(patCanvasRef.current, {
+        type: 'bar',
+        data: {
+          labels: patPairs.length ? patPairs.map((x) => x.name) : ['Sin casos registrados'],
+          datasets: [
+            {
+              label: 'Casos Registrados',
+              data: patPairs.length ? patPairs.map((x) => x.val) : [0],
+              backgroundColor: '#3b82f6',
+              borderRadius: 5,
+            },
+          ],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: {
+              beginAtZero: true,
+              ticks: { color: textColor, precision: 0 },
+              grid: { color: gridColor },
+            },
+            y: {
+              ticks: { color: textColor, font: { size: 10 } },
+              grid: { display: false },
+            },
+          },
+        },
+      });
     }
-    if (found.edad !== '' && found.edad !== undefined) {
-      const edadStr = String(found.edad);
-      setEdad(edadStr);
-      applyAgeGroupFromValue(edadStr);
-    }
-    if (found.sexo === 'M' || found.sexo === 'F') {
-      setSexo(found.sexo);
-    }
-    if (found.areaIdx !== null && found.areaIdx !== undefined) {
-      const hasArea = Array.from(checkedFlags).some((i) => i >= 2 && i <= 13);
-      if (!hasArea) {
-        setCheckedFlags((prev) => new Set(prev).add(found.areaIdx!));
+
+    if (areaCanvasRef.current) {
+      if (areaChartRef.current) areaChartRef.current.destroy();
+
+      if (monthFilter === 'ALL') {
+        const monthlyMorb = MONTHS.map(
+          (m) => records.filter((r) => r.mes === m && !(r.inmun || []).some((x) => x > 0)).length
+        );
+        const monthlyVac = MONTHS.map(
+          (m) => records.filter((r) => r.mes === m && (r.inmun || []).some((x) => x > 0)).length
+        );
+
+        areaChartRef.current = new Chart(areaCanvasRef.current, {
+          type: 'bar',
+          data: {
+            labels: MONTHS.map((m) => m.slice(0, 3)),
+            datasets: [
+              {
+                label: 'Consultas / Morbilidad',
+                data: monthlyMorb,
+                backgroundColor: '#6366f1',
+                borderRadius: 4,
+              },
+              {
+                label: 'Inmunizaciones',
+                data: monthlyVac,
+                backgroundColor: '#10b981',
+                borderRadius: 4,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: textColor, font: { size: 11 } } } },
+            scales: {
+              x: {
+                stacked: true,
+                ticks: { color: textColor, font: { size: 10 } },
+                grid: { display: false },
+              },
+              y: {
+                stacked: true,
+                beginAtZero: true,
+                ticks: { color: textColor, precision: 0 },
+                grid: { color: gridColor },
+              },
+            },
+          },
+        });
+      } else {
+        const areaPairs = AREAS.map((name, i) => ({
+          name,
+          val: kpiStats.areaTotals[i],
+        }))
+          .filter((x) => x.val > 0)
+          .sort((a, b) => b.val - a.val);
+
+        areaChartRef.current = new Chart(areaCanvasRef.current, {
+          type: 'bar',
+          data: {
+            labels: areaPairs.length ? areaPairs.map((x) => x.name) : ['Sin datos'],
+            datasets: [
+              {
+                label: 'Atenciones',
+                data: areaPairs.length ? areaPairs.map((x) => x.val) : [0],
+                backgroundColor: '#10b981',
+                borderRadius: 5,
+              },
+            ],
+          },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: {
+                beginAtZero: true,
+                ticks: { color: textColor, precision: 0 },
+                grid: { color: gridColor },
+              },
+              y: {
+                ticks: { color: textColor, font: { size: 10 } },
+                grid: { display: false },
+              },
+            },
+          },
+        });
       }
     }
-    setShowAutocomplete(false);
-    onNotify(`Datos cargados: ${found.nombres}`, 'info');
+  }, [isDark, kpiStats, monthFilter, records]);
+
+  // Consolidado mensual (Tab 2)
+  const consolidadoData = useMemo(() => {
+    const totals = new Array(19).fill(0);
+    const rows = MONTHS.map((m) => {
+      const mRecs = records.filter((r) => r.mes === m);
+      const row = [
+        mRecs.length,
+        mRecs.filter((r) => r.sexo === 'M').length,
+        mRecs.filter((r) => r.sexo === 'F').length,
+        mRecs.filter((r) => r.grupoEdadIdx === 0).length,
+        mRecs.filter((r) => r.grupoEdadIdx === 1).length,
+        mRecs.filter((r) => r.grupoEdadIdx === 2).length,
+        mRecs.reduce((s, r) => s + (r.inmun[0] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.inmun[1] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.inmun[2] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.inmun[3] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.motivo[0] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.motivo[1] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.motivo[2] || 0), 0),
+        mRecs.reduce(
+          (s, r) =>
+            s +
+            (r.motivo[3] || 0) +
+            (r.motivo[4] || 0) +
+            (r.motivo[5] || 0) +
+            (r.motivo[6] || 0),
+          0
+        ),
+        mRecs.reduce((s, r) => s + (r.enf[0] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.enf[1] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.acc[0] || 0), 0),
+        mRecs.reduce((s, r) => s + (r.acc[1] || 0), 0),
+        mRecs.reduce((s, r) => s + (Number(r.enf[2]) || 0) + (Number(r.acc[2]) || 0), 0),
+      ];
+      row.forEach((v, i) => {
+        totals[i] += v;
+      });
+      return { month: m, row };
+    });
+    return { rows, totals };
+  }, [records]);
+
+  // Patologías anuales (Tab 3)
+  const patologiasData = useMemo(() => {
+    const colTotals = new Array(17).fill(0);
+    const rows = MONTHS.map((m) => {
+      const mRecs = records.filter((r) => r.mes === m);
+      const vals = PATOLOGIAS.map((_, i) =>
+        mRecs.reduce((s, r) => s + (Number((r.pat || [])[i]) || 0), 0)
+      );
+      vals.forEach((v, i) => {
+        colTotals[i] += v;
+      });
+      const rowSum = vals.reduce((a, b) => a + b, 0);
+      return { month: m, vals, rowSum };
+    });
+    const grandTotal = colTotals.reduce((a, b) => a + b, 0);
+    return { rows, colTotals, grandTotal };
+  }, [records]);
+
+  const ageGroupBadgeText = useMemo(() => {
+    const age = parseInt(formState.edad, 10);
+    if (Number.isNaN(age)) return '--';
+    if (age <= 40) return '18-40';
+    if (age <= 65) return '41-65';
+    return '>65';
+  }, [formState.edad]);
+
+  const showTsvToast = (msg: string) => {
+    setTsvToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setTsvToastMsg(null);
+    }, 5000);
   };
 
-  const saveRecord = async (shouldCopyRow: boolean) => {
-    if (!canEdit) {
-      onNotify('Tu perfil es de Solo Consulta.', 'error');
-      return;
-    }
-    const nombresClean = sanitizeCellText(nombres);
-    if (!fechaISO) {
-      onNotify('Selecciona una FECHA válida (Columna A).', 'error');
-      return;
-    }
-    if (!hora) {
-      onNotify('Selecciona una HORA DE ATENCIÓN (Columna B).', 'error');
-      return;
-    }
-    if (!nombresClean) {
-      onNotify('Ingresa NOMBRES Y APELLIDOS del trabajador (Columna O).', 'error');
-      nombresRef.current?.focus();
+  // Acciones
+  const handleCopyMonthTSV = async () => {
+    const targetMonth = monthFilter === 'ALL' ? 'DICIEMBRE' : monthFilter;
+    const monthRecs = records.filter((r) => r.mes === targetMonth);
+
+    if (!monthRecs.length) {
+      onNotify(`No hay registros en ${targetMonth} para copiar.`, 'info');
       return;
     }
 
-    const rec = buildCurrentRecord(editingId);
-    const targetMonthKey = rec.monthKey || activeMonthKey;
-    const [recYear, recMonth] = targetMonthKey.split('-');
+    const cleanCell = (v: string | number | null | undefined) =>
+      String(v === null || v === undefined ? '' : v)
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim();
 
-    // Update local morbidity directory
-    const areaIdx =
-      rec.checkedIndices.find((idx) => idx >= 2 && idx <= 13) ?? null;
-    setMorbidityWorkers((prev) => ({
-      ...prev,
-      [rec.nombres]: {
-        nombres: rec.nombres,
-        cargo: rec.cargo || prev[rec.nombres]?.cargo || '',
-        edad: rec.edad !== '' ? rec.edad : prev[rec.nombres]?.edad ?? '',
-        sexo: rec.sexo || prev[rec.nombres]?.sexo || '',
-        areaIdx: areaIdx !== null ? areaIdx : prev[rec.nombres]?.areaIdx ?? null,
-        updatedAt: rec.fechaISO || getTodayISO(),
+    const tsvLines = monthRecs.map((r, idx) => {
+      const full60 = buildExcelRowArray(r, idx + 1);
+      return full60.slice(1).map(cleanCell).join('\t');
+    });
+
+    try {
+      await navigator.clipboard.writeText(tsvLines.join('\n'));
+      const msg = `✅ ${monthRecs.length} filas de ${targetMonth} copiadas en TSV (59 cols B–BH, pega con Ctrl+V en celda B6)`;
+      showTsvToast(msg);
+      onNotify(`${monthRecs.length} filas de ${targetMonth} copiadas en formato TSV.`, 'success');
+    } catch {
+      onNotify('No se pudo acceder al portapapeles del navegador.', 'error');
+    }
+  };
+
+  const handleExportFullExcel = async () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    if (templateWorkbookBase64) {
+      try {
+        const ExcelJSModule = await import('exceljs');
+        const ExcelJS = (ExcelJSModule.default || ExcelJSModule) as typeof import('exceljs');
+        const wb = new ExcelJS.Workbook();
+        const bytes = base64ToUint8Array(templateWorkbookBase64);
+        await wb.xlsx.load(bytes.buffer as ArrayBuffer);
+
+        const totalRowByMonth: Record<string, number> = {};
+        const actualSheetMap: Record<string, string> = {};
+
+        MONTHS.forEach((m) => {
+          const preferred = SHEET_MAP[m];
+          const ws = wb.getWorksheet(preferred) || wb.getWorksheet(m);
+          if (!ws) return;
+          actualSheetMap[m] = ws.name;
+
+          const mRecs = records.filter((r) => r.mes === m);
+          const startRow = 6;
+          const totalAreaRow = Math.max(startRow + mRecs.length + 1, 7);
+          const totalGenRow = totalAreaRow + 1;
+          totalRowByMonth[m] = totalAreaRow;
+
+          const templateRow = ws.getRow(6);
+          const rowHeight = templateRow.height || 19;
+          const colStyles: Record<
+            number,
+            {
+              font?: unknown;
+              alignment?: unknown;
+              border?: unknown;
+              numFmt?: string;
+            }
+          > = {};
+
+          for (let c = 1; c <= 60; c++) {
+            const cell = templateRow.getCell(c);
+            colStyles[c] = {
+              font: cell.font ? JSON.parse(JSON.stringify(cell.font)) : undefined,
+              alignment: cell.alignment ? JSON.parse(JSON.stringify(cell.alignment)) : undefined,
+              border: cell.border ? JSON.parse(JSON.stringify(cell.border)) : undefined,
+              numFmt: cell.numFmt,
+            };
+          }
+
+          if (ws.rowCount >= startRow) {
+            ws.spliceRows(startRow, ws.rowCount - startRow + 1);
+          }
+
+          mRecs.forEach((r, idx) => {
+            const rNum = startRow + idx;
+            const row = ws.getRow(rNum);
+            row.height = rowHeight;
+            const arr = buildExcelRowArray(r, idx + 1);
+
+            for (let c = 1; c <= 60; c++) {
+              const cell = row.getCell(c);
+              const st = colStyles[c];
+              if (st) {
+                if (st.font) cell.font = JSON.parse(JSON.stringify(st.font)) as typeof cell.font;
+                if (st.alignment) {
+                  cell.alignment = JSON.parse(JSON.stringify(st.alignment)) as typeof cell.alignment;
+                }
+                if (st.border) {
+                  cell.border = JSON.parse(JSON.stringify(st.border)) as typeof cell.border;
+                }
+                if (st.numFmt) cell.numFmt = st.numFmt;
+              }
+              let val: string | number | Date | null = arr[c - 1];
+              if (c === 2 && typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                const [yy, mm, dd] = val.split('-').map(Number);
+                val = new Date(Date.UTC(yy, mm - 1, dd));
+                cell.numFmt = 'dd/mm/yyyy';
+              }
+              cell.value = val === '' ? null : val;
+            }
+            row.commit();
+          });
+
+          const endDataRow = totalAreaRow - 1;
+          const rArea = ws.getRow(totalAreaRow);
+          rArea.getCell(1).value = 'TOTAL POR AREA';
+          rArea.getCell(1).font = { bold: true };
+          const sumCols = [
+            4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+            30, 31, 32, 33, 34, 35, 37, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+            54, 55, 56, 57, 58, 59, 60,
+          ];
+          sumCols.forEach((c) => {
+            const colLet = colNumToLetter(c);
+            const cell = rArea.getCell(c);
+            cell.value = { formula: `SUM(${colLet}6:${colLet}${endDataRow})` };
+            cell.font = { bold: true };
+          });
+          rArea.commit();
+
+          const rGen = ws.getRow(totalGenRow);
+          rGen.getCell(1).value = 'TOTAL GENERAL';
+          rGen.getCell(1).font = { bold: true };
+          rGen.getCell(4).value = { formula: `SUM(D${totalAreaRow}:O${totalAreaRow})` };
+          rGen.getCell(19).value = { formula: `S${totalAreaRow}+T${totalAreaRow}` };
+          rGen.getCell(21).value = {
+            formula: `U${totalAreaRow}+V${totalAreaRow}+W${totalAreaRow}`,
+          };
+          rGen.getCell(24).value = { formula: `SUM(X${totalAreaRow}:AA${totalAreaRow})` };
+          rGen.getCell(37).value = { formula: `AK${totalAreaRow}+AL${totalAreaRow}` };
+          rGen.getCell(39).value = { formula: `AM${totalAreaRow}` };
+          rGen.getCell(40).value = { formula: `AN${totalAreaRow}+AO${totalAreaRow}` };
+          rGen.getCell(42).value = { formula: `AP${totalAreaRow}` };
+          rGen.getCell(44).value = { formula: `SUM(AR${totalAreaRow}:BH${totalAreaRow})` };
+          rGen.commit();
+        });
+
+        const wsCons = wb.getWorksheet('CONSOLIDADO');
+        if (wsCons) {
+          const consMap: Array<[number, string]> = [
+            [3, 'S'],
+            [4, 'T'],
+            [5, 'U'],
+            [6, 'V'],
+            [7, 'W'],
+            [8, 'X'],
+            [9, 'Y'],
+            [10, 'Z'],
+            [11, 'AA'],
+            [12, 'AB'],
+            [13, 'AC'],
+            [14, 'AD'],
+            [15, 'AE'],
+            [16, 'AF'],
+            [17, 'AG'],
+            [18, 'AH'],
+            [19, 'AI'],
+            [20, 'AK'],
+            [21, 'AL'],
+            [22, 'AM'],
+            [23, 'AN'],
+            [24, 'AO'],
+            [25, 'AP'],
+          ];
+          MONTHS.forEach((m, idx) => {
+            const tRow = totalRowByMonth[m];
+            const sheetName = actualSheetMap[m] || SHEET_MAP[m];
+            if (!tRow || !sheetName) return;
+            const rCons = wsCons.getRow(8 + idx);
+            const sRef = sheetName.includes(' ') ? `'${sheetName}'` : sheetName;
+            consMap.forEach(([cCons, colLet]) => {
+              rCons.getCell(cCons).value = { formula: `${sRef}!${colLet}${tRow}` };
+            });
+            rCons.commit();
+          });
+        }
+
+        const wsPat = wb.getWorksheet('PATOLOGIAS');
+        if (wsPat) {
+          const patCols = [
+            'D',
+            'E',
+            'F',
+            'G',
+            'H',
+            'I',
+            'J',
+            'K',
+            'L',
+            'M',
+            'N',
+            'O',
+            'AR',
+            'AS',
+            'AT',
+            'AU',
+            'AV',
+            'AW',
+            'AX',
+            'AY',
+            'AZ',
+            'BA',
+            'BB',
+            'BC',
+            'BD',
+            'BE',
+            'BF',
+            'BG',
+            'BH',
+          ];
+          MONTHS.forEach((m, idx) => {
+            const tRow = totalRowByMonth[m];
+            const sheetName = actualSheetMap[m] || SHEET_MAP[m];
+            if (!tRow || !sheetName) return;
+            const rPat = wsPat.getRow(7 + idx);
+            const sRef = sheetName.includes(' ') ? `'${sheetName}'` : sheetName;
+            patCols.forEach((colLet, cIdx) => {
+              rPat.getCell(3 + cIdx).value = { formula: `${sRef}!${colLet}${tRow}` };
+            });
+            rPat.commit();
+          });
+        }
+
+        const outBuffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([outBuffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `PECS-SSA-DM-19_Morbilidad_2026_${todayStr}.xlsx`;
+        a.click();
+        onNotify('Libro XLSX exportado conservando la plantilla original.', 'success');
+        return;
+      } catch (err) {
+        console.error('Error con ExcelJS, usando exportación SheetJS:', err);
+      }
+    }
+
+    const XLSX = await import('xlsx');
+    const wb = XLSX.utils.book_new();
+    const headers = [
+      'ORD.',
+      'FECHA',
+      'HORA',
+      ...AREAS,
+      'NOMBRES Y APELLIDOS',
+      'CARGO',
+      'EDAD',
+      'M',
+      'F',
+      '18-40',
+      '41-65',
+      '>65',
+      'HEPATITIS A/B',
+      'DIFTERIA-TETANOS',
+      'FIEBRE TIFOIDEA',
+      'INFLUENZA',
+      'CONSULTA',
+      'SUBSECUENTE',
+      'URGENCIA',
+      'PREOCUPACIONAL',
+      'OCUPACIONAL',
+      'REINTEGRO',
+      'RETIRO',
+      'OTROS',
+      'IMPRESION DIAGNOSTICA CIE-10',
+      'ENFERM. COMUN',
+      'ENFERM. OCUPACIONAL',
+      'DIAS REPOSO ENF',
+      'ACCIDENTE TRABAJO',
+      'INCIDENTE',
+      'DIAS REPOSO ACC',
+      'MEDICACION RECETADA',
+      ...PATOLOGIAS,
+    ];
+
+    MONTHS.forEach((m) => {
+      const mRecs = records.filter((r) => r.mes === m);
+      const aoa = [headers, ...mRecs.map((r, i) => buildExcelRowArray(r, i + 1))];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), m);
+    });
+
+    XLSX.writeFile(wb, `PECS-SSA-DM-19_Morbilidad_2026_${todayStr}.xlsx`);
+    onNotify('Libro XLSX completo exportado.', 'success');
+  };
+
+  const handleExcelUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const XLSX = await import('xlsx');
+      const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+      const imported: Md19Record[] = [];
+
+      const numV = (v: unknown) => {
+        if (v === null || v === undefined || v === '') return 0;
+        const n = Number(v);
+        if (!Number.isNaN(n)) return n;
+        return ['X', '1', 'SI', 'SÍ'].includes(String(v).trim().toUpperCase()) ? 1 : 0;
+      };
+
+      MONTHS.forEach((m) => {
+        const sname = wb.Sheets[SHEET_MAP[m]]
+          ? SHEET_MAP[m]
+          : wb.Sheets[m]
+            ? m
+            : null;
+        if (!sname) return;
+        const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sname], {
+          header: 1,
+          defval: '',
+        });
+
+        for (let r = 5; r < rows.length; r++) {
+          const row = rows[r];
+          if (!row) continue;
+          const nombre = String(row[15] || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toUpperCase();
+          if (!nombre || nombre.includes('TOTAL')) continue;
+
+          let fStr = '';
+          const rawFecha = row[1];
+          if (rawFecha instanceof Date && !Number.isNaN(rawFecha.getTime())) {
+            fStr = rawFecha.toISOString().slice(0, 10);
+          } else if (rawFecha) {
+            fStr = String(rawFecha).trim();
+          }
+
+          let hStr = '';
+          const rawHora = row[2];
+          if (rawHora instanceof Date && !Number.isNaN(rawHora.getTime())) {
+            hStr = rawHora.toTimeString().slice(0, 5);
+          } else if (rawHora) {
+            hStr = String(rawHora).trim();
+          }
+
+          let areaIdx = -1;
+          for (let i = 0; i < 12; i++) {
+            if (numV(row[3 + i]) > 0) {
+              areaIdx = i;
+              break;
+            }
+          }
+
+          const rawEdad = row[17];
+          const edad: number | '' =
+            rawEdad !== '' && rawEdad !== undefined && !Number.isNaN(Number(rawEdad))
+              ? Number(rawEdad)
+              : '';
+          const sexo: 'M' | 'F' = numV(row[19]) > 0 ? 'F' : 'M';
+          let gIdx = -1;
+          for (let i = 0; i < 3; i++) {
+            if (numV(row[20 + i]) > 0) {
+              gIdx = i;
+              break;
+            }
+          }
+          if (gIdx === -1 && typeof edad === 'number') {
+            gIdx = edad <= 40 ? 0 : edad <= 65 ? 1 : 2;
+          }
+
+          imported.push({
+            id: `${m.slice(0, 3)}-${r}-${Date.now().toString(36).slice(-3)}`,
+            mes: m,
+            fecha: fStr,
+            hora: hStr,
+            areaIdx,
+            nombre,
+            cargo: String(row[16] || '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toUpperCase(),
+            edad,
+            sexo,
+            grupoEdadIdx: gIdx,
+            inmun: [0, 1, 2, 3].map((i) => numV(row[23 + i])),
+            motivo: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => numV(row[27 + i])),
+            dx: String(row[35] || '')
+              .replace(/\s+/g, ' ')
+              .trim(),
+            enf: [0, 1, 2].map((i) => numV(row[36 + i])),
+            acc: [0, 1, 2].map((i) => numV(row[39 + i])),
+            med: String(row[42] || '')
+              .replace(/\s+/g, ' ')
+              .trim(),
+            pat: Array.from({ length: 17 }, (_, i) => numV(row[43 + i])),
+          });
+        }
+      });
+
+      if (imported.length > 0) {
+        persistRecords(imported, true);
+        if (file.name.toLowerCase().endsWith('.xlsx')) {
+          const b64 = arrayBufferToBase64(arrayBuffer);
+          setTemplateWorkbookBase64(b64);
+          try {
+            localStorage.setItem(TEMPLATE_B64_KEY, b64);
+          } catch {
+            // ignore quota exceeded for large workbooks
+          }
+        }
+        onNotify(`Matriz importada con éxito: ${imported.length} registros cargados.`, 'success');
+      } else {
+        onNotify('No se encontraron registros válidos en las hojas mensuales.', 'error');
+      }
+    } catch {
+      onNotify('Error al leer el archivo Excel.', 'error');
+    }
+  };
+
+  const handleExportMonthlyPDF = async () => {
+    const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
+    const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 297, 22, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(13);
+    doc.setFont('helvetica', 'bold');
+    doc.text(
+      `INFORME DE MORBILIDAD E INMUNIZACIONES (PECS-SSA-MD-19) - ${monthFilter}`,
+      14,
+      10
+    );
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `PECSAMBIENTE S.A. · Dispensario Médico Base Sacha · Dr. Andrés Rivero · Emisión: ${todayStr}`,
+      14,
+      16
+    );
+
+    autoTable(doc, {
+      startY: 26,
+      head: [
+        [
+          'Mes',
+          'Fecha',
+          'Área',
+          'Trabajador',
+          'Cargo',
+          'Edad/Sexo',
+          'Diagnóstico CIE-10',
+          'Medicación / Vacuna',
+          'Reposo',
+        ],
+      ],
+      body: filteredRecords.map((r) => [
+        r.mes,
+        r.fecha,
+        r.areaIdx >= 0 ? AREAS[r.areaIdx] : '-',
+        r.nombre,
+        r.cargo,
+        `${r.edad || '-'} (${r.sexo})`,
+        r.dx || '-',
+        r.med || '-',
+        (Number(r.enf[2]) || 0) + (Number(r.acc[2]) || 0) || 0,
+      ]),
+      theme: 'striped',
+      styles: { fontSize: 7, cellPadding: 1.6 },
+      headStyles: { fillColor: [16, 185, 129] },
+    });
+
+    doc.save(`Informe_Morbilidad_PECS-SSA-MD-19_${monthFilter}_${todayStr}.pdf`);
+    onNotify('Informe estadístico en PDF generado.', 'success');
+  };
+
+  const handleExportJSON = () => {
+    const blob = new Blob([JSON.stringify({ version: 1, records }, null, 2)], {
+      type: 'application/json',
+    });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `Respaldo_Morbilidad_PECS-SSA-MD-19_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    onNotify('Respaldo JSON descargado.', 'success');
+  };
+
+  const handleJsonUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const parsed = JSON.parse(String(evt.target?.result || ''));
+        const list = Array.isArray(parsed) ? parsed : parsed.records || [];
+        const normalized = Array.isArray(list)
+          ? list.map((item: unknown, idx: number) => normalizeMd19Record(item, idx))
+          : [];
+        persistRecords(normalized, true);
+        onNotify(`Respaldo JSON restaurado (${normalized.length} registros).`, 'success');
+      } catch {
+        onNotify('Archivo JSON inválido.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleResetToSeed = () => {
+    onRequestConfirm(
+      'Restaurar datos base 2026',
+      '¿Restaurar los 497 registros originales de la matriz PECS-SSA-MD-19 2026?',
+      () => {
+        const seeded = unpackMorbiditySeed();
+        persistRecords(seeded, true);
+        setTemplateWorkbookBase64(null);
+        try {
+          localStorage.removeItem(TEMPLATE_B64_KEY);
+        } catch {
+          // ignore
+        }
+        onNotify('Datos base 2026 (497 registros) restaurados.', 'success');
       },
-    }));
+      'Restaurar Base'
+    );
+  };
 
-    // Optionally sync basic profile to shared directory if worker already exists there
+  const handleClearAllData = () => {
+    if (!records.length && !templateWorkbookBase64) {
+      onNotify('La matriz ya se encuentra vacía.', 'info');
+      return;
+    }
+    onRequestConfirm(
+      'Limpiar todos los datos',
+      'Se eliminarán todos los registros de atenciones cargados en Morbilidad MD-19 (y la plantilla cargada si existe). Podrá volver a cargar un Excel, restaurar un JSON o usar el botón de datos base cuando lo necesite. ¿Desea continuar?',
+      () => {
+        persistRecords([], true);
+        setTemplateWorkbookBase64(null);
+        try {
+          localStorage.removeItem(TEMPLATE_B64_KEY);
+        } catch {
+          // ignore
+        }
+        onNotify('Todos los registros de Morbilidad MD-19 han sido eliminados.', 'info');
+      },
+      'Limpiar Todos los Datos'
+    );
+  };
+
+  // Modal apertura / edición
+  const openNewRecordModal = () => {
+    setFormState(createEmptyFormState(monthFilter));
+    setModalOpen(true);
+  };
+
+  const openEditRecordModal = (r: Md19Record) => {
+    setFormState({
+      id: r.id,
+      mes: r.mes,
+      fecha: r.fecha || '',
+      hora: r.hora || '',
+      areaIdx: r.areaIdx >= 0 ? r.areaIdx : 0,
+      nombre: r.nombre || '',
+      cargo: r.cargo || '',
+      edad: r.edad !== '' ? String(r.edad) : '',
+      sexo: r.sexo || 'M',
+      inmun: [0, 1, 2, 3].map((i) => ((r.inmun || [])[i] > 0 ? 1 : 0)),
+      motivo: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ((r.motivo || [])[i] > 0 ? 1 : 0)),
+      dx: r.dx || '',
+      enfComun: (r.enf || [])[0] > 0,
+      enfOcup: (r.enf || [])[1] > 0,
+      enfDias: String((r.enf || [])[2] || 0),
+      accTrab: (r.acc || [])[0] > 0,
+      accInc: (r.acc || [])[1] > 0,
+      accDias: String((r.acc || [])[2] || 0),
+      med: r.med || '',
+      pat: Array.from({ length: 17 }, (_, i) => ((r.pat || [])[i] > 0 ? 1 : 0)),
+    });
+    setModalOpen(true);
+  };
+
+  const handleWorkerNameChange = (nextVal: string) => {
+    const key = nextVal.trim().toUpperCase();
+    const info = workerDirectoryMap.get(key);
+    if (info) {
+      setFormState((prev) => ({
+        ...prev,
+        nombre: nextVal,
+        cargo: info.cargo || prev.cargo,
+        areaIdx: info.areaIdx >= 0 ? info.areaIdx : prev.areaIdx,
+        edad: info.edad !== '' ? String(info.edad) : prev.edad,
+        sexo: info.sexo || prev.sexo,
+      }));
+    } else {
+      setFormState((prev) => ({ ...prev, nombre: nextVal }));
+    }
+  };
+
+  const handleFechaChange = (nextFecha: string) => {
+    let nextMes = formState.mes;
+    if (nextFecha) {
+      const mIdx = parseInt(nextFecha.split('-')[1], 10) - 1;
+      if (mIdx >= 0 && mIdx < 12) {
+        nextMes = MONTHS[mIdx];
+      }
+    }
+    setFormState((prev) => ({ ...prev, fecha: nextFecha, mes: nextMes }));
+  };
+
+  const handleSaveRecordForm = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanName = formState.nombre.trim().toUpperCase();
+    if (!cleanName) {
+      onNotify('Debe ingresar los nombres y apellidos del trabajador.', 'error');
+      return;
+    }
+
+    const parsedEdad = parseInt(formState.edad, 10);
+    const edad: number | '' = Number.isNaN(parsedEdad) ? '' : parsedEdad;
+    const gIdx = typeof edad === 'number' ? (edad <= 40 ? 0 : edad <= 65 ? 1 : 2) : 0;
+    const cleanCargo = formState.cargo.trim().toUpperCase();
+    const cleanDx = formState.dx.trim().toUpperCase();
+    const cleanMed = formState.med.trim().toUpperCase();
+
+    const payload: Md19Record = {
+      id: formState.id || `R-${Date.now()}`,
+      mes: formState.mes,
+      fecha: formState.fecha,
+      hora: formState.hora,
+      areaIdx: formState.areaIdx,
+      nombre: cleanName,
+      cargo: cleanCargo,
+      edad,
+      sexo: formState.sexo,
+      grupoEdadIdx: gIdx,
+      inmun: [...formState.inmun],
+      motivo: [...formState.motivo],
+      dx: cleanDx,
+      enf: [
+        formState.enfComun ? 1 : 0,
+        formState.enfOcup ? 1 : 0,
+        parseInt(formState.enfDias, 10) || 0,
+      ],
+      acc: [
+        formState.accTrab ? 1 : 0,
+        formState.accInc ? 1 : 0,
+        parseInt(formState.accDias, 10) || 0,
+      ],
+      med: cleanMed,
+      pat: [...formState.pat],
+    };
+
+    const nextRecords = formState.id
+      ? records.map((x) => (x.id === formState.id ? payload : x))
+      : [...records, payload];
+
+    persistRecords(nextRecords);
+
+    setFieldHistory(
+      recordFieldPhrases([
+        { key: 'morb.cargo', value: cleanCargo },
+        { key: 'morb.cie10', value: cleanDx },
+        { key: 'morb.medicacion', value: cleanMed },
+      ])
+    );
+
     const existingShared = sharedWorkers.find(
-      (w) => w.workerName.toUpperCase() === rec.nombres
+      (w) => w.workerName.trim().toUpperCase() === cleanName
     );
     if (existingShared && onSyncWorkerProfile) {
       void onSyncWorkerProfile({
         ...existingShared,
-        workerRole: rec.cargo || existingShared.workerRole,
-        workerAge: rec.edad !== '' ? String(rec.edad) : existingShared.workerAge,
-        sexo: rec.sexo || existingShared.sexo,
-        areaIdx: areaIdx ?? existingShared.areaIdx,
+        workerRole: cleanCargo || existingShared.workerRole,
+        workerAge: edad !== '' ? String(edad) : existingShared.workerAge,
+        sexo: formState.sexo || existingShared.sexo,
+        areaIdx:
+          formState.areaIdx >= 0 && formState.areaIdx < 12
+            ? formState.areaIdx + 2
+            : existingShared.areaIdx,
+        workArea:
+          formState.areaIdx >= 0 && formState.areaIdx < 12
+            ? AREAS[formState.areaIdx]
+            : existingShared.workArea,
         updatedAt: new Date().toISOString(),
       });
     }
 
-    setMonthlyStore((prev) => {
-      const next = { ...prev };
-      if (editingId && editingMonthKey && editingMonthKey !== targetMonthKey) {
-        next[editingMonthKey] = (next[editingMonthKey] || []).filter(
-          (r) => r.id !== editingId
-        );
-      }
-      const destList = [...(next[targetMonthKey] || [])];
-      if (editingId) {
-        const idx = destList.findIndex((r) => r.id === editingId);
-        if (idx >= 0) destList[idx] = rec;
-        else destList.push(rec);
-      } else {
-        destList.push(rec);
-      }
-      next[targetMonthKey] = destList;
-      return next;
-    });
-
-    setActiveYear(recYear);
-    setActiveMonth(recMonth);
-
-    onNotify(
-      editingId
-        ? `Registro actualizado en ${getMonthName(recMonth)} ${recYear}.`
-        : `Registro guardado en ${getMonthName(recMonth)} ${recYear}.`,
-      'success'
-    );
-
-    if (shouldCopyRow) {
-      const tsvRow = buildRowCells(rec).join('\t');
-      const ok = await copyToClipboard(tsvRow);
-      if (ok) {
-        onNotify(
-          'Registro guardado y fila copiada al portapapeles para Excel.',
-          'success'
-        );
-      }
+    if (
+      onSyncVaccineFromMorbidity &&
+      formState.fecha &&
+      (formState.inmun[0] > 0 || formState.inmun[1] > 0 || formState.inmun[2] > 0)
+    ) {
+      void onSyncVaccineFromMorbidity({
+        workerName: cleanName,
+        fecha: formState.fecha,
+        cargo: cleanCargo,
+        area: formState.areaIdx >= 0 && formState.areaIdx < 12 ? AREAS[formState.areaIdx] : '',
+        hep: formState.inmun[0] > 0,
+        tet: formState.inmun[1] > 0,
+        tif: formState.inmun[2] > 0,
+      });
     }
 
-    clearForm();
-  };
-
-  const handleFormSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void saveRecord(false);
-  };
-
-  const handleEditRow = (rec: MorbidityRecord) => {
-    setEditingId(rec.id);
-    setEditingMonthKey(inferMonthKeyFromRecord(rec, activeMonthKey));
-    setFechaISO(
-      rec.fechaISO ||
-        formatDateToISO(rec.fecha, getDefaultDateForPeriod(activeYear, activeMonth))
+    setModalOpen(false);
+    onNotify(
+      formState.id
+        ? `Atención de ${cleanName} actualizada.`
+        : `Atención de ${cleanName} registrada en ${formState.mes}.`,
+      'success'
     );
-    setHora(rec.hora || '');
-    setNombres(rec.nombres || '');
-    setCargo(rec.cargo || '');
-    setEdad(rec.edad === '' ? '' : String(rec.edad));
-    setSexo(rec.sexo || '');
-
-    const flags = new Set(rec.checkedIndices || []);
-    setCheckedFlags(flags);
-    setAgeGroupT(flags.has(19));
-    setAgeGroupU(flags.has(20));
-    setAgeGroupV(flags.has(21));
-    setCie10(rec.cie10 || '');
-    setEnfComun(flags.has(35));
-    setEnfOcup(flags.has(36));
-    setReposoEnf(rec.reposoEnf === '' ? '' : String(rec.reposoEnf));
-    setAccTrabajo(flags.has(38));
-    setIncPrimeros(flags.has(39));
-    setReposoAcc(rec.reposoAcc === '' ? '' : String(rec.reposoAcc));
-    setMedicacion(rec.medicacion || '');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    nombresRef.current?.focus();
   };
 
-  const handleDeleteRow = (rec: MorbidityRecord) => {
+  const handleDeleteRecord = (rec: Md19Record) => {
     onRequestConfirm(
-      'Eliminar registro',
-      `¿Deseas eliminar el registro de "${rec.nombres || 'este trabajador'}" (${rec.fecha})?`,
+      'Eliminar atención médica',
+      `¿Eliminar el registro de atención de ${rec.nombre} (${rec.fecha || rec.mes})?`,
       () => {
-        setMonthlyStore((prev) => ({
-          ...prev,
-          [activeMonthKey]: (prev[activeMonthKey] || []).filter(
-            (r) => r.id !== rec.id
-          ),
-        }));
-        if (editingId === rec.id) clearForm();
+        persistRecords(records.filter((x) => x.id !== rec.id));
         onNotify('Registro eliminado.', 'info');
       },
       'Eliminar'
     );
   };
 
-  // KPIs
-  const kpis = useMemo(() => {
-    let consultas = 0;
-    let examenes = 0;
-    let eventos = 0;
-    let reposoTotal = 0;
-
-    monthRecords.forEach((rec) => {
-      const flags = new Set(rec.checkedIndices || []);
-      if (flags.has(26) || flags.has(27) || flags.has(28)) consultas += 1;
-      if (
-        flags.has(29) ||
-        flags.has(30) ||
-        flags.has(31) ||
-        flags.has(32) ||
-        flags.has(33)
-      ) {
-        examenes += 1;
-      }
-      if (flags.has(35) || flags.has(36) || flags.has(38) || flags.has(39)) {
-        eventos += 1;
-      }
-      reposoTotal += (Number(rec.reposoEnf) || 0) + (Number(rec.reposoAcc) || 0);
-    });
-
-    return {
-      total: monthRecords.length,
-      consultas,
-      examenes,
-      eventos,
-      reposoTotal,
-    };
-  }, [monthRecords]);
-
-  const yearTotal = useMemo(
-    () =>
-      MONTHS.reduce(
-        (acc, m) => acc + (monthlyStore[`${activeYear}-${m.code}`] || []).length,
-        0
-      ),
-    [monthlyStore, activeYear]
-  );
-
-  // Live TSV preview
-  const tsvPreviewText = useMemo(() => {
-    if (monthRecords.length > 0) return recordsToTSV(monthRecords);
-    const draft = buildCurrentRecord();
-    return buildRowCells(draft).join('\t');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    monthRecords,
-    fechaISO,
-    hora,
-    nombres,
-    cargo,
-    edad,
-    sexo,
-    ageGroupT,
-    ageGroupU,
-    ageGroupV,
-    checkedFlags,
-    cie10,
-    medicacion,
-    enfComun,
-    enfOcup,
-    reposoEnf,
-    accTrabajo,
-    incPrimeros,
-    reposoAcc,
-  ]);
-
-  // Search filter
-  const filteredRows = useMemo(() => {
-    const q = sanitizeCellText(searchQuery).toLowerCase();
-    const indexed = monthRecords.map((rec, index) => ({ rec, index }));
-    if (!q) return indexed;
-    return indexed.filter(({ rec }) => {
-      const areas = getActiveLabelsInRange(rec, 2, 13).join(' ');
-      const motivos = getActiveLabelsInRange(rec, 26, 33).join(' ');
-      const patologias = getActiveLabelsInRange(rec, 42, 58).join(' ');
-      const hay =
-        `${rec.fecha} ${rec.hora} ${rec.nombres} ${rec.cargo} ${rec.cie10} ${areas} ${motivos} ${patologias}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [monthRecords, searchQuery]);
-
-  // Copy & Export handlers
-  const handleCopyMonthTSV = async () => {
-    if (monthRecords.length === 0) {
-      onNotify(
-        `No hay registros guardados en ${activeMonthName} ${activeYear} para copiar.`,
-        'error'
-      );
-      return;
-    }
-    const ok = await copyToClipboard(recordsToTSV(monthRecords));
-    onNotify(
-      ok
-        ? `Copiadas ${monthRecords.length} fila(s) de ${activeMonthName} ${activeYear} (59 columnas A–BG) para Excel.`
-        : 'No se pudo copiar al portapapeles.',
-      ok ? 'success' : 'error'
-    );
-  };
-
-  const handleCopyDraftTSV = async () => {
-    const draft = buildCurrentRecord();
-    const ok = await copyToClipboard(buildRowCells(draft).join('\t'));
-    onNotify(
-      ok
-        ? 'Fila actual del formulario copiada (59 columnas TSV).'
-        : 'No se pudo copiar al portapapeles.',
-      ok ? 'success' : 'error'
-    );
-  };
-
-  const handleCopyAllMonthsTSV = async () => {
-    const sortedKeys = Object.keys(monthlyStore)
-      .filter((k) => Array.isArray(monthlyStore[k]) && monthlyStore[k].length > 0)
-      .sort();
-    const combined = sortedKeys.flatMap((k) => monthlyStore[k]);
-    if (combined.length === 0) {
-      onNotify('No hay registros guardados en ningún mes.', 'error');
-      return;
-    }
-    const ok = await copyToClipboard(recordsToTSV(combined));
-    onNotify(
-      ok
-        ? `Copiados ${combined.length} registro(s) de ${sortedKeys.length} mes(es) en formato TSV.`
-        : 'No se pudo copiar al portapapeles.',
-      ok ? 'success' : 'error'
-    );
-  };
-
-  const handleExportXLSX = async () => {
-    const sortedMonthKeys = Object.keys(monthlyStore)
-      .filter((k) => Array.isArray(monthlyStore[k]) && monthlyStore[k].length > 0)
-      .sort();
-
-    if (monthRecords.length === 0 && sortedMonthKeys.length === 0) {
-      onNotify('No hay registros para exportar a .xlsx.', 'error');
-      return;
-    }
-
-    const XLSX = await import('xlsx');
-    const headers = EXCEL_COLUMNS.map((c) => `${c.col} - ${c.label}`);
-    const wb = XLSX.utils.book_new();
-    const keysToExport =
-      sortedMonthKeys.length > 0 ? sortedMonthKeys : [activeMonthKey];
-
-    keysToExport.forEach((mKey) => {
-      const list = monthlyStore[mKey] || [];
-      const rows = list.map((rec) => buildRowCells(rec));
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      XLSX.utils.book_append_sheet(wb, ws, mKey.slice(0, 31));
-    });
-
-    const filename = `PECS-SSA-MD-19_Morbilidad_${activeMonthKey}_${getTodayISO()}.xlsx`;
-    XLSX.writeFile(wb, filename);
-    onNotify(
-      `Exportado ${filename} (${keysToExport.length} hoja(s)).`,
-      'success'
-    );
-  };
-
-  const handleExportCSV = () => {
-    if (monthRecords.length === 0) {
-      onNotify(
-        `No hay registros en ${activeMonthName} ${activeYear} para exportar a .csv.`,
-        'error'
-      );
-      return;
-    }
-    const escapeCsvCell = (cell: string | number) => {
-      const clean = sanitizeCellText(cell);
-      if (clean.includes('"') || clean.includes(',') || clean.includes(';')) {
-        return `"${clean.replace(/"/g, '""')}"`;
-      }
-      return clean;
-    };
-    const headerLine = EXCEL_COLUMNS.map((c) =>
-      escapeCsvCell(`${c.col} - ${c.label}`)
-    ).join(',');
-    const dataLines = monthRecords.map((rec) =>
-      buildRowCells(rec).map(escapeCsvCell).join(',')
-    );
-    const csvContent = '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `PECS-SSA-MD-19_Morbilidad_${activeMonthKey}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onNotify(
-      `Archivo .csv de ${activeMonthName} ${activeYear} descargado.`,
-      'success'
-    );
-  };
-
-  const handlePdfReport = async () => {
-    if (monthRecords.length === 0 && yearTotal === 0) {
-      onNotify(
-        'No hay registros guardados para generar el informe estadístico PDF.',
-        'error'
-      );
-      return;
-    }
-
-    if (yearTotal > monthRecords.length && monthRecords.length > 0) {
-      onRequestConfirm(
-        'Generar Informe Estadístico PDF',
-        `Confirma para generar el informe del mes activo (${activeMonthName} ${activeYear}: ${monthRecords.length} registros).`,
-        async () => {
-          const { generateMorbidityStatisticalPdf } = await import(
-            '../utils/pdfGenerators'
-          );
-          await generateMorbidityStatisticalPdf(
-            monthRecords,
-            `${activeMonthName} ${activeYear} (${activeMonthKey})`,
-            activeMonthKey
-          );
-          onNotify('Informe estadístico mensual PDF descargado.', 'success');
-        },
-        'Generar PDF del Mes'
-      );
-    } else if (monthRecords.length > 0) {
-      const { generateMorbidityStatisticalPdf } = await import(
-        '../utils/pdfGenerators'
-      );
-      await generateMorbidityStatisticalPdf(
-        monthRecords,
-        `${activeMonthName} ${activeYear} (${activeMonthKey})`,
-        activeMonthKey
-      );
-      onNotify('Informe estadístico mensual PDF descargado.', 'success');
-    } else {
-      const yearRecords = MONTHS.flatMap(
-        (m) => monthlyStore[`${activeYear}-${m.code}`] || []
-      );
-      const { generateMorbidityStatisticalPdf } = await import(
-        '../utils/pdfGenerators'
-      );
-      await generateMorbidityStatisticalPdf(
-        yearRecords,
-        `Consolidado Anual ${activeYear}`,
-        `Anual_${activeYear}`,
-        monthlyStore,
-        activeYear,
-        true
-      );
-      onNotify('Informe estadístico anual PDF descargado.', 'success');
-    }
-  };
-
-  const handleAnnualPdfReport = async () => {
-    if (yearTotal === 0) {
-      onNotify(`No hay registros en el año ${activeYear}.`, 'error');
-      return;
-    }
-    const yearRecords = MONTHS.flatMap(
-      (m) => monthlyStore[`${activeYear}-${m.code}`] || []
-    );
-    const { generateMorbidityStatisticalPdf } = await import(
-      '../utils/pdfGenerators'
-    );
-    await generateMorbidityStatisticalPdf(
-      yearRecords,
-      `Consolidado Anual ${activeYear}`,
-      `Anual_${activeYear}`,
-      monthlyStore,
-      activeYear,
-      true
-    );
-    onNotify(`Informe estadístico anual ${activeYear} PDF descargado.`, 'success');
-  };
-
-  const handleBackupJSON = () => {
-    const payload = {
-      system: 'PECS-SSA-MD-19',
-      company: 'PECKSAMBIENTE S.A.',
-      activePeriod: activeMonthKey,
-      exportedAt: new Date().toISOString(),
-      months: monthlyStore,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `respaldo_morbilidad_mensual_${activeYear}_${getTodayISO()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onNotify('Respaldo .json de todos los meses descargado.', 'success');
-  };
-
-  const handleRestoreJSON = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const parsed = JSON.parse(String(ev.target?.result || ''));
-        const nextStore: Record<string, MorbidityRecord[]> = {};
-        let totalCount = 0;
-
-        if (parsed?.months && typeof parsed.months === 'object') {
-          Object.entries(parsed.months).forEach(([mKey, list]) => {
-            if (Array.isArray(list) && list.length > 0) {
-              nextStore[mKey] = list.map((rec) => ({
-                ...rec,
-                monthKey: rec.monthKey || mKey,
-              }));
-              totalCount += list.length;
-            }
-          });
-        } else {
-          const flatList = Array.isArray(parsed) ? parsed : parsed?.records;
-          if (!Array.isArray(flatList)) {
-            onNotify('El archivo .json no tiene un formato válido.', 'error');
-            return;
-          }
-          flatList.forEach((rec) => {
-            const mKey = inferMonthKeyFromRecord(rec, activeMonthKey);
-            if (!Array.isArray(nextStore[mKey])) nextStore[mKey] = [];
-            nextStore[mKey].push({ ...rec, monthKey: mKey });
-            totalCount += 1;
-          });
-        }
-
-        onRequestConfirm(
-          'Restaurar respaldo .json por mes',
-          `Se restaurarán ${totalCount} registro(s) organizados por mes. ¿Deseas continuar?`,
-          () => {
-            Object.keys(localStorage).forEach((k) => {
-              if (k.startsWith(MONTHLY_STORAGE_PREFIX)) {
-                localStorage.removeItem(k);
-              }
-            });
-            setMonthlyStore(nextStore);
-            if (
-              parsed?.activePeriod &&
-              /^\d{4}-\d{2}$/.test(parsed.activePeriod)
-            ) {
-              const [y, m] = parsed.activePeriod.split('-');
-              setActiveYear(y);
-              setActiveMonth(m);
-            }
-            onNotify(`Restaurados ${totalCount} registro(s) por mes.`, 'success');
-          }
-        );
-      } catch {
-        onNotify('Error al leer el archivo .json.', 'error');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
-  const handleClearMonth = () => {
-    if (monthRecords.length === 0) {
-      onNotify(
-        `Ya no hay registros guardados en ${activeMonthName} ${activeYear}.`,
-        'info'
-      );
-      return;
-    }
-    onRequestConfirm(
-      `Limpiar registros de ${activeMonthName} ${activeYear}`,
-      `Se eliminarán permanentemente los ${monthRecords.length} registro(s) guardados en ${activeMonthName} ${activeYear}. ¿Estás seguro?`,
-      () => {
-        setMonthlyStore((prev) => ({ ...prev, [activeMonthKey]: [] }));
-        clearForm();
-        onNotify(
-          `Registros de ${activeMonthName} ${activeYear} eliminados.`,
-          'info'
-        );
-      },
-      'Limpiar Mes'
-    );
-  };
-
-  const areaOptions = useMemo(
-    () => EXCEL_COLUMNS.filter((c) => c.group === 'area'),
-    []
-  );
-  const inmunizacionOptions = useMemo(
-    () => EXCEL_COLUMNS.filter((c) => c.group === 'inmunizacion'),
-    []
-  );
-  const motivoOptions = useMemo(
-    () => EXCEL_COLUMNS.filter((c) => c.group === 'motivo'),
-    []
-  );
-  const patologiaOptions = useMemo(
-    () => EXCEL_COLUMNS.filter((c) => c.group === 'patologia'),
-    []
-  );
-
-  const getSelectedGroupIndices = (
-    groupName: 'area' | 'inmunizacion' | 'motivo' | 'patologia'
-  ) =>
-    EXCEL_COLUMNS.filter(
-      (c) => c.group === groupName && checkedFlags.has(c.idx)
-    );
-
-  const setSingleGroupSelection = (
-    groupName: 'area' | 'inmunizacion' | 'motivo' | 'patologia',
-    rawIdx: string
-  ) => {
-    const indicesToRemove = EXCEL_COLUMNS.filter(
-      (c) => c.group === groupName
-    ).map((c) => c.idx);
-    setCheckedFlags((prev) => {
-      const next = new Set(prev);
-      indicesToRemove.forEach((i) => next.delete(i));
-      if (rawIdx !== '') {
-        next.add(Number(rawIdx));
-      }
-      return next;
-    });
-  };
-
-  const addGroupFlag = (rawIdx: string) => {
-    if (rawIdx === '') return;
-    const idx = Number(rawIdx);
-    setCheckedFlags((prev) => new Set(prev).add(idx));
-  };
-
   return (
-    <div className="space-y-6">
-      {/* Period Selector & Monthly Strip */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-                Matriz Registro de Morbilidad e Inmunizaciones
-              </h2>
-              <span className="text-xs font-mono font-bold text-blue-700 dark:text-blue-400">
-                PECS-SSA-MD-19
-              </span>
+    <div className="space-y-3">
+      {/* HEADER COMPACTO */}
+      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-lg shrink-0">
+              🩺
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Periodo Activo: <strong className="text-slate-700 dark:text-slate-200">{activeMonthName} {activeYear}</strong> ({activeMonthKey}) · Total {activeYear}: <span className="font-mono tabular-nums font-bold">{yearTotal}</span> registros
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 px-2.5 py-1.5">
-              <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                Año
-              </label>
-              <select
-                value={activeYear}
-                onChange={(e) =>
-                  handlePeriodChange(e.target.value, activeMonth, true)
-                }
-                className="bg-transparent text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer tabular-nums"
-              >
-                <option value="2025">2025</option>
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-                <option value="2028">2028</option>
-              </select>
-              <span className="h-4 w-px bg-slate-300 dark:bg-slate-700 mx-0.5" />
-              <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                Mes
-              </label>
-              <select
-                value={activeMonth}
-                onChange={(e) =>
-                  handlePeriodChange(activeYear, e.target.value, true)
-                }
-                className="bg-transparent text-xs sm:text-sm font-bold text-blue-600 dark:text-blue-400 focus:outline-none cursor-pointer"
-              >
-                {MONTHS.map((m) => (
-                  <option key={m.code} value={m.code}>
-                    {m.name} ({(monthlyStore[`${activeYear}-${m.code}`] || []).length})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleCopyMonthTSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer whitespace-nowrap"
-            >
-              <Copy className="w-4 h-4 shrink-0" />
-              <span>Copiar {activeMonthName} (Excel)</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 overflow-x-auto custom-scroll pb-1">
-          {MONTHS.map((m) => {
-            const mKey = `${activeYear}-${m.code}`;
-            const count = (monthlyStore[mKey] || []).length;
-            const isActive = m.code === activeMonth;
-            return (
-              <button
-                key={m.code}
-                type="button"
-                onClick={() => handlePeriodChange(activeYear, m.code, true)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer border tabular-nums ${
-                  isActive
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
-                }`}
-              >
-                {m.name} ({count})
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Excel Paste Instruction Banner */}
-      <div className="rounded-2xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="text-xs sm:text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
-          <span className="font-bold">Instrucción de Pegado en Excel:</span> Al
-          copiar una fila o todo el lote en formato TSV (
-          <code className="px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/80 font-mono text-xs">
-            \t
-          </code>
-          ), haz clic en la primera celda libre de la columna{' '}
-          <span className="font-bold underline">A</span> (ej.{' '}
-          <code className="font-mono font-semibold">A6</code> en adelante, antes
-          de la fila de totales) y presiona{' '}
-          <kbd className="px-1.5 py-0.5 rounded border border-amber-400/70 bg-white dark:bg-slate-900 font-mono text-xs">
-            Ctrl + V
-          </kbd>
-          .
-        </div>
-        <div className="text-xs font-mono font-semibold text-amber-800 dark:text-amber-300 shrink-0 whitespace-nowrap">
-          59 Columnas · A → BG
-        </div>
-      </div>
-
-      {/* Top KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Registros del Mes
-          </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {kpis.total}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {activeMonthName} {activeYear} · A–BG
-          </p>
-        </div>
-
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
-            Consultas / Subsec. / Urg.
-          </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {kpis.consultas}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            AA Consulta · AB Subsec. · AC Urg.
-          </p>
-        </div>
-
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-            Exámenes / Otros
-          </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {kpis.examenes}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            AD–AG Exámenes · AH Otros
-          </p>
-        </div>
-
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-            Enfermedades / Accidentes
-          </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {kpis.eventos}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            AJ–AK Enf. · AM–AN Acc./Inc.
-          </p>
-        </div>
-
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-            Días de Reposo (AL + AO)
-          </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {kpis.reposoTotal}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Jornadas perdidas acumuladas
-          </p>
-        </div>
-      </section>
-
-      {/* Fast Entry Form */}
-      {canEdit && (
-        <form onSubmit={handleFormSubmit} className="space-y-6" noValidate>
-          {editingId && (
-            <div className="rounded-2xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 px-4 py-3 flex items-center justify-between gap-3">
-              <div className="text-sm font-semibold text-blue-900 dark:text-blue-200">
-                Editando registro existente — al guardar se actualizará la fila
-                en la tabla.
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  clearForm();
-                  onNotify('Edición cancelada.', 'info');
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 cursor-pointer"
-              >
-                Cancelar edición
-              </button>
-            </div>
-          )}
-
-          {/* Card 1: Datos Generales & Trabajador */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  1. Datos Generales y del Trabajador
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Columnas A–B (Fecha/Hora) y O–V (Trabajador, Sexo y Grupo de Edad)
-                </p>
-              </div>
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={keepDate}
-                  onChange={(e) => setKeepDate(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                />
-                Conservar FECHA al limpiar formulario
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  A · FECHA *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={fechaISO}
-                  onChange={(e) => handleFechaChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  B · HORA DE ATENCIÓN *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="time"
-                    required
-                    value={hora}
-                    onChange={(e) => setHora(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setHora(getNowHHMM())}
-                    className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer shrink-0"
-                  >
-                    Ahora
-                  </button>
-                </div>
-              </div>
-
-              <div className="sm:col-span-2 relative">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    O · NOMBRES Y APELLIDOS *
-                  </label>
-                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    Autocompletado ({sortedWorkersList.length} trabajadores)
-                  </span>
-                </div>
-                <input
-                  ref={nombresRef}
-                  type="text"
-                  autoComplete="off"
-                  required
-                  value={nombres}
-                  onChange={(e) => {
-                    setNombres(e.target.value);
-                    setShowAutocomplete(true);
-                  }}
-                  onFocus={() => setShowAutocomplete(true)}
-                  onBlur={() => setTimeout(() => setShowAutocomplete(false), 180)}
-                  placeholder="Escribe apellidos, nombres o cédula para buscar o registrar..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm uppercase text-slate-900 dark:text-white placeholder:normal-case"
-                />
-                {showAutocomplete && matchedWorkers.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                    {matchedWorkers.map((w) => {
-                      const areaLabel = getWorkAreaLabel({ areaIdx: w.areaIdx });
-                      const details = [
-                        w.workerId ? `CI: ${w.workerId}` : '',
-                        w.edad !== '' ? `${w.edad} años` : '',
-                        w.cargo || '',
-                        areaLabel,
-                        w.sexo ? `Sexo: ${w.sexo}` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
-                      return (
-                        <button
-                          key={w.nombres}
-                          type="button"
-                          onMouseDown={() => handleSelectWorker(w)}
-                          className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 dark:hover:bg-slate-800 transition flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                              {w.nombres}
-                            </p>
-                            {details && (
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                                {details}
-                              </p>
-                            )}
-                          </div>
-                          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
-                            Seleccionar
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  P · CARGO
-                </label>
-                <input
-                  type="text"
-                  value={cargo}
-                  onChange={(e) => setCargo(e.target.value)}
-                  placeholder="Ej. Operador de Planta, Guardia, Técnico..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Q · EDAD (AÑOS)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={120}
-                  step={1}
-                  value={edad}
-                  onChange={(e) => {
-                    setEdad(e.target.value);
-                    applyAgeGroupFromValue(e.target.value);
-                  }}
-                  placeholder="Ej. 32"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white tabular-nums"
-                />
-              </div>
-
-              <div>
-                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  R–S · SEXO
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold tracking-tight leading-none text-slate-900 dark:text-slate-100">
+                  Registro de Morbilidad e Inmunizaciones
+                </h2>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
+                  PECS-SSA-MD-19
                 </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSexo((prev) => (prev === 'M' ? '' : 'M'))}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                      sexo === 'M'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-blue-400'
-                    }`}
+                {templateWorkbookBase64 && (
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 font-semibold"
+                    title="Plantilla original de Excel guardada para preservar fórmulas, estilos y hojas anuales"
                   >
-                    R · M (Masc.)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSexo((prev) => (prev === 'F' ? '' : 'F'))}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                      sexo === 'F'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-blue-400'
-                    }`}
-                  >
-                    S · F (Fem.)
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-1">
-              <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  T–V · GRUPO DE EDAD (Auto-calculado por Edad · Editable)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => applyAgeGroupFromValue(edad)}
-                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  Re-sincronizar con Edad
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ageGroupT}
-                    onChange={(e) => setAgeGroupT(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                  />
-                  <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
-                    <strong className="font-mono text-blue-600 dark:text-blue-400">
-                      T
-                    </strong>{' '}
-                    · 18 - 40 AÑOS
+                    📑 Plantilla Original Activa
                   </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ageGroupU}
-                    onChange={(e) => setAgeGroupU(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                  />
-                  <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
-                    <strong className="font-mono text-blue-600 dark:text-blue-400">
-                      U
-                    </strong>{' '}
-                    · 41 - 65 AÑOS
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ageGroupV}
-                    onChange={(e) => setAgeGroupV(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                  />
-                  <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200">
-                    <strong className="font-mono text-blue-600 dark:text-blue-400">
-                      V
-                    </strong>{' '}
-                    · &gt; 65 AÑOS
-                  </span>
-                </label>
+                )}
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                PECSAMBIENTE S.A. · Dispensario Médico Base Sacha · Dr. Andrés Rivero
+              </p>
             </div>
           </div>
 
-          {/* Card 2: Área de Trabajo (C-N) */}
-          {(() => {
-            const selectedAreas = getSelectedGroupIndices('area');
-            const selectedAreaValue =
-              selectedAreas.length > 0 ? String(selectedAreas[0].idx) : '';
-            return (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => toggleSection('area')}
-                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      2. Área de Trabajo
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      Columnas C a N ·{' '}
-                      {selectedAreas.length > 0
-                        ? selectedAreas.map((a) => `${a.col} · ${a.label}`).join(', ')
-                        : 'Selecciona el área en el menú desplegable'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {selectedAreas.length > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold">
-                        {selectedAreas[0].label}
-                      </span>
-                    )}
-                    {openSections.area ? (
-                      <ChevronUp className="w-4 h-4 text-slate-500" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-slate-500" />
-                    )}
-                  </div>
-                </button>
-
-                {openSections.area && (
-                  <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                      <div className="flex-1">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                          C–N · Seleccionar Área de Trabajo
-                        </label>
-                        <select
-                          value={selectedAreaValue}
-                          onChange={(e) =>
-                            setSingleGroupSelection('area', e.target.value)
-                          }
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                        >
-                          <option value="">— Seleccionar área de trabajo —</option>
-                          {areaOptions.map((item) => (
-                            <option key={item.idx} value={item.idx}>
-                              {item.col} · {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {selectedAreas.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => clearFlagGroup('area')}
-                          className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
-                        >
-                          Limpiar área
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Card 3 & 4: Inmunización (W-Z) & Motivo de Atención (AA-AH) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {(() => {
-              const selectedInm = getSelectedGroupIndices('inmunizacion');
-              return (
-                <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => toggleSection('inmunizacion')}
-                    className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        3. Inmunización
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Columnas W a Z ·{' '}
-                        {selectedInm.length > 0
-                          ? selectedInm.map((i) => i.label).join(', ')
-                          : 'Opcional'}
-                      </p>
-                    </div>
-                    {openSections.inmunizacion ? (
-                      <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-                    )}
-                  </button>
-
-                  {openSections.inmunizacion && (
-                    <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                          W–Z · Seleccionar Vacuna / Inmunización
-                        </label>
-                        <select
-                          value={selectedInm.length === 1 ? String(selectedInm[0].idx) : ''}
-                          onChange={(e) => {
-                            if (selectedInm.length <= 1) {
-                              setSingleGroupSelection('inmunizacion', e.target.value);
-                            } else {
-                              addGroupFlag(e.target.value);
-                            }
-                          }}
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                        >
-                          <option value="">
-                            {selectedInm.length > 1
-                              ? '+ Agregar otra vacuna...'
-                              : '— Ninguna / No aplica —'}
-                          </option>
-                          {inmunizacionOptions.map((item) => (
-                            <option key={item.idx} value={item.idx}>
-                              {item.col} · {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {selectedInm.length > 0 && (
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex flex-wrap gap-1.5">
-                            {selectedInm.map((item) => (
-                              <span
-                                key={item.idx}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-800 dark:text-blue-200"
-                              >
-                                <span>
-                                  {item.col} · {item.label}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleFlag(item.idx)}
-                                  className="hover:text-rose-600 cursor-pointer"
-                                  aria-label={`Quitar ${item.label}`}
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                          {selectedInm.length === 1 && (
-                            <select
-                              value=""
-                              onChange={(e) => addGroupFlag(e.target.value)}
-                              className="text-xs font-semibold text-blue-600 dark:text-blue-400 bg-transparent cursor-pointer focus:outline-none"
-                              aria-label="Agregar otra vacuna"
-                            >
-                              <option value="">+ Agregar otra vacuna</option>
-                              {inmunizacionOptions
-                                .filter((o) => !checkedFlags.has(o.idx))
-                                .map((item) => (
-                                  <option key={item.idx} value={item.idx}>
-                                    {item.col} · {item.label}
-                                  </option>
-                                ))}
-                            </select>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {(() => {
-              const selectedMotivos = getSelectedGroupIndices('motivo');
-              const selectedMotivoVal =
-                selectedMotivos.length > 0 ? String(selectedMotivos[0].idx) : '';
-              return (
-                <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => toggleSection('motivo')}
-                    className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        4. Motivo de Atención
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Columnas AA a AH ·{' '}
-                        {selectedMotivos.length > 0
-                          ? selectedMotivos.map((m) => `${m.col} · ${m.label}`).join(', ')
-                          : 'Selecciona el motivo'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {selectedMotivos.length > 0 && (
-                        <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
-                          {selectedMotivos[0].label}
-                        </span>
-                      )}
-                      {openSections.motivo ? (
-                        <ChevronUp className="w-4 h-4 text-slate-500" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-500" />
-                      )}
-                    </div>
-                  </button>
-
-                  {openSections.motivo && (
-                    <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                      <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                        <div className="flex-1">
-                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                            AA–AH · Seleccionar Motivo de Atención
-                          </label>
-                          <select
-                            value={selectedMotivoVal}
-                            onChange={(e) =>
-                              setSingleGroupSelection('motivo', e.target.value)
-                            }
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                          >
-                            <option value="">— Seleccionar motivo de atención —</option>
-                            {motivoOptions.map((item) => (
-                              <option key={item.idx} value={item.idx}>
-                                {item.col} · {item.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        {selectedMotivos.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => clearFlagGroup('motivo')}
-                            className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
-                          >
-                            Limpiar
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* Card 5: CIE 10, Enfermedad, Accidente y Medicación */}
-          {(() => {
-            const diseaseValue = enfComun ? 'AJ' : enfOcup ? 'AK' : '';
-            const accidentValue = accTrabajo ? 'AM' : incPrimeros ? 'AN' : '';
-            return (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => toggleSection('diagnostico')}
-                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      5. Diagnóstico CIE-10, Enfermedad, Accidente y Medicación
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      Columnas AI (CIE-10), AJ–AL (Enfermedad), AM–AO (Accidente/Incidente) y AP (Medicación)
-                    </p>
-                  </div>
-                  {openSections.diagnostico ? (
-                    <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-                  )}
-                </button>
-
-                {openSections.diagnostico && (
-                  <div className="px-5 sm:px-6 pb-5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-5">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                          AI · IMPRESIÓN DIAGNÓSTICA CIE 10
-                        </label>
-                        <input
-                          type="text"
-                          value={cie10}
-                          onChange={(e) => setCie10(e.target.value)}
-                          placeholder="Ej. J00 - Rinofaringitis aguda / M54.5 - Lumbago no especificado"
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                          AP · MEDICACIÓN RECETADA - ENTREGADA
-                        </label>
-                        <input
-                          type="text"
-                          value={medicacion}
-                          onChange={(e) => setMedicacion(e.target.value)}
-                          placeholder="Ej. Paracetamol 500 mg VO c/8h x 3 días, Loratadina 10 mg..."
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                            AJ–AK · TIPO DE ENFERMEDAD
-                          </label>
-                          <select
-                            value={diseaseValue}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setEnfComun(val === 'AJ');
-                              setEnfOcup(val === 'AK');
-                            }}
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                          >
-                            <option value="">— No aplica / Sin enfermedad —</option>
-                            <option value="AJ">AJ · ENFER. COMÚN (casa)</option>
-                            <option value="AK">AK · ENFER. OCUPACIONAL</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                            AL · DÍAS DE REPOSO - JORNADAS PERDIDAS (Enfermedad)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={reposoEnf}
-                            onChange={(e) => setReposoEnf(e.target.value)}
-                            placeholder="Vacío o número de días (ej. 2)"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                            AM–AN · ACCIDENTE / INCIDENTE
-                          </label>
-                          <select
-                            value={accidentValue}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setAccTrabajo(val === 'AM');
-                              setIncPrimeros(val === 'AN');
-                            }}
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                          >
-                            <option value="">— No aplica / Sin evento —</option>
-                            <option value="AM">AM · ACCIDENTE DE TRABAJO</option>
-                            <option value="AN">AN · INCIDENTE - PRIMEROS AUXILIOS</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                            AO · DÍAS DE REPOSO - JORNADAS PERDIDAS (Accidente)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={reposoAcc}
-                            onChange={(e) => setReposoAcc(e.target.value)}
-                            placeholder="Vacío o número de días (ej. 0)"
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Card 6: Patologías (AQ-BG) */}
-          {(() => {
-            const selectedPat = getSelectedGroupIndices('patologia');
-            return (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => toggleSection('patologia')}
-                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      6. Patologías
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      Columnas AQ a BG ·{' '}
-                      {selectedPat.length > 0
-                        ? selectedPat.map((p) => `${p.col} · ${p.label}`).join(', ')
-                        : 'Selecciona la patología correspondiente'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {selectedPat.length > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
-                        {selectedPat.length === 1
-                          ? selectedPat[0].label
-                          : `${selectedPat.length} seleccionadas`}
-                      </span>
-                    )}
-                    {openSections.patologia ? (
-                      <ChevronUp className="w-4 h-4 text-slate-500" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-slate-500" />
-                    )}
-                  </div>
-                </button>
-
-                {openSections.patologia && (
-                  <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                      <div className="flex-1">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                          AQ–BG · Seleccionar Patología
-                        </label>
-                        <select
-                          value={selectedPat.length === 1 ? String(selectedPat[0].idx) : ''}
-                          onChange={(e) => {
-                            if (selectedPat.length <= 1) {
-                              setSingleGroupSelection('patologia', e.target.value);
-                            } else {
-                              addGroupFlag(e.target.value);
-                            }
-                          }}
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
-                        >
-                          <option value="">
-                            {selectedPat.length > 1
-                              ? '+ Agregar otra patología...'
-                              : '— Ninguna / Seleccionar patología —'}
-                          </option>
-                          {patologiaOptions.map((item) => (
-                            <option key={item.idx} value={item.idx}>
-                              {item.col} · {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {selectedPat.length === 1 && (
-                        <select
-                          value=""
-                          onChange={(e) => addGroupFlag(e.target.value)}
-                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2.5 text-xs font-semibold text-blue-600 dark:text-blue-400 cursor-pointer shrink-0"
-                          aria-label="Agregar otra patología"
-                        >
-                          <option value="">+ Agregar otra patología</option>
-                          {patologiaOptions
-                            .filter((o) => !checkedFlags.has(o.idx))
-                            .map((item) => (
-                              <option key={item.idx} value={item.idx}>
-                                {item.col} · {item.label}
-                              </option>
-                            ))}
-                        </select>
-                      )}
-
-                      {selectedPat.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => clearFlagGroup('patologia')}
-                          className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
-                        >
-                          Limpiar
-                        </button>
-                      )}
-                    </div>
-
-                    {selectedPat.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedPat.map((item) => (
-                          <span
-                            key={item.idx}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
-                          >
-                            <span>
-                              {item.col} · {item.label}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleFlag(item.idx)}
-                              className="hover:text-rose-600 cursor-pointer"
-                              aria-label={`Quitar ${item.label}`}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Form Action Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                clearForm();
-                onNotify('Formulario limpiado.', 'info');
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Limpiar formulario</span>
-            </button>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => void saveRecord(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition cursor-pointer"
-              >
-                <Copy className="w-4 h-4" />
-                <span>Guardar y Copiar Fila (Excel)</span>
-              </button>
-
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{editingId ? 'Actualizar Registro' : 'Agregar Registro'}</span>
-              </button>
-            </div>
-          </div>
-        </form>
-      )}
-
-      {/* Live TSV Preview, Exports & Monthly Records Table */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Vista Previa TSV — {activeMonthName} {activeYear} (Listo para Pegar en Excel)
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {monthRecords.length > 0
-                ? `Mostrando ${monthRecords.length} fila(s) de ${activeMonthName} ${activeYear} · 59 columnas (A–BG) separadas por tabulador`
-                : `Sin registros guardados en ${activeMonthName} ${activeYear} · Vista previa en vivo de la fila actual (59 columnas A–BG)`}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => void handlePdfReport()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>Informe Estadístico PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleAnnualPdfReport()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-            >
-              PDF Anual {activeYear}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExportXLSX()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Exportar .xlsx (Meses)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-            >
-              Exportar .csv (Mes)
-            </button>
-            <button
-              type="button"
-              onClick={handleBackupJSON}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-            >
-              Respaldar .json
-            </button>
-            <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Restaurar .json</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={handleRestoreJSON}
-                className="hidden"
-              />
-            </label>
+          {/* ACCIONES PRINCIPALES */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {canEdit && (
-              <button
-                type="button"
-                onClick={handleClearMonth}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 transition cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Limpiar Mes</span>
-              </button>
-            )}
-          </div>
-        </div>
+              <>
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition"
+                  title="Cargar archivo Excel PECS-SSA-MD-19"
+                >
+                  <span>📥 Cargar Excel</span>
+                </button>
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleExcelUpload}
+                  className="hidden"
+                />
 
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyDraftTSV()}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-            >
-              Copiar Fila Actual del Formulario (TSV)
-            </button>
+                <button
+                  type="button"
+                  onClick={openNewRecordModal}
+                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
+                >
+                  <span>+ Nueva Atención</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => void handleCopyMonthTSV()}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+              className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white shadow-sm transition"
+              title="Copiar filas del mes seleccionado (59 columnas) para pegar directo en Excel"
             >
-              Copiar Mes Activo para Excel (TSV)
+              <span>📋 Copiar TSV Mes</span>
             </button>
+
             <button
               type="button"
-              onClick={() => void handleCopyAllMonthsTSV()}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer"
+              onClick={() => void handleExportFullExcel()}
+              className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
+              title="Exportar libro completo XLSX (12 meses + Consolidado + Patologías)"
             >
-              Copiar Todos los Meses (TSV)
+              <span>📊 XLSX Completo</span>
             </button>
-          </div>
 
-          <textarea
-            rows={3}
-            readOnly
-            value={tsvPreviewText}
-            aria-label="Vista previa TSV para pegar en Excel"
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/80 p-3 font-mono text-xs text-slate-800 dark:text-slate-200 focus:outline-none custom-scroll"
-          />
+            <button
+              type="button"
+              onClick={() => void handleExportMonthlyPDF()}
+              className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white shadow-sm transition"
+              title="Generar informe estadístico epidemiológico en PDF"
+            >
+              <span>📄 Informe PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportJSON}
+              className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
+              title="Exportar respaldo JSON"
+            >
+              <span>💾 JSON</span>
+            </button>
+
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => jsonInputRef.current?.click()}
+                  className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
+                  title="Restaurar respaldo JSON"
+                >
+                  <span>📂</span>
+                </button>
+                <input
+                  ref={jsonInputRef}
+                  type="file"
+                  accept=".json"
+                  onChange={handleJsonUpload}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleResetToSeed}
+                  className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
+                  title="Restaurar datos base 2026"
+                >
+                  <span>🔄</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClearAllData}
+                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/35 transition"
+                  title="Limpiar todos los datos de Morbilidad MD-19"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpiar Todos los Datos</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* BARRA DE SELECTOR DE MES Y FEEDBACK */}
+      <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-slate-900 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+            📅 Periodo de Análisis:
+          </span>
+          <select
+            value={monthFilter}
+            onChange={(e) => setMonthFilter(e.target.value)}
+            className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-slate-100"
+          >
+            <option value="ALL">CONSOLIDADO ANUAL 2026 (Todos los meses)</option>
+            {MONTHS.map((m) => (
+              <option key={m} value={m}>
+                {m} 2026
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={areaFilter}
+            onChange={(e) => setAreaFilter(e.target.value)}
+            className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          >
+            <option value="ALL">Todas las Áreas Operativas (12)</option>
+            {AREAS.map((a, i) => (
+              <option key={a} value={String(i)}>
+                {a}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          >
+            <option value="ALL">Todos los Registros</option>
+            <option value="MORBILIDAD">Solo Morbilidad / Consultas</option>
+            <option value="VACUNACION">Solo Inmunizaciones</option>
+            <option value="ACCIDENTES">Solo Accidentes / Incidentes</option>
+            <option value="REPOSO">Con Días de Reposo</option>
+          </select>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar por nombre, cargo, CIE-10, fecha o área..."
-            className="flex-1 max-w-md rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white"
-          />
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-            Mostrando {filteredRows.length} de {monthRecords.length} registro(s) en{' '}
-            {activeMonthName} {activeYear}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {tsvToastMsg && (
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-semibold border border-emerald-500/40">
+              {tsvToastMsg}
+            </span>
+          )}
+          <span className="text-slate-500 dark:text-slate-400">
+            Trabajadores en directorio rápido:{' '}
+            <strong className="text-slate-800 dark:text-slate-200">
+              {workerDirectoryMap.size}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {/* 5 KPIs SUPERIORES */}
+      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Total Atenciones
+            </span>
+            <span className="text-base">🏥</span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">
+              {kpiStats.total}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {kpiStats.hCount} H · {kpiStats.fCount} M
+            </span>
           </div>
         </div>
 
-        <div className="custom-scroll overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-          <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs sm:text-sm">
-            <thead className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 font-semibold">
-              <tr>
-                <th className="py-3 px-3 whitespace-nowrap">#</th>
-                <th className="py-3 px-3 whitespace-nowrap">A · Fecha</th>
-                <th className="py-3 px-3 whitespace-nowrap">B · Hora</th>
-                <th className="py-3 px-3 whitespace-nowrap">O · Nombres y Apellidos</th>
-                <th className="py-3 px-3 whitespace-nowrap">P · Cargo</th>
-                <th className="py-3 px-3 whitespace-nowrap">Q/T–V · Edad</th>
-                <th className="py-3 px-3 whitespace-nowrap">R/S · Sexo</th>
-                <th className="py-3 px-3 whitespace-nowrap">C–N · Área</th>
-                <th className="py-3 px-3 whitespace-nowrap">AA–AH · Motivo</th>
-                <th className="py-3 px-3 whitespace-nowrap">AI · CIE-10</th>
-                <th className="py-3 px-3 whitespace-nowrap">AL+AO · Reposo</th>
-                <th className="py-3 px-3 whitespace-nowrap text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-slate-900">
-              {filteredRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={12}
-                    className="py-8 px-4 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400"
-                  >
-                    {monthRecords.length === 0
-                      ? `Aún no hay registros guardados en ${activeMonthName} ${activeYear}. Completa el formulario superior y haz clic en "Agregar Registro".`
-                      : 'No se encontraron registros que coincidan con la búsqueda en este mes.'}
-                  </td>
-                </tr>
-              ) : (
-                filteredRows.map(({ rec, index }) => {
-                  const areas = getActiveLabelsInRange(rec, 2, 13);
-                  const motivos = getActiveLabelsInRange(rec, 26, 33);
-                  const ageGroupLabels = getActiveLabelsInRange(rec, 19, 21);
-                  const reposoSum =
-                    (Number(rec.reposoEnf) || 0) + (Number(rec.reposoAcc) || 0);
+        <div className="bg-white dark:bg-slate-900 border border-blue-500/40 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              Morbilidad (Enfermedad)
+            </span>
+            <span className="text-base">🤒</span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-blue-600 dark:text-blue-400">
+              {kpiStats.enfComun + kpiStats.enfOcup}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {kpiStats.enfComun} común · {kpiStats.enfOcup} ocup.
+            </span>
+          </div>
+        </div>
 
-                  return (
-                    <tr
-                      key={rec.id}
-                      className="hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition"
-                    >
-                      <td className="py-2.5 px-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
-                        {index + 1}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap tabular-nums">
-                        {rec.fecha}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap tabular-nums">
-                        {rec.hora}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                        {rec.nombres || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {rec.cargo || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
-                        <span className="font-semibold">
-                          {rec.edad === '' ? '—' : String(rec.edad)}
-                        </span>
-                        {ageGroupLabels.length > 0 && (
-                          <span className="ml-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            ({ageGroupLabels.join(', ')})
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-xs font-bold whitespace-nowrap">
-                        {rec.sexo || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-xs whitespace-nowrap">
-                        {areas.length > 0 ? (
-                          <span className="font-medium text-blue-700 dark:text-blue-300">
-                            {areas.join(', ')}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-xs whitespace-nowrap">
-                        {motivos.length > 0 ? (
-                          <span className="font-medium text-indigo-700 dark:text-indigo-300">
-                            {motivos.join(', ')}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td
-                        className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 max-w-[200px] truncate"
-                        title={rec.cie10}
-                      >
-                        {rec.cie10 || '—'}
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 font-mono text-xs font-semibold whitespace-nowrap tabular-nums ${
-                          reposoSum > 0
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {reposoSum}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const ok = await copyToClipboard(
-                                buildRowCells(rec).join('\t')
-                              );
-                              onNotify(
-                                ok
-                                  ? `Fila de "${rec.nombres || 'registro'}" copiada para Excel.`
-                                  : 'Error al copiar fila.',
-                                ok ? 'success' : 'error'
-                              );
-                            }}
-                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
-                          >
-                            Copiar Fila
-                          </button>
-                          {canEdit && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleEditRow(rec)}
-                                className="px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-                              >
-                                Editar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteRow(rec)}
-                                className="px-2.5 py-1 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/70 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 transition cursor-pointer"
-                              >
-                                Eliminar
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+        <div className="bg-white dark:bg-slate-900 border border-emerald-500/40 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+              Dosis Inmunización
+            </span>
+            <span className="text-base">💉</span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+              {kpiStats.vacDoses}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              en {kpiStats.vacWorkers} atenciones
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              Accidentes / Incidentes
+            </span>
+            <span className="text-base">⚠️</span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-amber-600 dark:text-amber-400">
+              {kpiStats.accTrab + kpiStats.incTrab}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {kpiStats.accTrab} acc · {kpiStats.incTrab} inc
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-rose-500/40 rounded-xl p-3 shadow-sm col-span-2 sm:col-span-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              Días de Reposo
+            </span>
+            <span className="text-base">🛌</span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-rose-600 dark:text-rose-400">
+              {kpiStats.diasReposo}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              jornadas perdidas
+            </span>
+          </div>
         </div>
       </section>
+
+      {/* GRÁFICOS EPIDEMIOLÓGICOS */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Perfil Epidemiológico por Patología (CIE-10 Agrupado)
+            </h3>
+          </div>
+          <div className="h-56">
+            <canvas ref={patCanvasRef} />
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              {monthFilter === 'ALL'
+                ? 'Evolución Mensual de Atenciones (Enero – Diciembre 2026)'
+                : `Distribución de Atenciones por Área (${monthFilter} 2026)`}
+            </h3>
+          </div>
+          <div className="h-56">
+            <canvas ref={areaCanvasRef} />
+          </div>
+        </div>
+      </section>
+
+      {/* PESTAÑAS DE GESTIÓN */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
+        <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 px-3 bg-slate-50/60 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('registros')}
+            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
+              activeSubTab === 'registros'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span>📋 Registro Diario de Atenciones</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold">
+              {filteredRecords.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('consolidado')}
+            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
+              activeSubTab === 'consolidado'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span>📊 Consolidado Mensual (Hoja CONSOLIDADO)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('patologias')}
+            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
+              activeSubTab === 'patologias'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span>🧬 Matriz Anual de Patologías y Áreas</span>
+          </button>
+        </div>
+
+        {/* TAB 1: REGISTRO DIARIO */}
+        {activeSubTab === 'registros' && (
+          <div className="p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por trabajador, diagnóstico, medicación o cargo..."
+                className="text-xs px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 w-72 max-w-full"
+              />
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Mostrando {searchedRecords.length} registros
+              </span>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[520px]">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
+                  <tr>
+                    <th className="px-2.5 py-2">Mes / Fecha</th>
+                    <th className="px-2.5 py-2">Hora</th>
+                    <th className="px-2.5 py-2">Área</th>
+                    <th className="px-2.5 py-2">Nombres y Apellidos</th>
+                    <th className="px-2.5 py-2">Cargo</th>
+                    <th className="px-2.5 py-2 text-center">Edad / Sexo</th>
+                    <th className="px-2.5 py-2">Clasificación / Motivo</th>
+                    <th className="px-2.5 py-2">Diagnóstico CIE-10</th>
+                    <th className="px-2.5 py-2">Medicación / Dosis</th>
+                    <th className="px-2.5 py-2 text-center">Reposo</th>
+                    <th className="px-2.5 py-2 text-center">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {searchedRecords.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={11}
+                        className="px-3 py-8 text-center text-slate-500 dark:text-slate-400"
+                      >
+                        No hay atenciones registradas con los filtros actuales.
+                      </td>
+                    </tr>
+                  ) : (
+                    searchedRecords.map((r) => {
+                      const areaName = r.areaIdx >= 0 && r.areaIdx < 12 ? AREAS[r.areaIdx] : 'SIN ÁREA';
+                      const reposo = (Number(r.enf[2]) || 0) + (Number(r.acc[2]) || 0);
+                      const hasAnyBadge =
+                        (r.inmun || []).some((v) => v > 0) ||
+                        r.enf[0] > 0 ||
+                        r.enf[1] > 0 ||
+                        r.acc[0] > 0 ||
+                        r.acc[1] > 0 ||
+                        (r.pat || []).some((v) => v > 0);
+
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-2.5 py-2 whitespace-nowrap">
+                            <div className="font-bold text-[11px] text-slate-800 dark:text-slate-100">
+                              {r.mes}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {r.fecha || '-'}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                            {r.hora || '-'}
+                          </td>
+                          <td className="px-2.5 py-2 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                            {areaName}
+                          </td>
+                          <td className="px-2.5 py-2 font-semibold text-slate-900 dark:text-white">
+                            {r.nombre}
+                          </td>
+                          <td className="px-2.5 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            {r.cargo}
+                          </td>
+                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                            <span className="font-bold text-slate-800 dark:text-slate-100">
+                              {r.edad !== '' ? r.edad : '-'}
+                            </span>{' '}
+                            ·{' '}
+                            <span
+                              className={`px-1 rounded ${
+                                r.sexo === 'F'
+                                  ? 'bg-pink-500/20 text-pink-500 dark:text-pink-400'
+                                  : 'bg-sky-500/20 text-sky-600 dark:text-sky-400'
+                              }`}
+                            >
+                              {r.sexo}
+                            </span>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div className="flex flex-wrap gap-1">
+                              {(r.inmun || []).map((v, i) =>
+                                v > 0 ? (
+                                  <span
+                                    key={`v-${i}`}
+                                    className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold"
+                                  >
+                                    💉 {VAC_BADGE_LABELS[i]}
+                                  </span>
+                                ) : null
+                              )}
+                              {r.enf[0] > 0 && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-700 dark:text-blue-400 font-semibold">
+                                  Enf. Común
+                                </span>
+                              )}
+                              {r.enf[1] > 0 && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-500/20 text-indigo-700 dark:text-indigo-400 font-semibold">
+                                  Enf. Ocup.
+                                </span>
+                              )}
+                              {r.acc[0] > 0 && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-600 dark:text-rose-400 font-bold">
+                                  Accidente
+                                </span>
+                              )}
+                              {r.acc[1] > 0 && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-600 dark:text-amber-400 font-semibold">
+                                  Incidente
+                                </span>
+                              )}
+                              {(r.pat || []).map((v, i) =>
+                                v > 0 ? (
+                                  <span
+                                    key={`p-${i}`}
+                                    className="px-1.5 py-0.5 rounded text-[10px] bg-slate-500/20 text-slate-700 dark:text-slate-300"
+                                  >
+                                    {PATOLOGIAS[i]}
+                                  </span>
+                                ) : null
+                              )}
+                              {!hasAnyBadge && <span className="text-slate-500">Consulta</span>}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2 font-semibold text-slate-700 dark:text-slate-200">
+                            {r.dx || '-'}
+                          </td>
+                          <td className="px-2.5 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            {r.med || '-'}
+                          </td>
+                          <td className="px-2.5 py-2 text-center">
+                            {reposo > 0 ? (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-400 font-bold">
+                                {reposo} d
+                              </span>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                            {canEdit ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRecordModal(r)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[11px] font-medium transition"
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteRecord(r)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-rose-600/15 text-rose-500 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-medium transition ml-1"
+                                  title="Eliminar registro"
+                                >
+                                  ✕
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">Solo lectura</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: CONSOLIDADO MENSUAL */}
+        {activeSubTab === 'consolidado' && (
+          <div className="p-3 space-y-2">
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Resumen automático equivalente a la pestaña <strong>CONSOLIDADO</strong> del formato
+              PECS-SSA-MD-19.
+            </div>
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-[11px] text-center">
+                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px]">
+                  <tr>
+                    <th className="px-2 py-2 text-left">Mes</th>
+                    <th className="px-1.5 py-2">Total</th>
+                    <th className="px-1.5 py-2">M</th>
+                    <th className="px-1.5 py-2">F</th>
+                    <th className="px-1.5 py-2">18-40</th>
+                    <th className="px-1.5 py-2">41-65</th>
+                    <th className="px-1.5 py-2">&gt;65</th>
+                    <th className="px-1.5 py-2 bg-emerald-500/10">Hep A/B</th>
+                    <th className="px-1.5 py-2 bg-emerald-500/10">Dift-Tet</th>
+                    <th className="px-1.5 py-2 bg-emerald-500/10">Tifoidea</th>
+                    <th className="px-1.5 py-2 bg-emerald-500/10">Influenza</th>
+                    <th className="px-1.5 py-2">Consulta</th>
+                    <th className="px-1.5 py-2">Subsec.</th>
+                    <th className="px-1.5 py-2">Urgencia</th>
+                    <th className="px-1.5 py-2">Ocupac.</th>
+                    <th className="px-1.5 py-2 bg-blue-500/10">Enf. Común</th>
+                    <th className="px-1.5 py-2 bg-blue-500/10">Enf. Ocup.</th>
+                    <th className="px-1.5 py-2 bg-amber-500/10">Acc. Trab</th>
+                    <th className="px-1.5 py-2 bg-amber-500/10">Incidentes</th>
+                    <th className="px-1.5 py-2 bg-rose-500/10">Días Reposo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {consolidadoData.rows.map(({ month, row }) => (
+                    <tr key={month} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-2 py-1.5 text-left font-bold">{month}</td>
+                      {row.map((v, idx) => (
+                        <td
+                          key={idx}
+                          className={`px-1.5 py-1.5 ${
+                            idx === 0 ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''
+                          }`}
+                        >
+                          {v}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-100 dark:bg-slate-800 font-bold text-emerald-600 dark:text-emerald-400">
+                    <td className="px-2 py-2 text-left">TOTAL ANUAL</td>
+                    {consolidadoData.totals.map((v, idx) => (
+                      <td key={idx} className="px-1.5 py-2">
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: PATOLOGÍAS */}
+        {activeSubTab === 'patologias' && (
+          <div className="p-3 space-y-2">
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Distribución mensual de las <strong>17 categorías de patologías</strong> de la matriz
+              PECS-SSA-MD-19.
+            </div>
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-[11px] text-center">
+                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[9px]">
+                  <tr>
+                    <th className="px-2 py-2 text-left">Mes</th>
+                    {PATOLOGIAS.map((p) => (
+                      <th key={p} className="px-1 py-2">
+                        {p.replace('Enf. ', '')}
+                      </th>
+                    ))}
+                    <th className="px-2 py-2">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {patologiasData.rows.map(({ month, vals, rowSum }) => (
+                    <tr key={month} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-2 py-1.5 text-left font-bold">{month}</td>
+                      {vals.map((v, idx) => (
+                        <td
+                          key={idx}
+                          className={`px-1 py-1.5 ${
+                            v > 0
+                              ? 'font-bold text-slate-900 dark:text-white'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {v}
+                        </td>
+                      ))}
+                      <td className="px-2 py-1.5 font-bold text-emerald-600 dark:text-emerald-400">
+                        {rowSum}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-100 dark:bg-slate-800 font-bold text-emerald-600 dark:text-emerald-400">
+                    <td className="px-2 py-2 text-left">TOTAL ANUAL</td>
+                    {patologiasData.colTotals.map((v, idx) => (
+                      <td key={idx} className="px-1 py-2">
+                        {v}
+                      </td>
+                    ))}
+                    <td className="px-2 py-2">{patologiasData.grandTotal}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* MODAL DE REGISTRO / EDICIÓN */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl max-w-5xl w-full max-h-[94vh] overflow-y-auto shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {formState.id
+                    ? `Editar Atención: ${formState.nombre}`
+                    : 'Registrar Nueva Atención Médica / Inmunización'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Autocompletado inteligente de trabajadores y cálculo automático del grupo etario.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="cursor-pointer w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveRecordForm} className="p-4 space-y-4 text-xs">
+              {/* FILA 1: FECHA, HORA, MES, TRABAJADOR */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Mes de Hoja *</label>
+                  <select
+                    required
+                    value={formState.mes}
+                    onChange={(e) => setFormState((p) => ({ ...p, mes: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                  >
+                    {MONTHS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Fecha *</label>
+                  <input
+                    type="date"
+                    required
+                    value={formState.fecha}
+                    onChange={(e) => handleFechaChange(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Hora Atención</label>
+                  <input
+                    type="time"
+                    value={formState.hora}
+                    onChange={(e) => setFormState((p) => ({ ...p, hora: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div className="lg:col-span-3">
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Nombres y Apellidos *{' '}
+                    <span className="text-emerald-600 dark:text-emerald-400 font-normal">
+                      (escribe para autocompletar)
+                    </span>
+                  </label>
+                  <AutocompleteInput
+                    value={formState.nombre}
+                    onValueChange={handleWorkerNameChange}
+                    suggestions={workerNameSuggestions}
+                    required
+                    placeholder="APELLIDOS Y NOMBRES"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* FILA 2: ÁREA, CARGO, EDAD, SEXO, GRUPO EDAD */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Área de Trabajo *
+                  </label>
+                  <select
+                    required
+                    value={formState.areaIdx}
+                    onChange={(e) =>
+                      setFormState((p) => ({ ...p, areaIdx: parseInt(e.target.value, 10) }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  >
+                    {AREAS.map((a, i) => (
+                      <option key={a} value={i}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-semibold mb-1">Cargo *</label>
+                  <AutocompleteInput
+                    value={formState.cargo}
+                    onValueChange={(val) => setFormState((p) => ({ ...p, cargo: val }))}
+                    suggestions={cargoSuggestions}
+                    onRemoveSuggestion={(phrase) =>
+                      setFieldHistory(removeFieldPhrase('morb.cargo', phrase))
+                    }
+                    required
+                    placeholder="EJ. OBRERO, CONDUCTOR, SUPERVISOR"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Edad (Años) *</label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={90}
+                    required
+                    value={formState.edad}
+                    onChange={(e) => setFormState((p) => ({ ...p, edad: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Sexo · Grupo Etario
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={formState.sexo}
+                      onChange={(e) =>
+                        setFormState((p) => ({
+                          ...p,
+                          sexo: e.target.value === 'F' ? 'F' : 'M',
+                        }))
+                      }
+                      className="w-1/2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold"
+                    >
+                      <option value="M">M</option>
+                      <option value="F">F</option>
+                    </select>
+                    <span className="w-1/2 px-2 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-center font-bold text-[11px]">
+                      {ageGroupBadgeText}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECCIÓN 3: INMUNIZACIONES Y MOTIVO DE ATENCIÓN */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+                  <div className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center justify-between gap-2">
+                    <span>💉 Inmunización Aplicada</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormState((p) => ({
+                          ...p,
+                          dx: p.dx.trim() ? p.dx : 'VACUNACION',
+                        }))
+                      }
+                      className="cursor-pointer text-[10px] px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-500"
+                    >
+                      Autollenar CIE-10 Vacunación
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {VAC_LABELS.map((label, i) => (
+                      <label key={label} className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formState.inmun[i] > 0}
+                          onChange={(e) =>
+                            setFormState((p) => {
+                              const next = [...p.inmun];
+                              next[i] = e.target.checked ? 1 : 0;
+                              return { ...p, inmun: next };
+                            })
+                          }
+                          className="rounded text-emerald-600"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
+                  <div className="font-bold text-blue-600 dark:text-blue-400">
+                    📋 Motivo de Atención
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                    {MOTIVO_LABELS.map((label, i) => (
+                      <label key={label} className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formState.motivo[i] > 0}
+                          onChange={(e) =>
+                            setFormState((p) => {
+                              const next = [...p.motivo];
+                              next[i] = e.target.checked ? 1 : 0;
+                              return { ...p, motivo: next };
+                            })
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* SECCIÓN 4: DIAGNÓSTICO, MEDICACIÓN, ENFERMEDAD Y ACCIDENTES */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      Impresión Diagnóstica / CIE-10
+                    </label>
+                    <AutocompleteInput
+                      value={formState.dx}
+                      onValueChange={(val) => setFormState((p) => ({ ...p, dx: val }))}
+                      suggestions={dxSuggestions}
+                      onRemoveSuggestion={(phrase) =>
+                        setFieldHistory(removeFieldPhrase('morb.cie10', phrase))
+                      }
+                      placeholder="EJ. SINDROME GRIPAL, DOLOR LUMBAR, VACUNACION"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      Medicación Recetada - Entregada / Dosis Vacuna
+                    </label>
+                    <AutocompleteInput
+                      value={formState.med}
+                      onValueChange={(val) => setFormState((p) => ({ ...p, med: val }))}
+                      suggestions={medSuggestions}
+                      onRemoveSuggestion={(phrase) =>
+                        setFieldHistory(removeFieldPhrase('morb.medicacion', phrase))
+                      }
+                      placeholder="EJ. PARACETAMOL + LORATADINA, 2DA DOSIS"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1.5">
+                    <div className="font-bold text-indigo-500 dark:text-indigo-400">
+                      Enfermedad
+                    </div>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formState.enfComun}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, enfComun: e.target.checked }))
+                        }
+                      />
+                      <span>Enferm. Común</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formState.enfOcup}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, enfOcup: e.target.checked }))
+                        }
+                      />
+                      <span>Enferm. Ocupacional</span>
+                    </label>
+                    <div>
+                      <label className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Días Reposo Enf.
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={formState.enfDias}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, enfDias: e.target.value }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1.5">
+                    <div className="font-bold text-amber-600 dark:text-amber-500">Accidentes</div>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formState.accTrab}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, accTrab: e.target.checked }))
+                        }
+                      />
+                      <span>Accidente Trabajo</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formState.accInc}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, accInc: e.target.checked }))
+                        }
+                      />
+                      <span>Incidente / 1ros Aux.</span>
+                    </label>
+                    <div>
+                      <label className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Días Reposo Acc.
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={formState.accDias}
+                        onChange={(e) =>
+                          setFormState((p) => ({ ...p, accDias: e.target.value }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECCIÓN 5: 17 PATOLOGÍAS */}
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
+                <div className="font-bold text-rose-500">
+                  🧬 Clasificación por Patología (Marque si aplica)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 text-[11px]">
+                  {PATOLOGIAS.map((pat, i) => (
+                    <label
+                      key={pat}
+                      className="flex items-center gap-1.5 cursor-pointer hover:text-emerald-600 dark:hover:text-emerald-400"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={formState.pat[i] > 0}
+                        onChange={(e) =>
+                          setFormState((p) => {
+                            const next = [...p.pat];
+                            next[i] = e.target.checked ? 1 : 0;
+                            return { ...p, pat: next };
+                          })
+                        }
+                        className="rounded text-rose-500"
+                      />
+                      <span>{pat}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="cursor-pointer px-3.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-medium"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="cursor-pointer px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow"
+                >
+                  Guardar Registro
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

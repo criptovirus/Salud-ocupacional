@@ -27,6 +27,7 @@ export type AppTab =
   | 'dashboard'
   | 'certificate-form'
   | 'morbidity'
+  | 'immunizations'
   | 'workers'
   | 'records'
   | 'users';
@@ -212,6 +213,77 @@ export interface MorbidityRecord {
   reposoAcc: number | '';
   medicacion: string;
   checkedIndices: number[];
+}
+
+export const MD19_MONTHS = [
+  'ENERO',
+  'FEBRERO',
+  'MARZO',
+  'ABRIL',
+  'MAYO',
+  'JUNIO',
+  'JULIO',
+  'AGOSTO',
+  'SEPTIEMBRE',
+  'OCTUBRE',
+  'NOVIEMBRE',
+  'DICIEMBRE',
+] as const;
+
+export const MD19_AREAS = [
+  'OFICINA STAFF',
+  'BODEGA',
+  'OPERACIONES',
+  'PLANTA Y RECUPERACIÓN',
+  'MANTENIMIENTO',
+  'TRATAMIENTO DE AGUA',
+  'LAVADO DE SUELOS',
+  'CDA E INCINERACIÓN',
+  'CAMPAMENTO',
+  'GUARDIA',
+  'PROYECTOS',
+  'CSI-GAV',
+] as const;
+
+export interface Md19Record {
+  id: string;
+  mes: string;
+  fecha: string;
+  hora: string;
+  areaIdx: number;
+  nombre: string;
+  cargo: string;
+  edad: number | '';
+  sexo: 'M' | 'F';
+  grupoEdadIdx: number;
+  inmun: number[];
+  motivo: number[];
+  dx: string;
+  enf: number[];
+  acc: number[];
+  med: string;
+  pat: number[];
+}
+
+export interface VaccineWorkerRecord {
+  id: string;
+  empresa: string;
+  empresaOrigen: string;
+  activo: boolean;
+  fechaRetiro: string;
+  nombre: string;
+  cedula: string;
+  cargo: string;
+  area: string;
+  estadoDoc: string;
+  fa: string[];
+  tif: string[];
+  hep: string[];
+  tet: string[];
+  cov: string[];
+  inf: string;
+  sar: string;
+  extraCols?: Record<string, unknown>;
 }
 
 export interface MonthDef {

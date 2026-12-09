@@ -25,6 +25,24 @@ function getLastAutoTableY(doc: jsPDF): number {
   return d.lastAutoTable?.finalY ?? 60;
 }
 
+function sanitizePdfText(value: string): string {
+  return String(value || '')
+    .replace(/≥/g, '>=')
+    .replace(/≤/g, '<=')
+    .replace(/₀/g, '0')
+    .replace(/₁/g, '1')
+    .replace(/₂/g, '2')
+    .replace(/₃/g, '3')
+    .replace(/₄/g, '4')
+    .replace(/₅/g, '5')
+    .replace(/₆/g, '6')
+    .replace(/₇/g, '7')
+    .replace(/₈/g, '8')
+    .replace(/₉/g, '9')
+    .replace(/→/g, '->')
+    .replace(/←/g, '<-');
+}
+
 function buildDynamicCertificateTitle(risks: RiskType[]): string {
   const list = risks || [];
   if (list.length === 1) {
@@ -32,7 +50,7 @@ function buildDynamicCertificateTitle(risks: RiskType[]): string {
       return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO CON RIESGO ELÉCTRICO';
     }
     if (list[0] === 'alturas') {
-      return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO EN ALTURAS (≥ 1.80 M)';
+      return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO EN ALTURAS (>= 1.80 M)';
     }
     if (list[0] === 'confinados') {
       return 'CERTIFICADO DE APTITUD MÉDICA PARA TRABAJO EN ESPACIOS CONFINADOS';
@@ -140,42 +158,42 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
           content: 'Trabajador:',
           styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 },
         },
-        { content: c.workerName || '—', styles: { cellWidth: 63 } },
+        { content: sanitizePdfText(c.workerName) || '—', styles: { cellWidth: 63 } },
         {
           content: 'Cédula / Edad:',
           styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 },
         },
         {
-          content: `${c.workerId || '—'}  |  ${c.workerAge || '—'} años`,
+          content: `${sanitizePdfText(c.workerId) || '—'}  |  ${sanitizePdfText(c.workerAge) || '—'} años`,
           styles: { cellWidth: 63 },
         },
       ],
       [
         { content: 'Cargo:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: c.workerRole || '—' },
+        { content: sanitizePdfText(c.workerRole) || '—' },
         { content: 'Proyecto:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: c.projectArea || '—' },
+        { content: sanitizePdfText(c.projectArea) || '—' },
       ],
       [
         { content: 'Especificación:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: c.riskSpec || 'Estándar operativo', colSpan: 3 },
+        { content: sanitizePdfText(c.riskSpec) || 'Estándar operativo', colSpan: 3 },
       ],
       [
         { content: 'Medicamentos:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: c.workerMedications || 'Ninguno', colSpan: 3 },
+        { content: sanitizePdfText(c.workerMedications) || 'Ninguno', colSpan: 3 },
       ],
       [
         {
           content: 'Actividad a Realizar:',
           styles: { fontStyle: 'bold', fillColor: [248, 250, 252] },
         },
-        { content: c.activityToPerform || 'No especificada', colSpan: 3 },
+        { content: sanitizePdfText(c.activityToPerform) || 'No especificada', colSpan: 3 },
       ],
     ],
   });
   y = getLastAutoTableY(doc) + 5;
 
-  const vitalHeaders = ['Presión Arterial', 'Frec. Cardíaca', 'Frec. Respiratoria', 'Saturación SpO₂'];
+  const vitalHeaders = ['Presión Arterial', 'Frec. Cardíaca', 'Frec. Respiratoria', 'Saturación SpO2'];
   const vitalValues = [
     `${c.vitals?.sys || '--'}/${c.vitals?.dia || '--'} mmHg`,
     `${c.vitals?.hr || '--'} lpm`,
@@ -222,7 +240,7 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
 
   const cleanRiskLabels: Record<string, string> = {
     electrico: 'RIESGO ELÉCTRICO (BT / MT / AT)',
-    alturas: 'TRABAJO EN ALTURAS (≥ 1.80 M)',
+    alturas: 'TRABAJO EN ALTURAS (>= 1.80 M)',
     confinados: 'ESPACIOS CONFINADOS',
   };
 
@@ -264,13 +282,15 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
           },
         },
       ]);
-      group.med.forEach((item) => rows.push([item.label, item.result]));
+      group.med.forEach((item) =>
+        rows.push([sanitizePdfText(item.label), sanitizePdfText(item.result)])
+      );
     });
   } else {
     Object.entries(c.checks || {}).forEach(([k, v]) => {
       if (k.includes('__sst__')) return;
       const cleanLabel = k.includes('__') ? k.split('__').pop() || k : k;
-      rows.push([cleanLabel, v]);
+      rows.push([sanitizePdfText(cleanLabel), sanitizePdfText(v)]);
     });
   }
 
@@ -323,10 +343,11 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
   }
 
   const aptTheme = getAptitudeTheme(c.aptitude);
-  const recText =
+  const recText = sanitizePdfText(
     c.medicalNotes && c.medicalNotes.trim()
       ? c.medicalNotes.trim()
-      : 'Sin restricciones adicionales. Mantener vigilancia médica periódica y controles preventivos de salud ocupacional.';
+      : 'Sin restricciones adicionales. Mantener vigilancia médica periódica y controles preventivos de salud ocupacional.'
+  );
 
   autoTable(doc, {
     startY: y,

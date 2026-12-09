@@ -22,6 +22,7 @@ import {
   setDoc,
   deleteDoc,
   onSnapshot,
+  writeBatch,
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -284,6 +285,66 @@ export async function saveDocToCloud(
   } catch (err: unknown) {
     const e = err as { code?: string; message?: string };
     return { ok: false, error: e.code || e.message || 'Error al guardar' };
+  }
+}
+
+export function sanitizeForFirestore<T>(value: T): T {
+  if (value === null || value === undefined) return '' as unknown as T;
+  if (value instanceof Date) {
+    return (Number.isNaN(value.getTime()) ? '' : value.toISOString()) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      item === undefined ? null : sanitizeForFirestore(item)
+    ) as unknown as T;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') return;
+      out[k] = v === null ? null : sanitizeForFirestore(v);
+    });
+    return out as T;
+  }
+  return value;
+}
+
+export interface CloudBatchOp {
+  type: 'set' | 'delete';
+  colName: string;
+  docId: string;
+  data?: Record<string, unknown>;
+}
+
+export async function commitCloudBatch(
+  ops: CloudBatchOp[]
+): Promise<{ ok: boolean; error?: string }> {
+  const db = getDb();
+  if (!db) return { ok: false, error: 'Sin conexión a Firestore' };
+  if (ops.length === 0) return { ok: true };
+
+  try {
+    const CHUNK_SIZE = 420;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const slice = ops.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      slice.forEach((op) => {
+        const ref = doc(db, op.colName, op.docId);
+        if (op.type === 'delete') {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, sanitizeForFirestore(op.data || {}));
+        }
+      });
+      await batch.commit();
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    const e = err as { code?: string; message?: string };
+    return {
+      ok: false,
+      error: e.code || e.message || 'Error al sincronizar lote en Firestore',
+    };
   }
 }
 

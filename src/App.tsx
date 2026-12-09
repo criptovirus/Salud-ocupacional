@@ -17,22 +17,41 @@ import {
   RotateCcw,
   Stethoscope,
   Sun,
+  Syringe,
   Table2,
   Users,
   X,
 } from 'lucide-react';
 import {
   BASE_PROTOCOLS,
+  findWorkAreaByLabel,
   PRIMARY_OWNER_EMAIL,
   ROLE_LABELS,
   type AppTab,
   type CertificateRecord,
+  type Md19Record,
   type ProtocolTemplates,
   type ToastItem,
   type UserAccount,
   type UserRole,
+  type VaccineWorkerRecord,
   type WorkerProfile,
 } from './types/sso';
+import {
+  buildImmunizationsCloudBatchOps,
+  buildMorbidityCloudBatchOps,
+  IMM_STORAGE_KEY,
+  loadInitialImmunizationWorkers,
+  loadInitialMorbidityRecords,
+  MORB_STORAGE_KEY,
+  normalizeMd19Record,
+  normalizeVaccineWorker,
+  parseImmunizationsFromCloudDocs,
+  parseMorbidityFromCloudDocs,
+  saveImmunizationsToLocal,
+  saveMorbidityToLocal,
+  type MorbidityCloudDoc,
+} from './utils/clinicalCloudSync';
 import { LoginScreen } from './components/LoginScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
@@ -58,6 +77,11 @@ const CertificateRecordsView = lazy(() =>
 const MorbidityMatrixView = lazy(() =>
   import('./components/MorbidityMatrixView').then((m) => ({
     default: m.MorbidityMatrixView,
+  }))
+);
+const ImmunizationsView = lazy(() =>
+  import('./components/ImmunizationsView').then((m) => ({
+    default: m.ImmunizationsView,
   }))
 );
 const WorkersDirectoryView = lazy(() =>
@@ -112,6 +136,7 @@ const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   dashboard: 'Dashboard SSO',
   'certificate-form': 'Certificados Alto Riesgo',
   morbidity: 'Morbilidad MD-19',
+  immunizations: 'Inmunizaciones',
   workers: 'Directorio Trabajadores',
   records: 'Base de Datos y Excel',
   users: 'Gestión de Usuarios',
@@ -215,6 +240,24 @@ export default function App() {
   const [workers, setWorkers] = useState<WorkerProfile[]>(() =>
     safeReadJson<WorkerProfile[]>(STORAGE_KEYS.WORKERS, [])
   );
+  const [morbidityRecords, setMorbidityRecords] = useState<Md19Record[]>(() =>
+    loadInitialMorbidityRecords()
+  );
+  const [immunizationWorkers, setImmunizationWorkers] = useState<VaccineWorkerRecord[]>(() =>
+    loadInitialImmunizationWorkers()
+  );
+
+  const workersRef = useRef<WorkerProfile[]>(workers);
+  const morbidityRef = useRef<Md19Record[]>(morbidityRecords);
+  const immunizationRef = useRef<VaccineWorkerRecord[]>(immunizationWorkers);
+  const immChunkCountRef = useRef<number>(0);
+  const morbMigratedRef = useRef<boolean>(false);
+  const immMigratedRef = useRef<boolean>(false);
+  const workersCloudSeenRef = useRef<boolean>(false);
+
+  workersRef.current = workers;
+  morbidityRef.current = morbidityRecords;
+  immunizationRef.current = immunizationWorkers;
   const [protocolTemplates, setProtocolTemplates] = useState<ProtocolTemplates>(
     () => {
       const saved = safeReadJson<Partial<ProtocolTemplates>>(
@@ -261,6 +304,7 @@ export default function App() {
       'certificate-form':
         saved['certificate-form'] || DEFAULT_NAV_LABELS['certificate-form'],
       morbidity: saved.morbidity || DEFAULT_NAV_LABELS.morbidity,
+      immunizations: saved.immunizations || DEFAULT_NAV_LABELS.immunizations,
       workers: saved.workers || DEFAULT_NAV_LABELS.workers,
       records: saved.records || DEFAULT_NAV_LABELS.records,
       users: saved.users || DEFAULT_NAV_LABELS.users,
@@ -312,6 +356,36 @@ export default function App() {
       // ignore
     }
   }, [sidebarHidden]);
+
+  // Sincronización entre pestañas del mismo navegador
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.newValue === null) return;
+      try {
+        if (ev.key === MORB_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setMorbidityRecords(parsed.map((item, idx) => normalizeMd19Record(item, idx)));
+          }
+        } else if (ev.key === IMM_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setImmunizationWorkers(parsed.map((item, idx) => normalizeVaccineWorker(item, idx)));
+          }
+        } else if (ev.key === STORAGE_KEYS.WORKERS) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setWorkers(parsed);
+        } else if (ev.key === STORAGE_KEYS.RECORDS) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setRecords(parsed);
+        }
+      } catch {
+        // ignore parse errors
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Firebase Authentication state observer
   useEffect(() => {
@@ -471,17 +545,59 @@ export default function App() {
           fb.subscribeCollection<WorkerProfile>(
             COLLECTIONS.WORKERS,
             (cloudWorkers) => {
-              if (!cloudWorkers.length) return;
-              setWorkers((prev) => {
-                const next = [...prev];
-                cloudWorkers.forEach((w) => {
-                  if (!w.workerId) return;
-                  const idx = next.findIndex((x) => x.workerId === w.workerId);
-                  if (idx >= 0) next[idx] = { ...next[idx], ...w };
-                  else next.push(w);
-                });
-                return next;
-              });
+              if (cloudWorkers.length > 0) {
+                workersCloudSeenRef.current = true;
+                const clean = cloudWorkers
+                  .filter((w) => w.workerId && w.workerName)
+                  .sort((a, b) => (a.workerName || '').localeCompare(b.workerName || ''));
+                setWorkers(clean);
+              } else if (workersCloudSeenRef.current) {
+                setWorkers([]);
+              }
+            }
+          ),
+          fb.subscribeCollection<MorbidityCloudDoc>(
+            COLLECTIONS.MORBIDITY,
+            (cloudDocs) => {
+              const userEmail = currentUser.email || currentUser.uid;
+              const isEditor = currentUser.role !== 'supervisor';
+
+              const morbParsed = parseMorbidityFromCloudDocs(cloudDocs);
+              if (morbParsed.initialized) {
+                morbMigratedRef.current = true;
+                setMorbidityRecords(morbParsed.records);
+                saveMorbidityToLocal(morbParsed.records);
+              } else if (isEditor && !morbMigratedRef.current) {
+                morbMigratedRef.current = true;
+                const ops = buildMorbidityCloudBatchOps(
+                  [],
+                  morbidityRef.current,
+                  userEmail,
+                  true
+                );
+                if (ops.length > 0) {
+                  void fb.commitCloudBatch(ops);
+                }
+              }
+
+              const immParsed = parseImmunizationsFromCloudDocs(cloudDocs);
+              if (immParsed.initialized) {
+                immMigratedRef.current = true;
+                immChunkCountRef.current = immParsed.chunkCount;
+                setImmunizationWorkers(immParsed.workers);
+                saveImmunizationsToLocal(immParsed.workers);
+              } else if (isEditor && !immMigratedRef.current) {
+                immMigratedRef.current = true;
+                const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
+                  immunizationRef.current,
+                  0,
+                  userEmail
+                );
+                immChunkCountRef.current = newChunkCount;
+                if (ops.length > 0) {
+                  void fb.commitCloudBatch(ops);
+                }
+              }
             }
           ),
           fb.subscribeDoc<Partial<ProtocolTemplates>>(
@@ -512,6 +628,7 @@ export default function App() {
                 'certificate-form':
                   cloudLabels['certificate-form'] || prev['certificate-form'],
                 morbidity: cloudLabels.morbidity || prev.morbidity,
+                immunizations: cloudLabels.immunizations || prev.immunizations,
                 workers: cloudLabels.workers || prev.workers,
                 records: cloudLabels.records || prev.records,
                 users: cloudLabels.users || prev.users,
@@ -777,16 +894,40 @@ export default function App() {
   };
 
   // Workers directory handlers
+  const mergeWorkerEntry = (
+    existing: WorkerProfile | undefined,
+    incoming: WorkerProfile
+  ): WorkerProfile => {
+    const cleanId = incoming.workerId.trim();
+    const cleanName = incoming.workerName.trim();
+    return {
+      workerId: cleanId,
+      workerName: cleanName || existing?.workerName || '',
+      birthDate: incoming.birthDate || existing?.birthDate || '',
+      workerAge: incoming.workerAge || existing?.workerAge || '',
+      bloodType: incoming.bloodType || existing?.bloodType || '',
+      workerRole: incoming.workerRole || existing?.workerRole || '',
+      workArea: incoming.workArea || existing?.workArea || '',
+      areaIdx:
+        incoming.areaIdx !== undefined && incoming.areaIdx !== null
+          ? incoming.areaIdx
+          : (existing?.areaIdx ?? null),
+      sexo: incoming.sexo || existing?.sexo || '',
+      workerMedications: incoming.workerMedications || existing?.workerMedications || '',
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
   const handleUpsertWorker = useCallback(
     async (worker: WorkerProfile, silent = true) => {
       if (!worker.workerName || !worker.workerId) return;
       const cleanId = worker.workerId.trim();
-      const entry: WorkerProfile = {
-        ...worker,
-        workerId: cleanId,
-        workerName: worker.workerName.trim(),
-        updatedAt: new Date().toISOString(),
-      };
+      const existing = workersRef.current.find(
+        (w) =>
+          w.workerId === cleanId ||
+          w.workerName.toLowerCase() === worker.workerName.trim().toLowerCase()
+      );
+      const entry = mergeWorkerEntry(existing, worker);
 
       setWorkers((prev) => {
         const idx = prev.findIndex(
@@ -796,7 +937,7 @@ export default function App() {
         );
         if (idx >= 0) {
           const next = [...prev];
-          next[idx] = { ...next[idx], ...entry };
+          next[idx] = entry;
           return next;
         }
         return [entry, ...prev];
@@ -818,6 +959,149 @@ export default function App() {
     [notify]
   );
 
+  const handleBatchUpsertWorkers = useCallback(
+    async (entries: WorkerProfile[]) => {
+      if (!entries.length) return;
+      const byId = new Map<string, WorkerProfile>();
+      workersRef.current.forEach((w) => {
+        if (w.workerId) byId.set(w.workerId.trim(), w);
+      });
+
+      const toSync: WorkerProfile[] = [];
+      entries.forEach((inc) => {
+        const cleanId = (inc.workerId || '').trim();
+        const cleanName = (inc.workerName || '').trim();
+        if (!cleanId || !cleanName) return;
+        const existing =
+          byId.get(cleanId) ||
+          workersRef.current.find(
+            (w) => w.workerName.trim().toLowerCase() === cleanName.toLowerCase()
+          );
+        const merged = mergeWorkerEntry(existing, inc);
+        const changed =
+          !existing ||
+          existing.workerName !== merged.workerName ||
+          existing.workerRole !== merged.workerRole ||
+          (existing.workArea || '') !== (merged.workArea || '') ||
+          (existing.workerAge || '') !== (merged.workerAge || '');
+
+        byId.set(cleanId, merged);
+        if (changed) toSync.push(merged);
+      });
+
+      if (toSync.length === 0) return;
+
+      const updatedList = Array.from(byId.values()).sort((a, b) =>
+        a.workerName.localeCompare(b.workerName)
+      );
+      setWorkers(updatedList);
+
+      const fb = await import('./services/firebase');
+      await fb.commitCloudBatch(
+        toSync.map((entry) => ({
+          type: 'set' as const,
+          colName: COLLECTIONS.WORKERS,
+          docId: entry.workerId,
+          data: entry as unknown as Record<string, unknown>,
+        }))
+      );
+    },
+    []
+  );
+
+  const handleSaveMorbidityRecords = useCallback(
+    async (nextRecords: Md19Record[], forceAllMonths = false) => {
+      const prevRecords = morbidityRef.current;
+      setMorbidityRecords(nextRecords);
+      saveMorbidityToLocal(nextRecords);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const ops = buildMorbidityCloudBatchOps(
+        prevRecords,
+        nextRecords,
+        currentUser.email || currentUser.uid,
+        forceAllMonths
+      );
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(`Guardado localmente. Error al sincronizar Firebase: ${res.error}`, 'error');
+        }
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleSaveImmunizationWorkers = useCallback(
+    async (nextWorkers: VaccineWorkerRecord[]) => {
+      setImmunizationWorkers(nextWorkers);
+      saveImmunizationsToLocal(nextWorkers);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
+        nextWorkers,
+        immChunkCountRef.current,
+        currentUser.email || currentUser.uid
+      );
+      immChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(`Guardado localmente. Error al sincronizar Firebase: ${res.error}`, 'error');
+        }
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleSyncVaccineFromMorbidity = useCallback(
+    async (payload: {
+      workerName: string;
+      fecha: string;
+      cargo?: string;
+      area?: string;
+      hep?: boolean;
+      tet?: boolean;
+      tif?: boolean;
+    }) => {
+      const cleanName = payload.workerName.trim().toUpperCase();
+      const fecha = (payload.fecha || '').trim();
+      if (!cleanName || !fecha) return;
+      if (!payload.hep && !payload.tet && !payload.tif) return;
+
+      const list = immunizationRef.current;
+      const idx = list.findIndex((w) => w.nombre.trim().toUpperCase() === cleanName);
+      if (idx < 0) return;
+
+      const target = { ...list[idx] };
+      let changed = false;
+
+      const fillNextSlot = (arr: string[]) => {
+        const copy = [...arr];
+        if (copy.some((v) => v.trim() === fecha)) return copy;
+        const emptyIdx = copy.findIndex((v) => !v || !v.trim());
+        if (emptyIdx >= 0) {
+          copy[emptyIdx] = fecha;
+          changed = true;
+        }
+        return copy;
+      };
+
+      if (payload.hep) target.hep = fillNextSlot(target.hep);
+      if (payload.tet) target.tet = fillNextSlot(target.tet);
+      if (payload.tif) target.tif = fillNextSlot(target.tif);
+
+      if (!changed) return;
+
+      const nextList = list.map((w, i) => (i === idx ? target : w));
+      await handleSaveImmunizationWorkers(nextList);
+      notify(`Vacuna de ${cleanName} sincronizada también en Inmunizaciones.`, 'info');
+    },
+    [handleSaveImmunizationWorkers, notify]
+  );
+
   const handleDeleteWorker = async (workerId: string) => {
     requestConfirm(
       'Eliminar trabajador',
@@ -835,11 +1119,22 @@ export default function App() {
   // Protocols handlers
   const handleSaveTemplates = async (templates: ProtocolTemplates) => {
     setProtocolTemplates(templates);
-    const fb = await import('./services/firebase');
-    await fb.saveDocToCloud(COLLECTIONS.CONFIG, PROTOCOLS_DOC_ID, {
-      ...templates,
-      updatedAt: new Date().toISOString(),
-    });
+    safeWriteJson(STORAGE_KEYS.PROTOCOLS, templates);
+    try {
+      const fb = await import('./services/firebase');
+      const res = await fb.saveDocToCloud(COLLECTIONS.CONFIG, PROTOCOLS_DOC_ID, {
+        ...templates,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!res.ok) {
+        notify(
+          `Guardado en este dispositivo, pero no se pudo sincronizar en la nube (${res.error}).`,
+          'info'
+        );
+      }
+    } catch {
+      // localStorage already saved
+    }
   };
 
   const handleRestoreDefaultTemplates = async () => {
@@ -985,6 +1280,8 @@ export default function App() {
         draftNavLabels['certificate-form'].trim() ||
         DEFAULT_NAV_LABELS['certificate-form'],
       morbidity: draftNavLabels.morbidity.trim() || DEFAULT_NAV_LABELS.morbidity,
+      immunizations:
+        draftNavLabels.immunizations.trim() || DEFAULT_NAV_LABELS.immunizations,
       workers: draftNavLabels.workers.trim() || DEFAULT_NAV_LABELS.workers,
       records: draftNavLabels.records.trim() || DEFAULT_NAV_LABELS.records,
       users: draftNavLabels.users.trim() || DEFAULT_NAV_LABELS.users,
@@ -1038,6 +1335,12 @@ export default function App() {
       id: 'morbidity',
       label: navLabels.morbidity,
       icon: Activity,
+      visible: true,
+    },
+    {
+      id: 'immunizations',
+      label: navLabels.immunizations,
+      icon: Syringe,
       visible: true,
     },
     {
@@ -1420,15 +1723,16 @@ export default function App() {
             {activeTab === 'dashboard' && (
               <SsoDashboard
                 records={records}
-                isDark={isDark}
+                workers={workers}
+                morbidityRecords={morbidityRecords}
+                immunizationWorkers={immunizationWorkers}
+                navLabels={navLabels}
                 canCreate={canEdit}
                 onNewEvaluation={() => openNewCertificate(null)}
-                onOpenPreview={(cert) => setPreviewCert(cert)}
-                onDownloadPdf={(cert) => {
-                  void downloadPdfAsync(cert);
-                }}
                 onViewAllRecords={() => setActiveTab('records')}
                 onOpenMorbidity={() => setActiveTab('morbidity')}
+                onOpenImmunizations={() => setActiveTab('immunizations')}
+                onOpenWorkers={() => setActiveTab('workers')}
               />
             )}
 
@@ -1437,6 +1741,8 @@ export default function App() {
                 key={editingCert?.id || prefillWorker?.workerId || 'new-cert'}
                 initialCert={editingCert}
                 prefillWorker={prefillWorker}
+                records={records}
+                isDark={isDark}
                 nextRegNumber={nextRegNumber}
                 workers={workers}
                 protocolTemplates={protocolTemplates}
@@ -1444,6 +1750,11 @@ export default function App() {
                 onSaveTemplates={handleSaveTemplates}
                 onRestoreDefaultTemplates={handleRestoreDefaultTemplates}
                 onSaveCertificate={handleSaveCertificate}
+                onOpenPreview={(cert) => setPreviewCert(cert)}
+                onDownloadPdf={(cert) => {
+                  void downloadPdfAsync(cert);
+                }}
+                onViewAllRecords={() => setActiveTab('records')}
                 onCancel={() => {
                   setEditingCert(null);
                   setPrefillWorker(null);
@@ -1455,9 +1766,38 @@ export default function App() {
 
             {activeTab === 'morbidity' && (
               <MorbidityMatrixView
+                records={morbidityRecords}
+                sharedWorkers={workers}
+                immunizationWorkers={immunizationWorkers}
+                canEdit={canEdit}
+                isDark={isDark}
+                onSaveRecords={handleSaveMorbidityRecords}
+                onSyncWorkerProfile={(w) => handleUpsertWorker(w, true)}
+                onSyncVaccineFromMorbidity={handleSyncVaccineFromMorbidity}
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'immunizations' && (
+              <ImmunizationsView
+                workers={immunizationWorkers}
                 sharedWorkers={workers}
                 canEdit={canEdit}
-                onSyncWorkerProfile={(w) => handleUpsertWorker(w, true)}
+                isDark={isDark}
+                onSaveWorkers={handleSaveImmunizationWorkers}
+                onSyncWorkerProfile={(w) => {
+                  const areaMatch = findWorkAreaByLabel(w.workArea);
+                  return handleUpsertWorker(
+                    {
+                      ...w,
+                      workArea: areaMatch.label || w.workArea,
+                      areaIdx: areaMatch.idx ?? w.areaIdx ?? null,
+                    },
+                    true
+                  );
+                }}
+                onBatchSyncWorkers={handleBatchUpsertWorkers}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />

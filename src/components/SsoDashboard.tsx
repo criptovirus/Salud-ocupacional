@@ -1,19 +1,25 @@
-import { useEffect, useRef } from 'react';
-import { Chart, registerables } from 'chart.js';
-import { Eye, FileDown, PlusCircle } from 'lucide-react';
-import { BASE_PROTOCOLS, type CertificateRecord } from '../types/sso';
-
-Chart.register(...registerables);
+import { useMemo } from 'react';
+import { Activity, FilePlus2, Syringe, Users } from 'lucide-react';
+import {
+  type AppTab,
+  type CertificateRecord,
+  type Md19Record,
+  type VaccineWorkerRecord,
+  type WorkerProfile,
+} from '../types/sso';
 
 interface SsoDashboardProps {
   records: CertificateRecord[];
-  isDark: boolean;
+  workers: WorkerProfile[];
+  morbidityRecords: Md19Record[];
+  immunizationWorkers: VaccineWorkerRecord[];
+  navLabels: Record<AppTab, string>;
   canCreate: boolean;
   onNewEvaluation: () => void;
-  onOpenPreview: (cert: CertificateRecord) => void;
-  onDownloadPdf: (cert: CertificateRecord) => void;
   onViewAllRecords: () => void;
   onOpenMorbidity: () => void;
+  onOpenImmunizations: () => void;
+  onOpenWorkers: () => void;
 }
 
 export function daysUntilExpiry(expDate: string): number {
@@ -48,24 +54,117 @@ export function ValidityBadge({ expiryDate }: { expiryDate: string }) {
   );
 }
 
+function parseImmDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const iso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return new Date(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10));
+  }
+  return null;
+}
+
 export function SsoDashboard({
   records,
-  isDark,
+  workers,
+  morbidityRecords,
+  immunizationWorkers,
+  navLabels,
   canCreate,
   onNewEvaluation,
-  onOpenPreview,
-  onDownloadPdf,
   onViewAllRecords,
   onOpenMorbidity,
+  onOpenImmunizations,
+  onOpenWorkers,
 }: SsoDashboardProps) {
-  const risksCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const aptCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const risksChartRef = useRef<Chart | null>(null);
-  const aptChartRef = useRef<Chart | null>(null);
+  const morbiditySummary = useMemo(() => {
+    let morbilidad = 0;
+    let inmunizaciones = 0;
+    let accidentes = 0;
+    let reposoTotal = 0;
 
-  let el = 0;
-  let al = 0;
-  let cf = 0;
+    morbidityRecords.forEach((rec) => {
+      const enf = Array.isArray(rec.enf) ? rec.enf : [0, 0, 0];
+      const acc = Array.isArray(rec.acc) ? rec.acc : [0, 0, 0];
+      const inm = Array.isArray(rec.inmun) ? rec.inmun : [0, 0, 0, 0];
+      if ((Number(enf[0]) || 0) > 0 || (Number(enf[1]) || 0) > 0) morbilidad += 1;
+      if (inm.some((v) => (Number(v) || 0) > 0)) inmunizaciones += 1;
+      if ((Number(acc[0]) || 0) > 0 || (Number(acc[1]) || 0) > 0) accidentes += 1;
+      reposoTotal += (Number(enf[2]) || 0) + (Number(acc[2]) || 0);
+    });
+
+    return {
+      total: morbidityRecords.length,
+      morbilidad,
+      inmunizaciones,
+      accidentes,
+      reposoTotal,
+    };
+  }, [morbidityRecords]);
+
+  const immunizationsSummary = useMemo(() => {
+    let activeWorkers = 0;
+    let upcoming30 = 0;
+    let overdue = 0;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const windowEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
+
+    immunizationWorkers.forEach((w) => {
+      if (!w || w.activo === false || w.empresa === 'RETIRADOS') return;
+      activeWorkers += 1;
+      (['hep', 'tet', 'tif', 'fa'] as const).forEach((k) => {
+        const arr: string[] = Array.isArray(w[k]) ? w[k] : [];
+        const hasAny = arr.some((v) => v && String(v).trim() !== '');
+        if (!hasAny) {
+          overdue += 1;
+          return;
+        }
+        for (let i = 0; i < arr.length; i++) {
+          const d = parseImmDate(arr[i]);
+          if (!d) continue;
+          if (d >= today && d <= windowEnd) {
+            upcoming30 += 1;
+          } else if (d < today && i > 0) {
+            const hasLater = arr.slice(i + 1).some((v) => v && String(v).trim() !== '');
+            if (!hasLater) overdue += 1;
+          }
+        }
+      });
+    });
+
+    return {
+      activeWorkers,
+      upcoming30,
+      overdue,
+    };
+  }, [immunizationWorkers]);
+
+  const workersSummary = useMemo(() => {
+    let withArea = 0;
+    let withBlood = 0;
+    let male = 0;
+    let female = 0;
+
+    workers.forEach((w) => {
+      if ((w.areaIdx !== undefined && w.areaIdx !== null) || w.workArea) {
+        withArea += 1;
+      }
+      if (w.bloodType) withBlood += 1;
+      if (w.sexo === 'M') male += 1;
+      else if (w.sexo === 'F') female += 1;
+    });
+
+    return {
+      total: workers.length,
+      withArea,
+      withBlood,
+      male,
+      female,
+    };
+  }, [workers]);
+
   let aptos = 0;
   let rest = 0;
   let noApto = 0;
@@ -73,10 +172,6 @@ export function SsoDashboard({
   let expired = 0;
 
   records.forEach((r) => {
-    if ((r.risks || []).includes('electrico')) el++;
-    if ((r.risks || []).includes('alturas')) al++;
-    if ((r.risks || []).includes('confinados')) cf++;
-
     const d = daysUntilExpiry(r.expiryDate);
     if (d < 0) expired++;
     else if (d <= 30) expiring++;
@@ -86,291 +181,149 @@ export function SsoDashboard({
     else if (r.aptitude !== 'APTO') noApto++;
   });
 
-  const aptosPct = records.length ? Math.round((aptos / records.length) * 100) : 0;
-
-  useEffect(() => {
-    const textColor = isDark ? '#cbd5e1' : '#334155';
-    const gridColor = isDark
-      ? 'rgba(148, 163, 184, 0.15)'
-      : 'rgba(203, 213, 225, 0.5)';
-
-    if (risksCanvasRef.current) {
-      if (risksChartRef.current) risksChartRef.current.destroy();
-      risksChartRef.current = new Chart(risksCanvasRef.current, {
-        type: 'bar',
-        data: {
-          labels: ['Eléctrico', 'Alturas', 'Confinados'],
-          datasets: [
-            {
-              data: [el, al, cf],
-              backgroundColor: ['#f59e0b', '#10b981', '#06b6d4'],
-              borderRadius: 8,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
-          scales: {
-            x: { ticks: { color: textColor }, grid: { color: gridColor } },
-            y: {
-              beginAtZero: true,
-              ticks: { precision: 0, color: textColor },
-              grid: { color: gridColor },
-            },
-          },
-        },
-      });
-    }
-
-    if (aptCanvasRef.current) {
-      if (aptChartRef.current) aptChartRef.current.destroy();
-      let aptCount = 0;
-      let restCount = 0;
-      let noAptoCount = 0;
-      records.forEach((r) => {
-        if (r.aptitude === 'APTO') aptCount++;
-        else if (r.aptitude === 'APTO CON RESTRICCIONES') restCount++;
-        else noAptoCount++;
-      });
-
-      aptChartRef.current = new Chart(aptCanvasRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: ['Apto', 'Con Restricciones', 'No Apto / Temp.'],
-          datasets: [
-            {
-              data: [aptCount, restCount, noAptoCount],
-              backgroundColor: ['#10b981', '#f59e0b', '#e11d48'],
-              borderWidth: 0,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { position: 'bottom', labels: { color: textColor } },
-          },
-        },
-      });
-    }
-
-    return () => {
-      if (risksChartRef.current) risksChartRef.current.destroy();
-      if (aptChartRef.current) aptChartRef.current.destroy();
-    };
-  }, [records, isDark, el, al, cf]);
-
   return (
     <div className="space-y-6">
-      {/* Quick Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+      {/* Executive Summary & Module Overview */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Resumen Ejecutivo de Salud Ocupacional
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Vigilancia médica, certificados de trabajos de alto riesgo y acceso rápido a morbilidad diaria
+            Vigilancia médica, certificados de trabajos de alto riesgo, control de inmunizaciones y morbilidad diaria
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          {/* Certificados Alto Riesgo Summary */}
+          <button
+            type="button"
+            onClick={canCreate ? onNewEvaluation : onViewAllRecords}
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 dark:hover:border-emerald-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <FilePlus2 className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels['certificate-form']}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {records.length}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                certificados emitidos
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {aptos} aptos vigentes · {rest + noApto} restr./no aptos · {expiring + expired} por vencer/vencidos
+            </p>
+          </button>
+
+          {/* Morbilidad MD-19 Summary */}
           <button
             type="button"
             onClick={onOpenMorbidity}
-            className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition cursor-pointer whitespace-nowrap"
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-blue-400 dark:hover:border-blue-600 p-4 transition cursor-pointer group"
           >
-            Matriz Morbilidad MD-19
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Activity className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels.morbidity}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {morbiditySummary.total}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                atenciones registradas
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {morbiditySummary.morbilidad} morbilidad · {morbiditySummary.inmunizaciones} vacunas · {morbiditySummary.accidentes} acc/inc · {morbiditySummary.reposoTotal}d reposo
+            </p>
           </button>
-          {canCreate && (
-            <button
-              type="button"
-              onClick={onNewEvaluation}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Nueva Evaluación</span>
-            </button>
-          )}
-        </div>
-      </div>
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Total Evaluaciones
-          </span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-navy-900 dark:text-white tabular-nums">
-              {records.length}
-            </span>
-            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              Sincronizado
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {el} Eléctrico · {al} Alturas · {cf} Confinados
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            Aptos Vigentes
-          </span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {aptos}
-            </span>
-            <span className="text-sm font-bold text-emerald-600 dark:text-emerald-300 tabular-nums">
-              ({aptosPct}%)
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-            Habilitados sin restricción y vigentes
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-rose-700 dark:text-rose-400">
-            Restricciones / No Aptos
-          </span>
-          <div className="mt-2">
-            <span className="text-3xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums">
-              {rest + noApto}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {rest} con restricciones · {noApto} no aptos
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-            Por Vencer (≤ 30 días)
-          </span>
-          <div className="mt-2">
-            <span className="text-3xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
-              {expiring + expired}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {expiring} próximos a vencer · {expired} vencidos
-          </p>
-        </div>
-      </div>
-
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <h3 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-            Distribución por Tipo de Trabajo de Alto Riesgo
-          </h3>
-          <div className="h-56">
-            <canvas ref={risksCanvasRef} />
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <h3 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-            Estado de Aptitud Médica Ocupacional
-          </h3>
-          <div className="h-56">
-            <canvas ref={aptCanvasRef} />
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Certificates Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h3 className="text-sm sm:text-base font-bold text-navy-900 dark:text-white">
-            Últimos Certificados Registrados
-          </h3>
+          {/* Inmunizaciones Summary */}
           <button
             type="button"
-            onClick={onViewAllRecords}
-            className="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline cursor-pointer"
+            onClick={onOpenImmunizations}
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-amber-400 dark:hover:border-amber-600 p-4 transition cursor-pointer group"
           >
-            Ver todos →
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Syringe className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels.immunizations}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {immunizationsSummary.activeWorkers}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                activos en esquema
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {immunizationsSummary.upcoming30} dosis a pedir (30d) · {immunizationsSummary.overdue} vencidas/sin iniciar
+            </p>
+          </button>
+
+          {/* Directorio Trabajadores Summary */}
+          <button
+            type="button"
+            onClick={onOpenWorkers}
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-indigo-400 dark:hover:border-indigo-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels.workers}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {workersSummary.total}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                trabajadores registrados
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {workersSummary.withArea} con área asignada · {workersSummary.withBlood} con tipo sangre · {workersSummary.male} M / {workersSummary.female} F
+            </p>
           </button>
         </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs">
-                <th className="py-3 px-4 font-bold">Registro</th>
-                <th className="py-3 px-4 font-bold">Trabajador / Actividad</th>
-                <th className="py-3 px-4 font-bold">Riesgos</th>
-                <th className="py-3 px-4 font-bold">Aptitud</th>
-                <th className="py-3 px-4 font-bold">Vigencia</th>
-                <th className="py-3 px-4 font-bold text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {records.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
-                  >
-                    Sin evaluaciones aún. Haz clic en &ldquo;Nueva Evaluación&rdquo; para
-                    emitir tu primer certificado.
-                  </td>
-                </tr>
-              ) : (
-                records.slice(0, 5).map((r) => (
-                  <tr
-                    key={r.id}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
-                  >
-                    <td className="py-3 px-4 font-mono text-xs font-bold text-navy-900 dark:text-emerald-300 tabular-nums whitespace-nowrap">
-                      {r.regNumber}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        {r.workerName}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
-                        {r.activityToPerform || r.workerRole}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-xs font-semibold">
-                      {(r.risks || [])
-                        .map((x) => BASE_PROTOCOLS[x]?.shortLabel || x)
-                        .join(' · ')}
-                    </td>
-                    <td className="py-3 px-4 text-xs font-extrabold">{r.aptitude}</td>
-                    <td className="py-3 px-4">
-                      <ValidityBadge expiryDate={r.expiryDate} />
-                    </td>
-                    <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onOpenPreview(r)}
-                        className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                        title="Vista previa"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDownloadPdf(r)}
-                        className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
-                        title="Descargar PDF A4"
-                      >
-                        <FileDown className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

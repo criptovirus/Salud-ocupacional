@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Edit2,
   FileDown,
@@ -16,6 +16,13 @@ import {
   WORK_AREAS,
   type WorkerProfile,
 } from '../types/sso';
+import { AutocompleteInput } from './AutocompleteInput';
+import {
+  loadFieldHistory,
+  mergeUniquePhrases,
+  recordFieldPhrase,
+  removeFieldPhrase,
+} from '../utils/fieldSuggestions';
 
 interface WorkersDirectoryViewProps {
   workers: WorkerProfile[];
@@ -49,6 +56,20 @@ export function WorkersDirectoryView({
   const [role, setRole] = useState('');
   const [workArea, setWorkArea] = useState('');
   const [search, setSearch] = useState('');
+  const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
+    loadFieldHistory()
+  );
+
+  const roleSuggestions = useMemo(
+    () =>
+      mergeUniquePhrases(
+        fieldHistory['workers.role'] || [],
+        fieldHistory['cert.workerRole'] || [],
+        fieldHistory['morb.cargo'] || [],
+        workers.map((w) => w.workerRole)
+      ),
+    [fieldHistory, workers]
+  );
 
   const todayISO = new Date().toISOString().split('T')[0];
 
@@ -114,6 +135,7 @@ export function WorkersDirectoryView({
       },
       false
     );
+    setFieldHistory(recordFieldPhrase('workers.role', role.trim()));
     setName('');
     setId('');
     setBirthDate('');
@@ -418,11 +440,15 @@ export function WorkersDirectoryView({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Cargo *
               </label>
-              <input
+              <AutocompleteInput
                 type="text"
                 required
                 value={role}
-                onChange={(e) => setRole(e.target.value)}
+                onValueChange={setRole}
+                suggestions={roleSuggestions}
+                onRemoveSuggestion={(phrase) =>
+                  setFieldHistory(removeFieldPhrase('workers.role', phrase))
+                }
                 placeholder="Ej. Técnico Electricista"
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
               />
