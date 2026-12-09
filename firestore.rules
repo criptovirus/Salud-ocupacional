@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/usuarios_autorizados/$(request.auth.uid);
+    }
+
+    function isAuthorized() {
+      return isSignedIn()
+        && exists(userDocPath())
+        && get(userDocPath()).data.active != false;
+    }
+
+    function userRole() {
+      return get(userDocPath()).data.role;
+    }
+
+    function isAdmin() {
+      return isAuthorized() && userRole() == 'admin';
+    }
+
+    function canEditClinical() {
+      return isAuthorized() && (userRole() in ['admin', 'sso', 'medico']);
+    }
+
+    function isVerifiedProjectOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'jefersoncatota@gmail.com';
+    }
+
+    function bootstrapNotClaimed() {
+      return !exists(/databases/$(database)/documents/configuracion_sso/auth_bootstrap);
+    }
+
+    // Perfiles autorizados (sin contraseñas en Firestore)
+    match /usuarios_autorizados/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && !('password' in request.resource.data)
+        && request.resource.data.uid == uid
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == uid
+            && request.resource.data.role == 'admin'
+            && request.resource.data.isPrimaryAdmin == true
+            && (bootstrapNotClaimed() || isVerifiedProjectOwner())
+          )
+        );
+
+      allow update: if isSignedIn()
+        && !('password' in request.resource.data)
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == uid
+            && isAuthorized()
+            && request.resource.data.uid == resource.data.uid
+            && request.resource.data.email == resource.data.email
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.isPrimaryAdmin == resource.data.isPrimaryAdmin
+            && request.resource.data.active == resource.data.active
+          )
+        );
+
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Configuración del sistema y bloqueo de primer arranque
+    match /configuracion_sso/auth_bootstrap {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && bootstrapNotClaimed();
+      allow update, delete: if false;
+    }
+
+    match /configuracion_sso/etiquetas_menu_sso {
+      allow read: if isAuthorized();
+      allow write: if isAdmin();
+    }
+
+    match /configuracion_sso/protocolos_medicos_personalizados {
+      allow read: if isAuthorized();
+      allow write: if canEditClinical();
+    }
+
+    // Datos clínicos y directorio de trabajadores
+    match /evaluaciones_alto_riesgo/{certId} {
+      allow read: if isAuthorized();
+      allow write: if canEditClinical();
+    }
+
+    match /trabajadores_pecs/{workerId} {
+      allow read: if isAuthorized();
+      allow write: if canEditClinical();
+    }
+
+    match /morbilidad_mensual/{docId} {
+      allow read: if isAuthorized();
+      allow write: if canEditClinical();
+    }
+
+    match /_verificacion/ping {
+      allow read, write: if isAuthorized();
+    }
+
+    // Bloqueo por defecto para cualquier otra ruta
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

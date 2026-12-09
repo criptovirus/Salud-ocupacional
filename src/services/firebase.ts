@@ -1,8 +1,24 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
+  signOut,
+  sendPasswordResetEmail,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  type Auth,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
   getFirestore,
   collection,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   onSnapshot,
@@ -29,19 +45,214 @@ export const COLLECTIONS = {
 } as const;
 
 export const PROTOCOLS_DOC_ID = 'protocolos_medicos_personalizados';
+export const AUTH_BOOTSTRAP_DOC_ID = 'auth_bootstrap';
 
 let appInstance: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
 
-export function getDb(): Firestore | null {
-  if (dbInstance) return dbInstance;
+function ensureApp(): FirebaseApp | null {
+  if (appInstance) return appInstance;
   try {
-    appInstance = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-    dbInstance = getFirestore(appInstance);
-    return dbInstance;
+    appInstance = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
+    return appInstance;
   } catch (err) {
     console.error('Firebase init failed:', err);
     return null;
+  }
+}
+
+export function getDb(): Firestore | null {
+  if (dbInstance) return dbInstance;
+  const app = ensureApp();
+  if (!app) return null;
+  try {
+    dbInstance = getFirestore(app);
+    return dbInstance;
+  } catch (err) {
+    console.error('Firestore init failed:', err);
+    return null;
+  }
+}
+
+export function getFirebaseAuth(): Auth | null {
+  if (authInstance) return authInstance;
+  const app = ensureApp();
+  if (!app) return null;
+  try {
+    authInstance = getAuth(app);
+    return authInstance;
+  } catch (err) {
+    console.error('Firebase Auth init failed:', err);
+    return null;
+  }
+}
+
+export function formatAuthError(err: unknown): string {
+  const e = err as { code?: string; message?: string };
+  const code = e?.code || '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Correo o contraseña incorrectos.';
+    case 'auth/invalid-email':
+      return 'Ingresa un correo electrónico válido.';
+    case 'auth/email-already-in-use':
+      return 'Ese correo ya está registrado en Firebase Authentication.';
+    case 'auth/weak-password':
+      return 'La contraseña debe tener al menos 6 caracteres.';
+    case 'auth/too-many-requests':
+      return 'Demasiados intentos fallidos. Espera unos minutos o restablece tu contraseña.';
+    case 'auth/popup-closed-by-user':
+      return 'Se cerró la ventana de inicio de sesión con Google.';
+    case 'auth/operation-not-allowed':
+      return 'Activa este método de inicio de sesión en Firebase Console → Authentication → Sign-in method.';
+    case 'auth/unauthorized-domain':
+      return `Autoriza el dominio "${typeof window !== 'undefined' ? window.location.hostname : ''}" en Firebase Console → Authentication → Settings → Authorized domains.`;
+    case 'auth/requires-recent-login':
+      return 'Por seguridad, vuelve a ingresar tu contraseña actual para confirmar el cambio.';
+    default:
+      return e?.message || 'Error de autenticación con Firebase.';
+  }
+}
+
+export function subscribeAuthState(
+  callback: (user: FirebaseUser | null) => void
+): Unsubscribe | null {
+  const auth = getFirebaseAuth();
+  if (!auth) return null;
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithEmail(
+  email: string,
+  password: string
+): Promise<{ user?: FirebaseUser; error?: string }> {
+  const auth = getFirebaseAuth();
+  if (!auth) return { error: 'Firebase Auth no inicializado.' };
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return { user: cred.user };
+  } catch (err) {
+    return { error: formatAuthError(err) };
+  }
+}
+
+export async function registerAuthAccount(
+  email: string,
+  password: string
+): Promise<{ user?: FirebaseUser; error?: string }> {
+  const auth = getFirebaseAuth();
+  if (!auth) return { error: 'Firebase Auth no inicializado.' };
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    return { user: cred.user };
+  } catch (err) {
+    return { error: formatAuthError(err) };
+  }
+}
+
+export async function signInWithGoogle(): Promise<{
+  user?: FirebaseUser;
+  error?: string;
+}> {
+  const auth = getFirebaseAuth();
+  if (!auth) return { error: 'Firebase Auth no inicializado.' };
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
+    return { user: cred.user };
+  } catch (err) {
+    return { error: formatAuthError(err) };
+  }
+}
+
+export async function createUserAccountAsAdmin(
+  email: string,
+  password: string
+): Promise<{ uid?: string; error?: string }> {
+  try {
+    const secondaryName = 'admin-user-provisioner';
+    const secondaryApp =
+      getApps().find((a) => a.name === secondaryName) ||
+      initializeApp(firebaseConfig, secondaryName);
+    const secondaryAuth = getAuth(secondaryApp);
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      email.trim(),
+      password
+    );
+    const uid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return { uid };
+  } catch (err) {
+    return { error: formatAuthError(err) };
+  }
+}
+
+export async function sendResetPassword(
+  email: string
+): Promise<{ ok: boolean; error?: string }> {
+  const auth = getFirebaseAuth();
+  if (!auth) return { ok: false, error: 'Firebase Auth no inicializado.' };
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) };
+  }
+}
+
+export async function updateOwnAuthPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean; error?: string }> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user || !user.email) {
+    return { ok: false, error: 'No hay una sesión activa con correo y contraseña.' };
+  }
+  try {
+    const cred = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, cred);
+    await updatePassword(user, newPassword);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) };
+  }
+}
+
+export async function logoutFirebase(): Promise<void> {
+  const auth = getFirebaseAuth();
+  if (!auth) return;
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.warn('Sign out warning:', err);
+  }
+}
+
+export async function getDocFromCloud<T>(
+  colName: string,
+  docId: string
+): Promise<{ exists: boolean; data: T | null; error?: string }> {
+  const db = getDb();
+  if (!db) return { exists: false, data: null, error: 'Sin conexión' };
+  try {
+    const snap = await getDoc(doc(db, colName, docId));
+    return {
+      exists: snap.exists(),
+      data: snap.exists() ? ({ id: snap.id, ...snap.data() } as T) : null,
+    };
+  } catch (err: unknown) {
+    const e = err as { code?: string; message?: string };
+    return {
+      exists: false,
+      data: null,
+      error: e.code || e.message || 'Error al consultar',
+    };
   }
 }
 
@@ -76,13 +287,19 @@ export async function saveDocToCloud(
   }
 }
 
-export async function deleteDocFromCloud(colName: string, docId: string): Promise<void> {
+export async function deleteDocFromCloud(
+  colName: string,
+  docId: string
+): Promise<{ ok: boolean; error?: string }> {
   const db = getDb();
-  if (!db) return;
+  if (!db) return { ok: false, error: 'Sin conexión a Firestore' };
   try {
     await deleteDoc(doc(db, colName, docId));
-  } catch (err) {
+    return { ok: true };
+  } catch (err: unknown) {
+    const e = err as { code?: string; message?: string };
     console.warn('Cloud delete warning:', err);
+    return { ok: false, error: e.code || e.message || 'Error al eliminar' };
   }
 }
 

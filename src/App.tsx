@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -23,12 +23,14 @@ import {
 } from 'lucide-react';
 import {
   BASE_PROTOCOLS,
-  INITIAL_ADMIN_USER,
+  PRIMARY_OWNER_EMAIL,
+  ROLE_LABELS,
   type AppTab,
   type CertificateRecord,
   type ProtocolTemplates,
   type ToastItem,
   type UserAccount,
+  type UserRole,
   type WorkerProfile,
 } from './types/sso';
 import { LoginScreen } from './components/LoginScreen';
@@ -86,6 +88,7 @@ const COLLECTIONS = {
 
 const PROTOCOLS_DOC_ID = 'protocolos_medicos_personalizados';
 const NAV_LABELS_DOC_ID = 'etiquetas_menu_sso';
+const AUTH_BOOTSTRAP_DOC_ID = 'auth_bootstrap';
 
 function ViewLoader() {
   return (
@@ -99,8 +102,6 @@ const STORAGE_KEYS = {
   RECORDS: 'pecs_sso_modular_v1',
   WORKERS: 'pecs_trabajadores_dir_v1',
   PROTOCOLS: 'pecs_protocolos_medicos_v1',
-  USERS: 'pecs_usuarios_autorizados_v2',
-  SESSION: 'pecs_sesion_activa_v2',
   THEME: 'pecs_theme_mode_v1',
   NAV_LABELS: 'pecs_nav_labels_v1',
   SIDEBAR_HIDDEN: 'pecs_sidebar_hidden_v1',
@@ -199,23 +200,12 @@ export default function App() {
     []
   );
 
-  // Auth & Users
-  const [users, setUsers] = useState<UserAccount[]>(() => {
-    const saved = safeReadJson<UserAccount[]>(STORAGE_KEYS.USERS, []);
-    if (Array.isArray(saved) && saved.length > 0) {
-      if (!saved.some((u) => u.username === INITIAL_ADMIN_USER.username)) {
-        return [{ ...INITIAL_ADMIN_USER }, ...saved];
-      }
-      return saved;
-    }
-    return [{ ...INITIAL_ADMIN_USER }];
-  });
-
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
-    const saved = safeReadJson<UserAccount | null>(STORAGE_KEYS.SESSION, null);
-    if (saved && saved.username) return saved;
-    return null;
-  });
+  // Auth & Users (managed securely via Firebase Authentication)
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const pendingBootstrapNameRef = useRef<string>('');
 
   // Domain Data States
   const [records, setRecords] = useState<CertificateRecord[]>(() =>
@@ -285,10 +275,15 @@ export default function App() {
     null
   );
 
-  // Persist local copies
+  // Scrub any legacy plaintext credential storage from earlier versions
   useEffect(() => {
-    safeWriteJson(STORAGE_KEYS.USERS, users);
-  }, [users]);
+    try {
+      localStorage.removeItem('pecs_usuarios_autorizados_v2');
+      localStorage.removeItem('pecs_sesion_activa_v2');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     safeWriteJson(STORAGE_KEYS.RECORDS, records);
@@ -317,12 +312,137 @@ export default function App() {
     }
   }, [sidebarHidden]);
 
-  // Real-time Firebase Firestore subscriptions (deferred after first paint so login opens instantly)
+  // Firebase Authentication state observer
   useEffect(() => {
+    let cancelled = false;
+    let unsubAuth: (() => void) | null = null;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const fb = await import('./services/firebase');
+        if (cancelled) return;
+
+        unsubAuth = fb.subscribeAuthState(async (fbUser) => {
+          if (cancelled) return;
+
+          if (!fbUser) {
+            setCurrentUser(null);
+            setUsers([]);
+            setCloudStatus({ online: false, label: 'Sesión requerida' });
+            setAuthReady(true);
+            return;
+          }
+
+          setAuthError(null);
+          const profileRes = await fb.getDocFromCloud<UserAccount>(
+            COLLECTIONS.USERS,
+            fbUser.uid
+          );
+
+          if (cancelled) return;
+
+          if (profileRes.exists && profileRes.data) {
+            const profile = profileRes.data;
+            if (profile.active === false) {
+              setAuthError('Tu cuenta fue desactivada por el Administrador.');
+              await fb.logoutFirebase();
+              setAuthReady(true);
+              return;
+            }
+            setCurrentUser({
+              ...profile,
+              uid: fbUser.uid,
+              email: profile.email || fbUser.email || '',
+            });
+            setAuthReady(true);
+            return;
+          }
+
+          // First-time Admin bootstrap or verified project owner claim
+          const bootstrapRes = await fb.getDocFromCloud<{ claimedByUid?: string }>(
+            COLLECTIONS.CONFIG,
+            AUTH_BOOTSTRAP_DOC_ID
+          );
+          const emailLower = (fbUser.email || '').trim().toLowerCase();
+          const isVerifiedOwner =
+            emailLower === PRIMARY_OWNER_EMAIL && fbUser.emailVerified;
+          const canClaimFirstAdmin =
+            (!bootstrapRes.exists && !bootstrapRes.error) || isVerifiedOwner;
+
+          if (canClaimFirstAdmin) {
+            const now = new Date().toISOString();
+            const chosenName =
+              pendingBootstrapNameRef.current.trim() ||
+              fbUser.displayName ||
+              'Administrador Sistema SSO';
+            pendingBootstrapNameRef.current = '';
+
+            const adminProfile: UserAccount = {
+              uid: fbUser.uid,
+              email: emailLower,
+              username: (emailLower.split('@')[0] || 'admin.pecs').slice(0, 40),
+              fullName: chosenName,
+              role: 'admin',
+              roleLabel: ROLE_LABELS.admin,
+              isPrimaryAdmin: true,
+              active: true,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+            const savedUser = await fb.saveDocToCloud(
+              COLLECTIONS.USERS,
+              fbUser.uid,
+              adminProfile as unknown as Record<string, unknown>
+            );
+
+            if (savedUser.ok) {
+              if (!bootstrapRes.exists) {
+                await fb.saveDocToCloud(
+                  COLLECTIONS.CONFIG,
+                  AUTH_BOOTSTRAP_DOC_ID,
+                  {
+                    claimedByUid: fbUser.uid,
+                    claimedAt: now,
+                  }
+                );
+              }
+              setCurrentUser(adminProfile);
+              notify(`Bienvenido, ${adminProfile.fullName}`, 'success');
+              setAuthReady(true);
+              return;
+            }
+          }
+
+          pendingBootstrapNameRef.current = '';
+          setAuthError(
+            `La cuenta ${fbUser.email || ''} no está registrada en el sistema. Solicita al Administrador que te dé acceso.`
+          );
+          await fb.logoutFirebase();
+          setAuthReady(true);
+        });
+      } catch {
+        if (!cancelled) {
+          setAuthError('No se pudo inicializar Firebase Authentication.');
+          setAuthReady(true);
+        }
+      }
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (unsubAuth) unsubAuth();
+    };
+  }, [notify]);
+
+  // Real-time Firebase Firestore subscriptions (only when authenticated)
+  useEffect(() => {
+    if (!currentUser) return;
     let cancelled = false;
     const unsubs: Array<(() => void) | null> = [];
 
-    const timer = window.setTimeout(async () => {
+    const startSync = async () => {
       try {
         const fb = await import('./services/firebase');
         if (cancelled) return;
@@ -363,25 +483,6 @@ export default function App() {
               });
             }
           ),
-          fb.subscribeCollection<UserAccount>(
-            COLLECTIONS.USERS,
-            (cloudUsers) => {
-              if (!cloudUsers.length) return;
-              setUsers((prev) => {
-                const merged = [...prev];
-                cloudUsers.forEach((cu) => {
-                  if (!cu.username) return;
-                  const idx = merged.findIndex(
-                    (x) =>
-                      x.username.toLowerCase() === cu.username.toLowerCase()
-                  );
-                  if (idx >= 0) merged[idx] = { ...merged[idx], ...cu };
-                  else merged.push(cu);
-                });
-                return merged;
-              });
-            }
-          ),
           fb.subscribeDoc<Partial<ProtocolTemplates>>(
             COLLECTIONS.CONFIG,
             PROTOCOLS_DOC_ID,
@@ -417,21 +518,33 @@ export default function App() {
             }
           )
         );
+
+        if (currentUser.role === 'admin') {
+          unsubs.push(
+            fb.subscribeCollection<UserAccount>(
+              COLLECTIONS.USERS,
+              (cloudUsers) => {
+                setUsers(cloudUsers);
+              }
+            )
+          );
+        }
       } catch {
         if (!cancelled) {
           setCloudStatus({ online: false, label: 'Modo Local' });
         }
       }
-    }, 150);
+    };
+
+    void startSync();
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
       unsubs.forEach((fn) => {
         if (fn) fn();
       });
     };
-  }, []);
+  }, [currentUser]);
 
   const handleVerifyCloud = async () => {
     const fb = await import('./services/firebase');
@@ -446,130 +559,219 @@ export default function App() {
   };
 
   // Auth handlers
-  const handleLogin = (rawUser: string, rawPass: string): string | null => {
-    const uClean = rawUser.trim().toLowerCase();
-    const pClean = rawPass.trim();
+  const handleSignInEmail = async (
+    email: string,
+    password: string
+  ): Promise<string | null> => {
+    setAuthError(null);
+    const fb = await import('./services/firebase');
+    const res = await fb.signInWithEmail(email, password);
+    return res.error || null;
+  };
 
-    let found = users.find(
-      (u) =>
-        u.username.trim().toLowerCase() === uClean &&
-        u.password.trim() === pClean
-    );
-
-    if (
-      !found &&
-      uClean === INITIAL_ADMIN_USER.username &&
-      pClean === INITIAL_ADMIN_USER.password
-    ) {
-      found = { ...INITIAL_ADMIN_USER };
-      if (!users.some((u) => u.username === found!.username)) {
-        setUsers((prev) => [found!, ...prev]);
-      }
+  const handleRegisterFirstAdmin = async (
+    fullName: string,
+    email: string,
+    password: string
+  ): Promise<string | null> => {
+    setAuthError(null);
+    pendingBootstrapNameRef.current = fullName.trim();
+    const fb = await import('./services/firebase');
+    const res = await fb.registerAuthAccount(email, password);
+    if (res.error) {
+      pendingBootstrapNameRef.current = '';
+      return res.error;
     }
-
-    if (!found) {
-      return 'Usuario o contraseña incorrectos. Verifica tus credenciales (Usuario inicial: admin.pecs).';
-    }
-
-    setCurrentUser(found);
-    safeWriteJson(STORAGE_KEYS.SESSION, found);
-    notify(`Bienvenido, ${found.fullName}`, 'success');
     return null;
   };
 
-  const handleLogout = () => {
+  const handleSignInGoogle = async (): Promise<string | null> => {
+    setAuthError(null);
+    const fb = await import('./services/firebase');
+    const res = await fb.signInWithGoogle();
+    return res.error || null;
+  };
+
+  const handleResetPassword = async (email: string) => {
+    const fb = await import('./services/firebase');
+    return fb.sendResetPassword(email);
+  };
+
+  const handleLogout = async () => {
+    const fb = await import('./services/firebase');
+    await fb.logoutFirebase();
     setCurrentUser(null);
-    try {
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
-    } catch {
-      // ignore
-    }
+    setUsers([]);
     setActiveTab('dashboard');
   };
 
-  const handleSaveUserEdit = async (
-    username: string,
+  const handleSaveProfileEdit = async (
+    uid: string,
     fullName: string,
-    newPassword: string
+    nextRole: UserRole
   ) => {
     if (fullName.length < 2) {
       notify('Ingresa un nombre válido para el usuario.', 'error');
       return;
     }
-    if (newPassword.length < 4) {
-      notify('La contraseña debe tener al menos 4 caracteres.', 'error');
+
+    const fb = await import('./services/firebase');
+    const now = new Date().toISOString();
+    const isSelf = currentUser?.uid === uid;
+    const isAdminUser = currentUser?.role === 'admin';
+    const target =
+      users.find((u) => (u.id || u.uid || u.username) === uid || u.uid === uid) ||
+      (isSelf ? currentUser : null);
+    if (!target) return;
+
+    const docId = target.id || target.uid || uid;
+    const finalRole =
+      isAdminUser && docId !== currentUser?.uid ? nextRole : target.role;
+    const updatedTarget: UserAccount = {
+      ...target,
+      uid: target.uid || docId,
+      fullName,
+      role: finalRole,
+      roleLabel: ROLE_LABELS[finalRole] || target.roleLabel,
+      updatedAt: now,
+    };
+
+    const res = await fb.saveDocToCloud(
+      COLLECTIONS.USERS,
+      docId,
+      updatedTarget as unknown as Record<string, unknown>
+    );
+    if (!res.ok) {
+      notify(`No se pudo guardar en Firestore: ${res.error}`, 'error');
       return;
     }
 
-    let updatedTarget: UserAccount | null = null;
     setUsers((prev) =>
-      prev.map((u) => {
-        if (u.username === username) {
-          updatedTarget = { ...u, fullName, password: newPassword };
-          return updatedTarget;
-        }
-        return u;
-      })
+      prev.map((u) => ((u.id || u.uid || u.username) === docId ? updatedTarget : u))
     );
-
-    if (currentUser && currentUser.username === username) {
-      const nextSession = { ...currentUser, fullName, password: newPassword };
-      setCurrentUser(nextSession);
-      safeWriteJson(STORAGE_KEYS.SESSION, nextSession);
-    }
-
-    if (updatedTarget) {
-      const fb = await import('./services/firebase');
-      await fb.saveDocToCloud(
-        COLLECTIONS.USERS,
-        username,
-        updatedTarget as unknown as Record<string, unknown>
-      );
+    if (isSelf) {
+      setCurrentUser(updatedTarget);
     }
 
     setEditingUserModal(null);
-    notify(`Datos actualizados para "${username}".`, 'success');
+    notify(`Datos actualizados para "${fullName}".`, 'success');
   };
 
-  const handleRegisterNewUser = async (
-    newUser: UserAccount
-  ): Promise<boolean> => {
+  const handleChangeOwnPassword = async (
+    currentPassword: string,
+    newPassword: string
+  ) => {
+    const fb = await import('./services/firebase');
+    const res = await fb.updateOwnAuthPassword(currentPassword, newPassword);
+    if (res.ok) {
+      notify('Contraseña actualizada en Firebase Authentication.', 'success');
+    }
+    return res;
+  };
+
+  const handleSendUserPasswordReset = async (email: string) => {
+    const fb = await import('./services/firebase');
+    const res = await fb.sendResetPassword(email);
+    if (res.ok) {
+      notify(
+        `Enlace para cambiar contraseña enviado a ${email}.`,
+        'success'
+      );
+    } else {
+      notify(res.error || 'No se pudo enviar el enlace.', 'error');
+    }
+  };
+
+  const handleRegisterNewUser = async (payload: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }): Promise<boolean> => {
     if (currentUser?.role !== 'admin') return false;
-    if (
-      users.some(
-        (u) => u.username.toLowerCase() === newUser.username.toLowerCase()
-      )
-    ) {
-      notify('Ese nombre de usuario ya existe.', 'error');
+    const cleanEmail = payload.email.trim().toLowerCase();
+    if (users.some((u) => (u.email || '').toLowerCase() === cleanEmail)) {
+      notify('Ya existe un usuario registrado con ese correo.', 'error');
       return false;
     }
-    setUsers((prev) => [...prev, newUser]);
+
     const fb = await import('./services/firebase');
-    await fb.saveDocToCloud(
+    const authRes = await fb.createUserAccountAsAdmin(
+      cleanEmail,
+      payload.password
+    );
+    if (!authRes.uid) {
+      notify(
+        authRes.error || 'No se pudo crear la cuenta en Firebase Auth.',
+        'error'
+      );
+      return false;
+    }
+
+    const now = new Date().toISOString();
+    const newUser: UserAccount = {
+      uid: authRes.uid,
+      email: cleanEmail,
+      username: (cleanEmail.split('@')[0] || 'usuario').slice(0, 40),
+      fullName: payload.fullName.trim(),
+      role: payload.role,
+      roleLabel: ROLE_LABELS[payload.role] || 'Usuario',
+      isPrimaryAdmin: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const saveRes = await fb.saveDocToCloud(
       COLLECTIONS.USERS,
-      newUser.username,
+      authRes.uid,
       newUser as unknown as Record<string, unknown>
     );
-    notify(`Usuario "${newUser.username}" registrado correctamente.`, 'success');
+    if (!saveRes.ok) {
+      notify(
+        `Cuenta creada en Auth, pero falló Firestore: ${saveRes.error}`,
+        'error'
+      );
+      return false;
+    }
+
+    setUsers((prev) => [...prev, newUser]);
+    notify(
+      `Usuario "${newUser.fullName}" creado con contraseña cifrada en Firebase.`,
+      'success'
+    );
     return true;
   };
 
-  const handleDeleteUser = async (username: string) => {
+  const handleDeleteUser = async (docId: string, label: string) => {
     if (currentUser?.role !== 'admin') return;
-    if (username === INITIAL_ADMIN_USER.username) {
-      notify('No se puede eliminar el Administrador principal.', 'error');
+    if (!docId) {
+      notify('No se encontró el identificador del usuario.', 'error');
+      return;
+    }
+    if (docId === currentUser.uid) {
+      notify('No puedes eliminar tu propia sesión activa.', 'error');
       return;
     }
     requestConfirm(
-      'Eliminar usuario',
-      `¿Eliminar al usuario "${username}" del sistema?`,
+      'Revocar acceso de usuario',
+      `¿Eliminar el acceso de "${label}" al Sistema Documental?`,
       async () => {
-        setUsers((prev) => prev.filter((u) => u.username !== username));
         const fb = await import('./services/firebase');
-        await fb.deleteDocFromCloud(COLLECTIONS.USERS, username);
-        notify('Usuario eliminado.', 'info');
+        const res = await fb.deleteDocFromCloud(COLLECTIONS.USERS, docId);
+        if (!res.ok) {
+          notify(
+            `No se pudo eliminar de Firestore (${res.error}). Verifica que hayas publicado las últimas reglas.`,
+            'error'
+          );
+          return;
+        }
+        setUsers((prev) =>
+          prev.filter((u) => (u.id || u.uid || u.username) !== docId && u.uid !== docId)
+        );
+        notify('Usuario eliminado y acceso revocado.', 'info');
       },
-      'Eliminar'
+      'Eliminar Usuario'
     );
   };
 
@@ -863,7 +1065,14 @@ export default function App() {
   if (!currentUser) {
     return (
       <>
-        <LoginScreen onLogin={handleLogin} />
+        <LoginScreen
+          isLoadingSession={!authReady}
+          externalError={authError}
+          onSignInEmail={handleSignInEmail}
+          onRegisterFirstAdmin={handleRegisterFirstAdmin}
+          onSignInGoogle={handleSignInGoogle}
+          onResetPassword={handleResetPassword}
+        />
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) =>
@@ -1285,8 +1494,10 @@ export default function App() {
             {activeTab === 'users' && isAdmin && (
               <UsersManagementView
                 users={users}
+                currentUserUid={currentUser.uid}
                 onRegisterUser={handleRegisterNewUser}
                 onOpenEditUser={(u) => setEditingUserModal(u)}
+                onSendPasswordReset={handleSendUserPasswordReset}
                 onDeleteUser={handleDeleteUser}
               />
             )}
@@ -1309,8 +1520,12 @@ export default function App() {
         {editingUserModal && (
           <PasswordModal
             user={editingUserModal}
+            isSelf={editingUserModal.uid === currentUser.uid}
+            canManageRoles={isAdmin}
             onClose={() => setEditingUserModal(null)}
-            onSave={handleSaveUserEdit}
+            onSaveProfile={handleSaveProfileEdit}
+            onChangeOwnPassword={handleChangeOwnPassword}
+            onSendPasswordReset={handleSendUserPasswordReset}
           />
         )}
 

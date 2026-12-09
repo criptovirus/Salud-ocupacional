@@ -1,21 +1,26 @@
 export type UserRole = 'admin' | 'sso' | 'medico' | 'supervisor';
 
 export interface UserAccount {
+  id?: string;
+  uid: string;
+  email: string;
   username: string;
-  password: string;
   fullName: string;
   role: UserRole;
   roleLabel: string;
   isPrimaryAdmin?: boolean;
+  active?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-export const INITIAL_ADMIN_USER: UserAccount = {
-  username: 'admin.pecs',
-  password: 'PecsAdmin2026',
-  fullName: 'Administrador Sistema SSO',
-  roleLabel: 'Administrador General',
-  role: 'admin',
-  isPrimaryAdmin: true,
+export const PRIMARY_OWNER_EMAIL = 'jefersoncatota@gmail.com';
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  sso: 'Evaluador SSO',
+  medico: 'Médico Ocupacional',
+  supervisor: 'Solo Consulta',
+  admin: 'Administrador General',
 };
 
 export type AppTab =
