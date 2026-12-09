@@ -34,6 +34,7 @@ import {
   type WorkerProfile,
 } from './types/sso';
 import { LoginScreen } from './components/LoginScreen';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
 
 const SsoDashboard = lazy(() =>
@@ -1073,6 +1074,7 @@ export default function App() {
           onSignInGoogle={handleSignInGoogle}
           onResetPassword={handleResetPassword}
         />
+        <OfflineIndicator />
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) =>
@@ -1340,6 +1342,7 @@ export default function App() {
             <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
               {records.length} cert. · {workers.length} trab.
             </span>
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setIsDark((prev) => !prev)}
@@ -1546,6 +1549,8 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <OfflineIndicator />
 
       <ToastContainer
         toasts={toasts}
