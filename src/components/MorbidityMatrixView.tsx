@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Copy, FileSpreadsheet, FileText, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, FileSpreadsheet, FileText, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import {
   calculateAgeFromBirthDate,
   EXCEL_COLUMNS,
@@ -190,7 +190,18 @@ export function MorbidityMatrixView({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showAutocomplete, setShowAutocomplete] = useState(false);
+  const [openSections, setOpenSections] = useState({
+    area: true,
+    inmunizacion: true,
+    motivo: true,
+    diagnostico: true,
+    patologia: true,
+  });
   const nombresRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const activeMonthKey = `${activeYear}-${activeMonth}`;
   const activeMonthName = getMonthName(activeMonth);
@@ -977,28 +988,52 @@ export function MorbidityMatrixView({
     );
   };
 
-  const renderFlagGrid = (
+  const areaOptions = useMemo(
+    () => EXCEL_COLUMNS.filter((c) => c.group === 'area'),
+    []
+  );
+  const inmunizacionOptions = useMemo(
+    () => EXCEL_COLUMNS.filter((c) => c.group === 'inmunizacion'),
+    []
+  );
+  const motivoOptions = useMemo(
+    () => EXCEL_COLUMNS.filter((c) => c.group === 'motivo'),
+    []
+  );
+  const patologiaOptions = useMemo(
+    () => EXCEL_COLUMNS.filter((c) => c.group === 'patologia'),
+    []
+  );
+
+  const getSelectedGroupIndices = (
     groupName: 'area' | 'inmunizacion' | 'motivo' | 'patologia'
   ) =>
-    EXCEL_COLUMNS.filter((c) => c.group === groupName).map((item) => (
-      <label
-        key={item.idx}
-        className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 hover:border-blue-400 dark:hover:border-blue-500 transition cursor-pointer select-none"
-      >
-        <input
-          type="checkbox"
-          checked={checkedFlags.has(item.idx)}
-          onChange={() => toggleFlag(item.idx)}
-          className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 shrink-0"
-        />
-        <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight">
-          <strong className="font-mono text-blue-600 dark:text-blue-400">
-            {item.col}
-          </strong>{' '}
-          · {item.label}
-        </span>
-      </label>
-    ));
+    EXCEL_COLUMNS.filter(
+      (c) => c.group === groupName && checkedFlags.has(c.idx)
+    );
+
+  const setSingleGroupSelection = (
+    groupName: 'area' | 'inmunizacion' | 'motivo' | 'patologia',
+    rawIdx: string
+  ) => {
+    const indicesToRemove = EXCEL_COLUMNS.filter(
+      (c) => c.group === groupName
+    ).map((c) => c.idx);
+    setCheckedFlags((prev) => {
+      const next = new Set(prev);
+      indicesToRemove.forEach((i) => next.delete(i));
+      if (rawIdx !== '') {
+        next.add(Number(rawIdx));
+      }
+      return next;
+    });
+  };
+
+  const addGroupFlag = (rawIdx: string) => {
+    if (rawIdx === '') return;
+    const idx = Number(rawIdx);
+    setCheckedFlags((prev) => new Set(prev).add(idx));
+  };
 
   return (
     <div className="space-y-6">
@@ -1444,259 +1479,520 @@ export function MorbidityMatrixView({
           </div>
 
           {/* Card 2: Área de Trabajo (C-N) */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  2. Área de Trabajo
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Columnas C a N · Marca con <code className="font-mono">1</code> el área que aplique
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => clearFlagGroup('area')}
-                className="text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
-              >
-                Limpiar área
-              </button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
-              {renderFlagGrid('area')}
-            </div>
-          </div>
+          {(() => {
+            const selectedAreas = getSelectedGroupIndices('area');
+            const selectedAreaValue =
+              selectedAreas.length > 0 ? String(selectedAreas[0].idx) : '';
+            return (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('area')}
+                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      2. Área de Trabajo
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      Columnas C a N ·{' '}
+                      {selectedAreas.length > 0
+                        ? selectedAreas.map((a) => `${a.col} · ${a.label}`).join(', ')
+                        : 'Selecciona el área en el menú desplegable'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {selectedAreas.length > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold">
+                        {selectedAreas[0].label}
+                      </span>
+                    )}
+                    {openSections.area ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                    )}
+                  </div>
+                </button>
 
-          {/* Card 3: Inmunización (W-Z) & Motivo de Atención (AA-AH) */}
+                {openSections.area && (
+                  <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                      <div className="flex-1">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          C–N · Seleccionar Área de Trabajo
+                        </label>
+                        <select
+                          value={selectedAreaValue}
+                          onChange={(e) =>
+                            setSingleGroupSelection('area', e.target.value)
+                          }
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                        >
+                          <option value="">— Seleccionar área de trabajo —</option>
+                          {areaOptions.map((item) => (
+                            <option key={item.idx} value={item.idx}>
+                              {item.col} · {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {selectedAreas.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => clearFlagGroup('area')}
+                          className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
+                        >
+                          Limpiar área
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Card 3 & 4: Inmunización (W-Z) & Motivo de Atención (AA-AH) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    3. Inmunización
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Columnas W a Z · Marca con <code className="font-mono">1</code>
-                  </p>
+            {(() => {
+              const selectedInm = getSelectedGroupIndices('inmunizacion');
+              return (
+                <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('inmunizacion')}
+                    className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        3. Inmunización
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        Columnas W a Z ·{' '}
+                        {selectedInm.length > 0
+                          ? selectedInm.map((i) => i.label).join(', ')
+                          : 'Opcional'}
+                      </p>
+                    </div>
+                    {openSections.inmunizacion ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                    )}
+                  </button>
+
+                  {openSections.inmunizacion && (
+                    <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          W–Z · Seleccionar Vacuna / Inmunización
+                        </label>
+                        <select
+                          value={selectedInm.length === 1 ? String(selectedInm[0].idx) : ''}
+                          onChange={(e) => {
+                            if (selectedInm.length <= 1) {
+                              setSingleGroupSelection('inmunizacion', e.target.value);
+                            } else {
+                              addGroupFlag(e.target.value);
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                        >
+                          <option value="">
+                            {selectedInm.length > 1
+                              ? '+ Agregar otra vacuna...'
+                              : '— Ninguna / No aplica —'}
+                          </option>
+                          {inmunizacionOptions.map((item) => (
+                            <option key={item.idx} value={item.idx}>
+                              {item.col} · {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {selectedInm.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedInm.map((item) => (
+                              <span
+                                key={item.idx}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-800 dark:text-blue-200"
+                              >
+                                <span>
+                                  {item.col} · {item.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleFlag(item.idx)}
+                                  className="hover:text-rose-600 cursor-pointer"
+                                  aria-label={`Quitar ${item.label}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          {selectedInm.length === 1 && (
+                            <select
+                              value=""
+                              onChange={(e) => addGroupFlag(e.target.value)}
+                              className="text-xs font-semibold text-blue-600 dark:text-blue-400 bg-transparent cursor-pointer focus:outline-none"
+                              aria-label="Agregar otra vacuna"
+                            >
+                              <option value="">+ Agregar otra vacuna</option>
+                              {inmunizacionOptions
+                                .filter((o) => !checkedFlags.has(o.idx))
+                                .map((item) => (
+                                  <option key={item.idx} value={item.idx}>
+                                    {item.col} · {item.label}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+              );
+            })()}
+
+            {(() => {
+              const selectedMotivos = getSelectedGroupIndices('motivo');
+              const selectedMotivoVal =
+                selectedMotivos.length > 0 ? String(selectedMotivos[0].idx) : '';
+              return (
+                <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('motivo')}
+                    className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        4. Motivo de Atención
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        Columnas AA a AH ·{' '}
+                        {selectedMotivos.length > 0
+                          ? selectedMotivos.map((m) => `${m.col} · ${m.label}`).join(', ')
+                          : 'Selecciona el motivo'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedMotivos.length > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
+                          {selectedMotivos[0].label}
+                        </span>
+                      )}
+                      {openSections.motivo ? (
+                        <ChevronUp className="w-4 h-4 text-slate-500" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-500" />
+                      )}
+                    </div>
+                  </button>
+
+                  {openSections.motivo && (
+                    <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                        <div className="flex-1">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                            AA–AH · Seleccionar Motivo de Atención
+                          </label>
+                          <select
+                            value={selectedMotivoVal}
+                            onChange={(e) =>
+                              setSingleGroupSelection('motivo', e.target.value)
+                            }
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                          >
+                            <option value="">— Seleccionar motivo de atención —</option>
+                            {motivoOptions.map((item) => (
+                              <option key={item.idx} value={item.idx}>
+                                {item.col} · {item.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {selectedMotivos.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => clearFlagGroup('motivo')}
+                            className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
+                          >
+                            Limpiar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Card 5: CIE 10, Enfermedad, Accidente y Medicación */}
+          {(() => {
+            const diseaseValue = enfComun ? 'AJ' : enfOcup ? 'AK' : '';
+            const accidentValue = accTrabajo ? 'AM' : incPrimeros ? 'AN' : '';
+            return (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => clearFlagGroup('inmunizacion')}
-                  className="text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
+                  onClick={() => toggleSection('diagnostico')}
+                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
                 >
-                  Limpiar
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      5. Diagnóstico CIE-10, Enfermedad, Accidente y Medicación
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      Columnas AI (CIE-10), AJ–AL (Enfermedad), AM–AO (Accidente/Incidente) y AP (Medicación)
+                    </p>
+                  </div>
+                  {openSections.diagnostico ? (
+                    <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                  )}
                 </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {renderFlagGrid('inmunizacion')}
-              </div>
-            </div>
 
-            <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    4. Motivo de Atención
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Columnas AA a AH · Marca con <code className="font-mono">1</code>
-                  </p>
-                </div>
+                {openSections.diagnostico && (
+                  <div className="px-5 sm:px-6 pb-5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-5">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          AI · IMPRESIÓN DIAGNÓSTICA CIE 10
+                        </label>
+                        <input
+                          type="text"
+                          value={cie10}
+                          onChange={(e) => setCie10(e.target.value)}
+                          placeholder="Ej. J00 - Rinofaringitis aguda / M54.5 - Lumbago no especificado"
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          AP · MEDICACIÓN RECETADA - ENTREGADA
+                        </label>
+                        <input
+                          type="text"
+                          value={medicacion}
+                          onChange={(e) => setMedicacion(e.target.value)}
+                          placeholder="Ej. Paracetamol 500 mg VO c/8h x 3 días, Loratadina 10 mg..."
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+                            AJ–AK · TIPO DE ENFERMEDAD
+                          </label>
+                          <select
+                            value={diseaseValue}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEnfComun(val === 'AJ');
+                              setEnfOcup(val === 'AK');
+                            }}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                          >
+                            <option value="">— No aplica / Sin enfermedad —</option>
+                            <option value="AJ">AJ · ENFER. COMÚN (casa)</option>
+                            <option value="AK">AK · ENFER. OCUPACIONAL</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            AL · DÍAS DE REPOSO - JORNADAS PERDIDAS (Enfermedad)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={reposoEnf}
+                            onChange={(e) => setReposoEnf(e.target.value)}
+                            placeholder="Vacío o número de días (ej. 2)"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+                            AM–AN · ACCIDENTE / INCIDENTE
+                          </label>
+                          <select
+                            value={accidentValue}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setAccTrabajo(val === 'AM');
+                              setIncPrimeros(val === 'AN');
+                            }}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                          >
+                            <option value="">— No aplica / Sin evento —</option>
+                            <option value="AM">AM · ACCIDENTE DE TRABAJO</option>
+                            <option value="AN">AN · INCIDENTE - PRIMEROS AUXILIOS</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            AO · DÍAS DE REPOSO - JORNADAS PERDIDAS (Accidente)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={reposoAcc}
+                            onChange={(e) => setReposoAcc(e.target.value)}
+                            placeholder="Vacío o número de días (ej. 0)"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Card 6: Patologías (AQ-BG) */}
+          {(() => {
+            const selectedPat = getSelectedGroupIndices('patologia');
+            return (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => clearFlagGroup('motivo')}
-                  className="text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
+                  onClick={() => toggleSection('patologia')}
+                  className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
                 >
-                  Limpiar
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      6. Patologías
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      Columnas AQ a BG ·{' '}
+                      {selectedPat.length > 0
+                        ? selectedPat.map((p) => `${p.col} · ${p.label}`).join(', ')
+                        : 'Selecciona la patología correspondiente'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {selectedPat.length > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                        {selectedPat.length === 1
+                          ? selectedPat[0].label
+                          : `${selectedPat.length} seleccionadas`}
+                      </span>
+                    )}
+                    {openSections.patologia ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                    )}
+                  </div>
                 </button>
+
+                {openSections.patologia && (
+                  <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                      <div className="flex-1">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          AQ–BG · Seleccionar Patología
+                        </label>
+                        <select
+                          value={selectedPat.length === 1 ? String(selectedPat[0].idx) : ''}
+                          onChange={(e) => {
+                            if (selectedPat.length <= 1) {
+                              setSingleGroupSelection('patologia', e.target.value);
+                            } else {
+                              addGroupFlag(e.target.value);
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white cursor-pointer"
+                        >
+                          <option value="">
+                            {selectedPat.length > 1
+                              ? '+ Agregar otra patología...'
+                              : '— Ninguna / Seleccionar patología —'}
+                          </option>
+                          {patologiaOptions.map((item) => (
+                            <option key={item.idx} value={item.idx}>
+                              {item.col} · {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {selectedPat.length === 1 && (
+                        <select
+                          value=""
+                          onChange={(e) => addGroupFlag(e.target.value)}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2.5 text-xs font-semibold text-blue-600 dark:text-blue-400 cursor-pointer shrink-0"
+                          aria-label="Agregar otra patología"
+                        >
+                          <option value="">+ Agregar otra patología</option>
+                          {patologiaOptions
+                            .filter((o) => !checkedFlags.has(o.idx))
+                            .map((item) => (
+                              <option key={item.idx} value={item.idx}>
+                                {item.col} · {item.label}
+                              </option>
+                            ))}
+                        </select>
+                      )}
+
+                      {selectedPat.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => clearFlagGroup('patologia')}
+                          className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer shrink-0"
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+
+                    {selectedPat.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedPat.map((item) => (
+                          <span
+                            key={item.idx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
+                          >
+                            <span>
+                              {item.col} · {item.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleFlag(item.idx)}
+                              className="hover:text-rose-600 cursor-pointer"
+                              aria-label={`Quitar ${item.label}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                {renderFlagGrid('motivo')}
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: CIE 10, Enfermedad, Accidente y Medicación */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-            <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                5. Diagnóstico CIE-10, Enfermedad, Accidente y Medicación
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Columnas AI (CIE-10), AJ–AL (Enfermedad), AM–AO (Accidente/Incidente) y AP (Medicación)
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  AI · IMPRESIÓN DIAGNÓSTICA CIE 10
-                </label>
-                <input
-                  type="text"
-                  value={cie10}
-                  onChange={(e) => setCie10(e.target.value)}
-                  placeholder="Ej. J00 - Rinofaringitis aguda / M54.5 - Lumbago no especificado"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  AP · MEDICACIÓN RECETADA - ENTREGADA
-                </label>
-                <input
-                  type="text"
-                  value={medicacion}
-                  onChange={(e) => setMedicacion(e.target.value)}
-                  placeholder="Ej. Paracetamol 500 mg VO c/8h x 3 días, Loratadina 10 mg..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    AJ–AL · ENFERMEDAD
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Días de reposo en Col AL
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={enfComun}
-                      onChange={(e) => setEnfComun(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                    />
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                      <strong className="font-mono text-blue-600 dark:text-blue-400">
-                        AJ
-                      </strong>{' '}
-                      · ENFER. COMÚN (casa)
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={enfOcup}
-                      onChange={(e) => setEnfOcup(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                    />
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                      <strong className="font-mono text-blue-600 dark:text-blue-400">
-                        AK
-                      </strong>{' '}
-                      · ENFER. OCUPACIONAL
-                    </span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    AL · DÍAS DE REPOSO - JORNADAS PERDIDAS (Enfermedad)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={reposoEnf}
-                    onChange={(e) => setReposoEnf(e.target.value)}
-                    placeholder="Vacío o número de días (ej. 2)"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    AM–AO · ACCIDENTE
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Días de reposo en Col AO
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={accTrabajo}
-                      onChange={(e) => setAccTrabajo(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                    />
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                      <strong className="font-mono text-blue-600 dark:text-blue-400">
-                        AM
-                      </strong>{' '}
-                      · ACCIDENTE DE TRABAJO
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={incPrimeros}
-                      onChange={(e) => setIncPrimeros(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                    />
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                      <strong className="font-mono text-blue-600 dark:text-blue-400">
-                        AN
-                      </strong>{' '}
-                      · INCIDENTE - PRIMEROS AUXILIOS
-                    </span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    AO · DÍAS DE REPOSO - JORNADAS PERDIDAS (Accidente)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={reposoAcc}
-                    onChange={(e) => setReposoAcc(e.target.value)}
-                    placeholder="Vacío o número de días (ej. 0)"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 5: Patologías (AQ-BG) */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  6. Patologías
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Columnas AQ a BG · Marca con <code className="font-mono">1</code> las patologías que apliquen
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => clearFlagGroup('patologia')}
-                className="text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
-              >
-                Limpiar patologías
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
-              {renderFlagGrid('patologia')}
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Form Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
