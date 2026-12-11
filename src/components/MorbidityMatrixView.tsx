@@ -7,9 +7,10 @@ import {
   type FormEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
-import { Trash2, X } from 'lucide-react';
+import { ChevronDown, Database, Trash2, X } from 'lucide-react';
 import {
   calculateAgeFromBirthDate,
+  findWorkAreaByLabel,
   getWorkAreaLabel,
   MD19_AREAS,
   MD19_MONTHS,
@@ -17,10 +18,7 @@ import {
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
-import {
-  normalizeMd19Record,
-  unpackMorbiditySeed,
-} from '../utils/clinicalCloudSync';
+import { normalizeMd19Record } from '../utils/clinicalCloudSync';
 import { AutocompleteInput } from './AutocompleteInput';
 import {
   loadFieldHistory,
@@ -52,7 +50,7 @@ const SHEET_MAP: Record<string, string> = {
   DICIEMBRE: 'DICIEMBRE',
 };
 
-const AREAS = MD19_AREAS;
+const BASE_AREAS = MD19_AREAS;
 
 const PATOLOGIAS = [
   'Enf. Respiratorias',
@@ -105,6 +103,7 @@ interface WorkerQuickInfo {
 interface MorbidityMatrixViewProps {
   records: Md19Record[];
   sharedWorkers: WorkerProfile[];
+  operationalAreas: string[];
   immunizationWorkers?: VaccineWorkerRecord[];
   canEdit: boolean;
   isDark: boolean;
@@ -188,13 +187,16 @@ function colNumToLetter(col: number): string {
   return letter;
 }
 
-function resolveSharedAreaIdx(w: { workArea?: string; areaIdx?: number | null }): number {
+function resolveSharedAreaIdx(
+  w: { workArea?: string; areaIdx?: number | null },
+  areas: readonly string[]
+): number {
   const label = getWorkAreaLabel(w)
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
   if (label) {
-    const matched = AREAS.findIndex((a) => {
+    const matched = areas.findIndex((a) => {
       const aNorm = a
         .toUpperCase()
         .normalize('NFD')
@@ -205,9 +207,15 @@ function resolveSharedAreaIdx(w: { workArea?: string; areaIdx?: number | null })
   }
   if (typeof w.areaIdx === 'number') {
     if (w.areaIdx >= 2 && w.areaIdx <= 13) return w.areaIdx - 2;
-    if (w.areaIdx >= 0 && w.areaIdx < 12) return w.areaIdx;
+    if (w.areaIdx >= 0 && w.areaIdx < areas.length) return w.areaIdx;
   }
   return 0;
+}
+
+function getRecordAreaLabel(r: Md19Record, areas: readonly string[]): string {
+  if (r.area && r.area.trim()) return r.area.trim().toUpperCase();
+  if (r.areaIdx >= 0 && r.areaIdx < areas.length) return areas[r.areaIdx];
+  return 'SIN ÁREA';
 }
 
 interface RecordFormState {
@@ -262,6 +270,7 @@ function createEmptyFormState(defaultMes: string): RecordFormState {
 export function MorbidityMatrixView({
   records,
   sharedWorkers,
+  operationalAreas,
   immunizationWorkers = [],
   canEdit,
   isDark,
@@ -271,6 +280,11 @@ export function MorbidityMatrixView({
   onRequestConfirm,
   onNotify,
 }: MorbidityMatrixViewProps) {
+  const AREAS = useMemo(
+    () => (operationalAreas.length > 0 ? operationalAreas : [...BASE_AREAS]),
+    [operationalAreas]
+  );
+
   const [templateWorkbookBase64, setTemplateWorkbookBase64] = useState<string | null>(() =>
     loadInitialTemplate()
   );
@@ -283,6 +297,7 @@ export function MorbidityMatrixView({
     'registros'
   );
   const [tsvToastMsg, setTsvToastMsg] = useState<string | null>(null);
+  const [dataMenuOpen, setDataMenuOpen] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [formState, setFormState] = useState<RecordFormState>(() =>
@@ -298,6 +313,7 @@ export function MorbidityMatrixView({
   const areaChartRef = useRef<Chart | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const dataMenuRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const persistRecords = (nextRecords: Md19Record[], forceAllMonths = false) => {
@@ -312,19 +328,46 @@ export function MorbidityMatrixView({
     };
   }, []);
 
-  // Directorio rápido combinando sharedWorkers + Inmunizaciones + registros propios
+  useEffect(() => {
+    const onDocClick = (ev: MouseEvent) => {
+      if (dataMenuRef.current && !dataMenuRef.current.contains(ev.target as Node)) {
+        setDataMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  // Directorio rápido alimentado desde Directorio de Trabajadores (sharedWorkers)
   const workerDirectoryMap = useMemo(() => {
     const map = new Map<string, WorkerQuickInfo>();
+    records.forEach((r) => {
+      if (!r.nombre) return;
+      const key = r.nombre.trim().toUpperCase();
+      const prev = map.get(key);
+      map.set(key, {
+        nombre: key,
+        cargo: r.cargo || prev?.cargo || '',
+        areaIdx: r.area
+          ? Math.max(0, AREAS.indexOf(r.area.trim().toUpperCase()))
+          : r.areaIdx >= 0
+            ? r.areaIdx
+            : prev?.areaIdx ?? 0,
+        edad: r.edad !== '' ? r.edad : prev?.edad ?? '',
+        sexo: r.sexo || prev?.sexo || 'M',
+      });
+    });
     immunizationWorkers.forEach((w) => {
       const key = (w.nombre || '').trim().toUpperCase();
       if (!key) return;
-      const areaMatched = resolveSharedAreaIdx({ workArea: w.area });
+      const prev = map.get(key);
+      const areaMatched = resolveSharedAreaIdx({ workArea: w.area }, AREAS);
       map.set(key, {
         nombre: key,
-        cargo: (w.cargo || '').trim().toUpperCase(),
+        cargo: (w.cargo || '').trim().toUpperCase() || prev?.cargo || '',
         areaIdx: areaMatched,
-        edad: '',
-        sexo: 'M',
+        edad: prev?.edad ?? '',
+        sexo: prev?.sexo || 'M',
       });
     });
     sharedWorkers.forEach((w) => {
@@ -337,25 +380,13 @@ export function MorbidityMatrixView({
       map.set(key, {
         nombre: key,
         cargo: (w.workerRole || '').trim().toUpperCase() || prev?.cargo || '',
-        areaIdx: resolveSharedAreaIdx(w),
+        areaIdx: resolveSharedAreaIdx(w, AREAS),
         edad: numericAge !== '' ? numericAge : (prev?.edad ?? ''),
         sexo: w.sexo === 'F' ? 'F' : prev?.sexo || 'M',
       });
     });
-    records.forEach((r) => {
-      if (!r.nombre) return;
-      const key = r.nombre.trim().toUpperCase();
-      const prev = map.get(key);
-      map.set(key, {
-        nombre: key,
-        cargo: r.cargo || prev?.cargo || '',
-        areaIdx: r.areaIdx >= 0 ? r.areaIdx : prev?.areaIdx ?? 0,
-        edad: r.edad !== '' ? r.edad : prev?.edad ?? '',
-        sexo: r.sexo || prev?.sexo || 'M',
-      });
-    });
     return map;
-  }, [records, sharedWorkers, immunizationWorkers]);
+  }, [records, sharedWorkers, immunizationWorkers, AREAS]);
 
   const workerNameSuggestions = useMemo(
     () => Array.from(workerDirectoryMap.keys()).sort(),
@@ -393,7 +424,14 @@ export function MorbidityMatrixView({
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
       if (monthFilter !== 'ALL' && r.mes !== monthFilter) return false;
-      if (areaFilter !== 'ALL' && String(r.areaIdx) !== areaFilter) return false;
+      if (areaFilter !== 'ALL') {
+        const filterIdx = Number(areaFilter);
+        const filterLabel = AREAS[filterIdx];
+        const recLabel = getRecordAreaLabel(r, AREAS);
+        if (String(r.areaIdx) !== areaFilter && (!filterLabel || recLabel !== filterLabel)) {
+          return false;
+        }
+      }
       if (
         typeFilter === 'MORBILIDAD' &&
         !(r.enf[0] > 0 || r.enf[1] > 0 || (r.pat || []).some((x) => x > 0))
@@ -407,7 +445,7 @@ export function MorbidityMatrixView({
       }
       return true;
     });
-  }, [records, monthFilter, areaFilter, typeFilter]);
+  }, [records, monthFilter, areaFilter, typeFilter, AREAS]);
 
   const searchedRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -433,13 +471,20 @@ export function MorbidityMatrixView({
     let diasReposo = 0;
 
     const patTotals = new Array(17).fill(0);
-    const areaTotals = new Array(12).fill(0);
+    const areaTotals = new Array(AREAS.length).fill(0);
 
     filteredRecords.forEach((r) => {
       if (r.sexo === 'F') fCount++;
       else hCount++;
 
-      if (r.areaIdx >= 0 && r.areaIdx < 12) areaTotals[r.areaIdx]++;
+      const labelIdx = r.area ? AREAS.indexOf(r.area.trim().toUpperCase()) : -1;
+      const effectiveIdx =
+        labelIdx >= 0
+          ? labelIdx
+          : r.areaIdx >= 0 && r.areaIdx < AREAS.length
+            ? r.areaIdx
+            : -1;
+      if (effectiveIdx >= 0) areaTotals[effectiveIdx]++;
 
       if (r.enf[0] > 0) enfComun += r.enf[0];
       if (r.enf[1] > 0) enfOcup += r.enf[1];
@@ -473,7 +518,7 @@ export function MorbidityMatrixView({
       patTotals,
       areaTotals,
     };
-  }, [filteredRecords]);
+  }, [filteredRecords, AREAS]);
 
   // Gráficos Chart.js
   useEffect(() => {
@@ -612,7 +657,7 @@ export function MorbidityMatrixView({
         });
       }
     }
-  }, [isDark, kpiStats, monthFilter, records]);
+  }, [isDark, kpiStats, monthFilter, records, AREAS]);
 
   // Consolidado mensual (Tab 2)
   const consolidadoData = useMemo(() => {
@@ -943,7 +988,7 @@ export function MorbidityMatrixView({
       'ORD.',
       'FECHA',
       'HORA',
-      ...AREAS,
+      ...BASE_AREAS,
       'NOMBRES Y APELLIDOS',
       'CARGO',
       'EDAD',
@@ -1071,6 +1116,7 @@ export function MorbidityMatrixView({
             fecha: fStr,
             hora: hStr,
             areaIdx,
+            ...(areaIdx >= 0 && areaIdx < BASE_AREAS.length ? { area: BASE_AREAS[areaIdx] } : {}),
             nombre,
             cargo: String(row[16] || '')
               .replace(/\s+/g, ' ')
@@ -1158,7 +1204,7 @@ export function MorbidityMatrixView({
       body: filteredRecords.map((r) => [
         r.mes,
         r.fecha,
-        r.areaIdx >= 0 ? AREAS[r.areaIdx] : '-',
+        getRecordAreaLabel(r, AREAS),
         r.nombre,
         r.cargo,
         `${r.edad || '-'} (${r.sexo})`,
@@ -1207,25 +1253,6 @@ export function MorbidityMatrixView({
     reader.readAsText(file);
   };
 
-  const handleResetToSeed = () => {
-    onRequestConfirm(
-      'Restaurar datos base 2026',
-      '¿Restaurar los 497 registros originales de la matriz PECS-SSA-MD-19 2026?',
-      () => {
-        const seeded = unpackMorbiditySeed();
-        persistRecords(seeded, true);
-        setTemplateWorkbookBase64(null);
-        try {
-          localStorage.removeItem(TEMPLATE_B64_KEY);
-        } catch {
-          // ignore
-        }
-        onNotify('Datos base 2026 (497 registros) restaurados.', 'success');
-      },
-      'Restaurar Base'
-    );
-  };
-
   const handleClearAllData = () => {
     if (!records.length && !templateWorkbookBase64) {
       onNotify('La matriz ya se encuentra vacía.', 'info');
@@ -1233,7 +1260,7 @@ export function MorbidityMatrixView({
     }
     onRequestConfirm(
       'Limpiar todos los datos',
-      'Se eliminarán todos los registros de atenciones cargados en Morbilidad MD-19 (y la plantilla cargada si existe). Podrá volver a cargar un Excel, restaurar un JSON o usar el botón de datos base cuando lo necesite. ¿Desea continuar?',
+      'Se eliminarán todos los registros de atenciones cargados en Morbilidad MD-19 (y la plantilla cargada si existe). Podrá volver a cargar un Excel o restaurar un respaldo JSON cuando lo necesite. ¿Desea continuar?',
       () => {
         persistRecords([], true);
         setTemplateWorkbookBase64(null);
@@ -1255,12 +1282,15 @@ export function MorbidityMatrixView({
   };
 
   const openEditRecordModal = (r: Md19Record) => {
+    const labelIdx = r.area ? AREAS.indexOf(r.area.trim().toUpperCase()) : -1;
+    const resolvedIdx =
+      labelIdx >= 0 ? labelIdx : r.areaIdx >= 0 && r.areaIdx < AREAS.length ? r.areaIdx : 0;
     setFormState({
       id: r.id,
       mes: r.mes,
       fecha: r.fecha || '',
       hora: r.hora || '',
-      areaIdx: r.areaIdx >= 0 ? r.areaIdx : 0,
+      areaIdx: resolvedIdx,
       nombre: r.nombre || '',
       cargo: r.cargo || '',
       edad: r.edad !== '' ? String(r.edad) : '',
@@ -1323,12 +1353,15 @@ export function MorbidityMatrixView({
     const cleanDx = formState.dx.trim().toUpperCase();
     const cleanMed = formState.med.trim().toUpperCase();
 
+    const selectedAreaLabel = AREAS[formState.areaIdx] || '';
+
     const payload: Md19Record = {
       id: formState.id || `R-${Date.now()}`,
       mes: formState.mes,
       fecha: formState.fecha,
       hora: formState.hora,
       areaIdx: formState.areaIdx,
+      ...(selectedAreaLabel ? { area: selectedAreaLabel } : {}),
       nombre: cleanName,
       cargo: cleanCargo,
       edad,
@@ -1369,19 +1402,14 @@ export function MorbidityMatrixView({
       (w) => w.workerName.trim().toUpperCase() === cleanName
     );
     if (existingShared && onSyncWorkerProfile) {
+      const areaMatch = findWorkAreaByLabel(selectedAreaLabel, AREAS);
       void onSyncWorkerProfile({
         ...existingShared,
         workerRole: cleanCargo || existingShared.workerRole,
         workerAge: edad !== '' ? String(edad) : existingShared.workerAge,
         sexo: formState.sexo || existingShared.sexo,
-        areaIdx:
-          formState.areaIdx >= 0 && formState.areaIdx < 12
-            ? formState.areaIdx + 2
-            : existingShared.areaIdx,
-        workArea:
-          formState.areaIdx >= 0 && formState.areaIdx < 12
-            ? AREAS[formState.areaIdx]
-            : existingShared.workArea,
+        areaIdx: areaMatch.idx ?? existingShared.areaIdx,
+        workArea: areaMatch.label || selectedAreaLabel || existingShared.workArea,
         updatedAt: new Date().toISOString(),
       });
     }
@@ -1395,7 +1423,7 @@ export function MorbidityMatrixView({
         workerName: cleanName,
         fecha: formState.fecha,
         cargo: cleanCargo,
-        area: formState.areaIdx >= 0 && formState.areaIdx < 12 ? AREAS[formState.areaIdx] : '',
+        area: selectedAreaLabel,
         hep: formState.inmun[0] > 0,
         tet: formState.inmun[1] > 0,
         tif: formState.inmun[2] > 0,
@@ -1443,9 +1471,14 @@ export function MorbidityMatrixView({
                 {templateWorkbookBase64 && (
                   <span
                     className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 font-semibold"
-                    title="Plantilla original de Excel guardada para preservar fórmulas, estilos y hojas anuales"
+                    title="Plantilla original de Excel guardada localmente para preservar fórmulas, estilos y hojas anuales"
                   >
-                    📑 Plantilla Original Activa
+                    📑 Plantilla Original Activa (
+                    {(() => {
+                      const kb = Math.round((templateWorkbookBase64.length * 0.75) / 1024);
+                      return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb} KB`;
+                    })()}
+                    )
                   </span>
                 )}
               </div>
@@ -1458,50 +1491,14 @@ export function MorbidityMatrixView({
           {/* ACCIONES PRINCIPALES */}
           <div className="flex flex-wrap items-center gap-1.5">
             {canEdit && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => excelInputRef.current?.click()}
-                  className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition"
-                  title="Cargar archivo Excel PECS-SSA-MD-19"
-                >
-                  <span>📥 Cargar Excel</span>
-                </button>
-                <input
-                  ref={excelInputRef}
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleExcelUpload}
-                  className="hidden"
-                />
-
-                <button
-                  type="button"
-                  onClick={openNewRecordModal}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                >
-                  <span>+ Nueva Atención</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={openNewRecordModal}
+                className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
+              >
+                <span>+ Nueva Atención</span>
+              </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => void handleCopyMonthTSV()}
-              className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white shadow-sm transition"
-              title="Copiar filas del mes seleccionado (59 columnas) para pegar directo en Excel"
-            >
-              <span>📋 Copiar TSV Mes</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleExportFullExcel()}
-              className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
-              title="Exportar libro completo XLSX (12 meses + Consolidado + Patologías)"
-            >
-              <span>📊 XLSX Completo</span>
-            </button>
 
             <button
               type="button"
@@ -1512,52 +1509,105 @@ export function MorbidityMatrixView({
               <span>📄 Informe PDF</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleExportJSON}
-              className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
-              title="Exportar respaldo JSON"
-            >
-              <span>💾 JSON</span>
-            </button>
+            {/* MENÚ DATOS (XLSX Completo, JSON, Cargar Excel, Copiar TSV Mes) */}
+            <div className="relative" ref={dataMenuRef}>
+              <button
+                type="button"
+                onClick={() => setDataMenuOpen((prev) => !prev)}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
+                title="Opciones de Excel, TSV y JSON"
+              >
+                <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Datos</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx,.xls"
+                onChange={handleExcelUpload}
+                className="hidden"
+              />
+              <input
+                ref={jsonInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleJsonUpload}
+                className="hidden"
+              />
+
+              {dataMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDataMenuOpen(false);
+                      void handleExportFullExcel();
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <span>📊 XLSX Completo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDataMenuOpen(false);
+                      void handleCopyMonthTSV();
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400 cursor-pointer"
+                  >
+                    <span>📋 Copiar TSV Mes</span>
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDataMenuOpen(false);
+                        excelInputRef.current?.click();
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
+                    >
+                      <span>📥 Cargar Excel</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDataMenuOpen(false);
+                      handleExportJSON();
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <span>💾 Exportar JSON</span>
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDataMenuOpen(false);
+                        jsonInputRef.current?.click();
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <span>📂 Restaurar JSON</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {canEdit && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => jsonInputRef.current?.click()}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
-                  title="Restaurar respaldo JSON"
-                >
-                  <span>📂</span>
-                </button>
-                <input
-                  ref={jsonInputRef}
-                  type="file"
-                  accept=".json"
-                  onChange={handleJsonUpload}
-                  className="hidden"
-                />
-
-                <button
-                  type="button"
-                  onClick={handleResetToSeed}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 transition"
-                  title="Restaurar datos base 2026"
-                >
-                  <span>🔄</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClearAllData}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/35 transition"
-                  title="Limpiar todos los datos de Morbilidad MD-19"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Limpiar Todos los Datos</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleClearAllData}
+                className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600/15 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/35 transition"
+                title="Limpiar todos los datos de Morbilidad MD-19"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Limpiar Todos los Datos</span>
+              </button>
             )}
           </div>
         </div>
@@ -1587,7 +1637,7 @@ export function MorbidityMatrixView({
             onChange={(e) => setAreaFilter(e.target.value)}
             className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
           >
-            <option value="ALL">Todas las Áreas Operativas (12)</option>
+            <option value="ALL">Todas las Áreas Operativas ({AREAS.length})</option>
             {AREAS.map((a, i) => (
               <option key={a} value={String(i)}>
                 {a}
@@ -1826,7 +1876,7 @@ export function MorbidityMatrixView({
                     </tr>
                   ) : (
                     searchedRecords.map((r) => {
-                      const areaName = r.areaIdx >= 0 && r.areaIdx < 12 ? AREAS[r.areaIdx] : 'SIN ÁREA';
+                      const areaName = getRecordAreaLabel(r, AREAS);
                       const reposo = (Number(r.enf[2]) || 0) + (Number(r.acc[2]) || 0);
                       const hasAnyBadge =
                         (r.inmun || []).some((v) => v > 0) ||

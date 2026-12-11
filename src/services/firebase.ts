@@ -173,22 +173,42 @@ export async function signInWithGoogle(): Promise<{
 export async function createUserAccountAsAdmin(
   email: string,
   password: string
-): Promise<{ uid?: string; error?: string }> {
+): Promise<{ uid?: string; linkedExisting?: boolean; error?: string }> {
+  const cleanEmail = email.trim();
+  const secondaryName = 'admin-user-provisioner';
+  const secondaryApp =
+    getApps().find((a) => a.name === secondaryName) ||
+    initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+
   try {
-    const secondaryName = 'admin-user-provisioner';
-    const secondaryApp =
-      getApps().find((a) => a.name === secondaryName) ||
-      initializeApp(firebaseConfig, secondaryName);
-    const secondaryAuth = getAuth(secondaryApp);
     const cred = await createUserWithEmailAndPassword(
       secondaryAuth,
-      email.trim(),
+      cleanEmail,
       password
     );
     const uid = cred.user.uid;
     await signOut(secondaryAuth);
-    return { uid };
+    return { uid, linkedExisting: false };
   } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      try {
+        const existingCred = await signInWithEmailAndPassword(
+          secondaryAuth,
+          cleanEmail,
+          password
+        );
+        const uid = existingCred.user.uid;
+        await signOut(secondaryAuth);
+        return { uid, linkedExisting: true };
+      } catch {
+        return {
+          error:
+            'Ese correo ya existe en Firebase Authentication y la contraseña ingresada no coincide. Usa su contraseña actual o la opción "Vincular por UID".',
+        };
+      }
+    }
     return { error: formatAuthError(err) };
   }
 }

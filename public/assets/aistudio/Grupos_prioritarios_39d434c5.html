@@ -1,0 +1,2897 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PECSAMBIENTE S.A. | Control Grupos Prioritarios (PECS-SSA-DM-07)</title>
+  <!-- Favicon personalizado (estetoscopio / cruz médica) -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 14v12a10 10 0 0 0 20 0V14M28 36v8a10 10 0 0 0 20 0v-6' fill='none' stroke='%2310b981' stroke-width='4.5' stroke-linecap='round'/%3E%3Ccircle cx='48' cy='34' r='5' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slate: {
+              925: '#0a0f1d',
+              950: '#060913'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- SheetJS (XLSX) CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- jsPDF & AutoTable CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    :root {
+      --app-font-scale: 1;
+    }
+    html {
+      font-size: calc(16px * var(--app-font-scale));
+      transition: font-size 0.15s ease;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+    /* Transición radial circular desde el botón de tema */
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    html.theme-dir-expand::view-transition-old(root) {
+      z-index: 1;
+    }
+    html.theme-dir-expand::view-transition-new(root) {
+      z-index: 9999;
+      animation: themeRevealCircle 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    html.theme-dir-collapse::view-transition-old(root) {
+      z-index: 9999;
+      animation: themeCollapseCircle 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    html.theme-dir-collapse::view-transition-new(root) {
+      z-index: 1;
+    }
+    @keyframes themeRevealCircle {
+      from {
+        clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
+      }
+      to {
+        clip-path: circle(var(--theme-r, 150vmax) at var(--theme-x, 50%) var(--theme-y, 50%));
+      }
+    }
+    @keyframes themeCollapseCircle {
+      from {
+        clip-path: circle(var(--theme-r, 150vmax) at var(--theme-x, 50%) var(--theme-y, 50%));
+      }
+      to {
+        clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root) {
+        animation: none !important;
+      }
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; color: #000 !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors duration-200 text-sm">
+
+  <!-- BARRA SUPERIOR COMPACTA -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 py-2 no-print">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Identidad institucional -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-sm sm:text-base tracking-tight leading-none">PECSAMBIENTE S.A. · Grupos Prioritarios</h1>
+            <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">PECS-SSA-DM-07 · REV 01</span>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">Control y Seguimiento Médico · Salud y Seguridad Ocupacional (SSO)</p>
+        </div>
+      </div>
+
+      <!-- Acciones globales -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button onclick="openWorkerModal()" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs flex items-center gap-1.5 shadow-sm transition">
+          <span>+ Nuevo Trabajador</span>
+        </button>
+
+        <button onclick="openDirectoryModal()" title="Abrir directorio general de trabajadores (trabajadores_pecs) y gestionar estados Activo / Retirado" class="px-2.5 py-1.5 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-medium flex items-center gap-1 transition">
+          <span>Directorio (trabajadores_pecs)</span>
+        </button>
+
+        <button onclick="openCatalogModal()" title="Administrar catálogo personalizado de patologías / diagnósticos" class="px-2.5 py-1.5 rounded-lg bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs font-medium flex items-center gap-1 transition">
+          <span>Catálogo Patologías</span>
+        </button>
+
+        <button onclick="exportGeneralPDF()" title="Generar informe consolidado en PDF" class="px-2.5 py-1.5 rounded-lg bg-sky-600/15 hover:bg-sky-600/25 text-sky-700 dark:text-sky-300 border border-sky-500/30 text-xs font-medium flex items-center gap-1 transition">
+          <span>Reporte PDF</span>
+        </button>
+
+        <!-- Menú respaldo / demo -->
+        <div class="relative inline-block">
+          <button onclick="toggleMenu('dataMenu')" class="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium transition">
+            Datos ▾
+          </button>
+          <div id="dataMenu" class="hidden absolute right-0 mt-1 w-52 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1 z-40 text-xs">
+            <button onclick="exportExcel(); toggleMenu('dataMenu')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-emerald-600 dark:text-emerald-400">📊 Exportar Excel (.xlsx)</button>
+            <button onclick="copyTSV(); toggleMenu('dataMenu')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-sky-600 dark:text-sky-400">📋 Copiar TSV (para Excel)</button>
+            <div class="border-t border-slate-200 dark:border-slate-800 my-1"></div>
+            <button onclick="loadDemoData(true); toggleMenu('dataMenu')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">Cargar datos demo SSO</button>
+            <button onclick="exportJSON(); toggleMenu('dataMenu')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">Respaldar JSON</button>
+            <label class="block w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+              Restaurar JSON
+              <input type="file" accept=".json" onchange="importJSON(event); toggleMenu('dataMenu')" class="hidden" />
+            </label>
+            <div class="border-t border-slate-200 dark:border-slate-800 my-1"></div>
+            <button onclick="clearAllData(); toggleMenu('dataMenu')" class="w-full text-left px-3 py-1.5 text-rose-500 hover:bg-rose-500/10">Vaciar base local</button>
+          </div>
+        </div>
+
+        <!-- Control interactivo de tamaño de letra con una sola A (rueda del ratón encima ↑/↓ o clic) -->
+        <div id="fontSizeWheelControl"
+          class="flex items-center rounded-lg bg-slate-200 dark:bg-slate-800 border border-emerald-500/40 dark:border-emerald-500/40 p-0.5 text-xs select-none ring-1 ring-emerald-500/15"
+          title="Coloque el cursor sobre A y gire la rueda del ratón ↑ para agrandar o ↓ para reducir · Clic para restablecer (100%)">
+          <button type="button" onclick="resetFontScale()" id="fontScaleLabel"
+            title="Coloque el cursor aquí y gire la rueda del ratón ↑/↓ · Clic para restablecer (100%)"
+            class="px-2 py-1 rounded hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold leading-none flex items-center gap-1 transition">
+            <span class="text-xs font-extrabold">A</span>
+            <span class="font-mono text-[10px] opacity-80">100%</span>
+          </button>
+        </div>
+
+        <!-- Botón tema claro/oscuro -->
+        <button onclick="toggleTheme(event)" id="themeBtn" title="Cambiar tema" class="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs transition">
+          ☀️
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTENEDOR PRINCIPAL -->
+  <main class="max-w-[1600px] mx-auto px-3 py-3 space-y-3">
+
+    <!-- 1. TARJETAS KPI SUPERIORES -->
+    <section class="grid grid-cols-2 lg:grid-cols-5 gap-2.5" id="kpiContainer">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Personal Prioritario</div>
+        <div class="flex items-baseline justify-between mt-1">
+          <span id="kpiTotal" class="text-2xl font-bold text-emerald-500">0</span>
+          <span id="kpiHighPriority" class="text-[11px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-medium">0 prioridad alta</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Evoluciones Registradas</div>
+        <div class="flex items-baseline justify-between mt-1">
+          <span id="kpiEvolutions" class="text-2xl font-bold text-sky-500">0</span>
+          <span id="kpiLastDate" class="text-[11px] text-slate-400">Sin registros</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Días de Incapacidad</div>
+        <div class="flex items-baseline justify-between mt-1">
+          <span id="kpiIncapacityDays" class="text-2xl font-bold text-amber-500">0</span>
+          <span id="kpiIncapacityCases" class="text-[11px] text-slate-400">0 trabajadores</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Alertas Signos / IMC</div>
+        <div class="flex items-baseline justify-between mt-1">
+          <span id="kpiAlerts" class="text-2xl font-bold text-rose-500">0</span>
+          <span class="text-[11px] text-slate-400">TA / SatO2 / IMC</span>
+        </div>
+      </div>
+
+      <div class="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Patología Más Frecuente</div>
+        <div class="mt-1">
+          <div id="kpiTopPathology" class="text-sm font-bold text-indigo-400 truncate" title="">—</div>
+          <div id="kpiTopGroup" class="text-[11px] text-slate-400 truncate mt-0.5">Grupo: —</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. BARRA DE FILTROS Y BÚSQUEDA -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 overflow-hidden">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
+        <div class="lg:col-span-2 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Buscar (Nombre, Cédula, Cargo, Diagnóstico)</label>
+          <input type="text" id="filterSearch" oninput="renderDashboard()" placeholder="Ej. 1718..., Operador, HTA..." class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+        </div>
+
+        <div class="lg:col-span-2 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Grupo Prioritario</label>
+          <select id="filterGroup" onchange="renderDashboard()" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+            <option value="">Todos los grupos</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-2 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Patología / Diagnóstico</label>
+          <select id="filterPathology" onchange="renderDashboard()" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+            <option value="">Todas las patologías</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-2 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Área de Trabajo</label>
+          <select id="filterArea" onchange="renderDashboard()" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+            <option value="">Todas las áreas</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-1 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Seguimiento</label>
+          <select id="filterPriority" onchange="renderDashboard()" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+            <option value="">Todos</option>
+            <option value="Alto">Alto</option>
+            <option value="Moderado">Moderado</option>
+            <option value="Control periódico">Control periódico</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-1 min-w-0">
+          <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Estado</label>
+          <select id="filterStatus" onchange="renderDashboard()" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+            <option value="">Todos</option>
+            <option value="Activo">Activos</option>
+            <option value="Retirado">Retirados</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-2 min-w-0 flex flex-wrap xl:flex-nowrap items-end gap-1">
+          <div class="flex-1 min-w-[95px]">
+            <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Desde</label>
+            <input type="date" id="filterDateFrom" onchange="renderDashboard()" class="w-full min-w-0 px-1.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]" />
+          </div>
+          <div class="flex-1 min-w-[95px]">
+            <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">Hasta</label>
+            <input type="date" id="filterDateTo" onchange="renderDashboard()" class="w-full min-w-0 px-1.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]" />
+          </div>
+          <button onclick="resetFilters()" title="Limpiar filtros" class="px-2 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs shrink-0">↺</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. NÓMINA DE PERSONAL EN GRUPOS PRIORITARIOS -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <div class="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Nómina de Personal en Grupos Prioritarios</h2>
+          <span id="tableCountBadge" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-200 dark:bg-slate-800 font-semibold">0 registros</span>
+        </div>
+        <span class="text-[11px] text-slate-400">Haga clic en un trabajador para abrir su ficha clínica completa `PECS-SSA-DM-07`</span>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-50 dark:bg-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+              <th class="py-2 px-3">Trabajador / Cédula</th>
+              <th class="py-2 px-2">Edad / Sangre</th>
+              <th class="py-2 px-2">Cargo / Área</th>
+              <th class="py-2 px-2">Grupo(s) Prioritario(s)</th>
+              <th class="py-2 px-2">Antropometría / PA</th>
+              <th class="py-2 px-2">Última Evolución / Diagnóstico</th>
+              <th class="py-2 px-2 text-center">Incap. (d)</th>
+              <th class="py-2 px-2 text-center">Seguimiento</th>
+              <th class="py-2 px-2 text-center">Estado</th>
+              <th class="py-2 px-3 text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="workersTableBody" class="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+            <!-- Filas renderizadas dinámicamente -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. PESTAÑA DE ESTADÍSTICA Y MORBILIDAD AL FINAL DE LA PÁGINA -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
+      <div class="px-3 pt-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5" role="tablist">
+          <button type="button" id="tabBtnStatsDrawer" onclick="toggleStatsDrawer()"
+            class="px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg border-b-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-slate-900 transition flex items-center gap-2 shadow-sm">
+            <span>📈 Estadística Epidemiológica</span>
+            <span id="statsDrawerChevron" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">Ocultar ▲</span>
+          </button>
+
+          <div id="subTabsNav" class="flex items-center gap-1 ml-1">
+            <button type="button" id="tabBtnCharts" onclick="switchBottomTab('charts')"
+              class="px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg border-b-2 border-sky-500 text-sky-600 dark:text-sky-400 bg-white dark:bg-slate-900 transition flex items-center gap-1.5">
+              <span>📊 Gráficos Estadísticos SSO</span>
+            </button>
+            <button type="button" id="tabBtnMorbidity" onclick="switchBottomTab('morbidity')"
+              class="px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg border-b-2 border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition flex items-center gap-1.5">
+              <span>🩺 Morbilidad por Patología</span>
+              <span id="morbidityTabBadge" class="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 dark:text-indigo-300 text-[10px]">0</span>
+            </button>
+          </div>
+        </div>
+        <div class="text-[11px] text-slate-400 pb-1.5">
+          Pestaña estadística interactiva · Clic para mostrar u ocultar paneles
+        </div>
+      </div>
+
+      <div id="statsDrawerBody">
+        <div id="tabPanelCharts" class="p-3">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div class="lg:col-span-4 bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Distribución por Grupo Prioritario</h3>
+                <span class="text-[11px] text-slate-400">Población activa</span>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chartGroups"></canvas>
+              </div>
+            </div>
+
+            <div class="lg:col-span-4 bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Estadística por Patología / Diagnóstico</h3>
+                <span id="pathologyStatsTotal" class="text-[11px] text-indigo-400 font-semibold">0 diagnósticos</span>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chartPathologies"></canvas>
+              </div>
+            </div>
+
+            <div class="lg:col-span-4 bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Personal Vulnerable por Áreas</h3>
+                <span class="text-[11px] text-emerald-400 font-semibold">Trabajadores prioritarios</span>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chartVulnerableAreas"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tabPanelMorbidity" class="hidden p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <input type="text" id="morbiditySearchInput" oninput="renderMorbidityTabContent()" placeholder="Filtrar patología en esta tabla..." class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs w-64 focus:outline-none focus:border-indigo-500" />
+              <span class="text-[11px] text-slate-400">Haga clic en cualquier fila para filtrar la nómina superior por esa patología</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="resetFilters()" class="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-medium">Mostrar todas en nómina</button>
+              <button type="button" onclick="openCatalogModal()" class="px-2.5 py-1 rounded-lg bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30 text-xs font-semibold">+ Gestionar catálogo</button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-50 dark:bg-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <th class="py-2 px-3 w-10">#</th>
+                  <th class="py-2 px-3">Patología / Diagnóstico CIE-10</th>
+                  <th class="py-2 px-3 text-center">Atenciones</th>
+                  <th class="py-2 px-3 text-center">Trabajadores Afectados</th>
+                  <th class="py-2 px-3 w-56">Frecuencia Relativa (%)</th>
+                  <th class="py-2 px-3 text-center">Días Incapacidad</th>
+                  <th class="py-2 px-3 text-right">Filtro Nómina</th>
+                </tr>
+              </thead>
+              <tbody id="morbidityTableBody" class="divide-y divide-slate-200 dark:divide-slate-800">
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL 1: CREAR / EDITAR FICHA BASE DEL TRABAJADOR -->
+  <div id="workerModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 bg-slate-50 dark:bg-slate-800/60">
+        <div>
+          <h3 id="workerModalTitle" class="font-bold text-sm">Nuevo Registro de Trabajador · Grupo Prioritario</h3>
+          <p class="text-[11px] text-slate-400">Campos homologados con cabecera de Registro de Evolución Médica (`PECS-SSA-DM-07`)</p>
+        </div>
+        <button type="button" onclick="closeModal('workerModal')" title="Cerrar ficha base"
+          class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition shrink-0 shadow-sm">
+          <span>Cerrar</span>
+          <span class="text-sm leading-none">✕</span>
+        </button>
+      </div>
+
+      <form id="workerForm" onsubmit="saveWorker(event)" class="p-4 space-y-3 max-h-[82vh] overflow-y-auto">
+        <input type="hidden" id="w_id" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-semibold mb-0.5">NOMBRE COMPLETO *</label>
+            <input type="text" id="w_nombre" required placeholder="Apellidos y Nombres" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">CÉDULA *</label>
+            <input type="text" id="w_cedula" required maxlength="13" placeholder="17XXXXXXXX" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">FECHA NACIMIENTO</label>
+            <input type="date" id="w_fechaNac" onchange="autoCalculateAge()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">EDAD (años)</label>
+            <input type="number" id="w_edad" min="15" max="99" placeholder="Auto / manual" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">CARGO *</label>
+            <input type="text" id="w_cargo" required placeholder="Ej. Operador Vacuum, Técnico SSO" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">ÁREA DE TRABAJO *</label>
+            <input type="text" id="w_area" required list="areasDatalist" placeholder="Ej. Operaciones El Coca" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+            <datalist id="areasDatalist">
+              <option value="Operaciones Campo (El Coca)" />
+              <option value="Mantenimiento Industrial" />
+              <option value="Gestión Ambiental" />
+              <option value="Logística y Transporte" />
+              <option value="Administración Quito" />
+              <option value="Salud y Seguridad Ocupacional" />
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">F. INICIO TRABAJO</label>
+            <input type="date" id="w_fechaInicio" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">PESO (kg)</label>
+            <input type="number" step="0.1" id="w_peso" oninput="autoCalculateBMI()" placeholder="72.5" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">TALLA (m o cm)</label>
+            <input type="number" step="0.01" id="w_talla" oninput="autoCalculateBMI()" placeholder="1.70 o 170" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">IMC (Auto)</label>
+            <input type="text" id="w_imc" readonly placeholder="—" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-emerald-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">PA BASAL (mmHg)</label>
+            <input type="text" id="w_pa" placeholder="120/80" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">T. SANGRE</label>
+            <select id="w_sangre" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs">
+              <option value="">Seleccionar</option>
+              <option>O+</option><option>O-</option>
+              <option>A+</option><option>A-</option>
+              <option>B+</option><option>B-</option>
+              <option>AB+</option><option>AB-</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="bg-emerald-500/5 border border-emerald-500/25 rounded-xl p-2.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Clasificación de Grupo(s) Prioritario(s) *</label>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] text-slate-400">Estado:</span>
+                <select id="w_estado" onchange="toggleWorkerModalRetiroField()" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold">
+                  <option value="Activo" selected>Activo</option>
+                  <option value="Retirado">Retirado</option>
+                </select>
+              </div>
+              <div id="w_fechaRetiroWrap" class="hidden flex items-center gap-1.5">
+                <span class="text-[11px] text-slate-400">F. Retiro:</span>
+                <input type="date" id="w_fechaRetiro" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] text-slate-400">Nivel de seguimiento:</span>
+                <select id="w_prioridad" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold">
+                  <option value="Alto">Alto</option>
+                  <option value="Moderado" selected>Moderado</option>
+                  <option value="Control periódico">Control periódico</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div id="priorityCheckboxes" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs"></div>
+          <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-emerald-500/15">
+            <input type="text" id="newGroupOptionInput" onkeydown="if(event.key==='Enter'){event.preventDefault();addPriorityGroupOption();}" placeholder="Escribir nueva clasificación de grupo prioritario..." class="flex-1 min-w-[200px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+            <button type="button" onclick="addPriorityGroupOption()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">+ Agregar opción</button>
+            <button type="button" onclick="resetDefaultGroups()" title="Restaurar grupos base" class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-[11px] text-slate-600 dark:text-slate-300">Restaurar base</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">Antecedentes Patológicos Personales</label>
+            <textarea id="w_antPersonales" rows="2" placeholder="Ej. HTA controlada, Diabetes Mellitus tipo 2, lumbalgia crónica..." class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"></textarea>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">Antecedentes Patológicos Familiares</label>
+            <textarea id="w_antFamiliares" rows="2" placeholder="Ej. Padre con cardiopatía isquémica, madre diabética..." class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"></textarea>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-0.5">Medicación Actual</label>
+            <textarea id="w_medicacion" rows="2" placeholder="Ej. Losartán 50 mg VO QD, Metformina 850 mg..." class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"></textarea>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <button type="button" onclick="closeModal('workerModal')" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-medium">Cancelar</button>
+          <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow">Guardar Ficha</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: FICHA CLÍNICA COMPLETA Y EVOLUCIONES MÉDICAS (PECS-SSA-DM-07) -->
+  <div id="clinicalModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-2 bg-slate-50 dark:bg-slate-800/70">
+        <div class="flex-1 min-w-[240px]">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-mono text-[11px] font-bold">PECS-SSA-DM-07 · REV 01</span>
+            <h3 id="clin_title" class="font-bold text-base">Ficha de Evolución Médica</h3>
+            <span id="clin_statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold"></span>
+          </div>
+          <p id="clin_subtitle" class="text-xs text-slate-400 mt-0.5"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 ml-auto">
+          <button type="button" id="clin_toggleStatusBtn" onclick="toggleWorkerStatus(currentWorkerId)" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition"></button>
+          <button type="button" onclick="exportWorkerPDF(currentWorkerId)" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium shadow-sm transition">Imprimir / PDF Ficha</button>
+          <button type="button" onclick="editCurrentWorker()" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 text-xs font-semibold transition">Editar Datos Base</button>
+          <button type="button" onclick="closeModal('clinicalModal')" title="Cerrar ficha clínica"
+            class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition shadow-sm">
+            <span>Cerrar</span>
+            <span class="text-sm leading-none">✕</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4 space-y-3 max-h-[84vh] overflow-y-auto">
+        <div id="clin_headerGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs"></div>
+        <div id="clin_antecedentesGrid" class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs"></div>
+
+        <div class="border border-emerald-500/30 bg-emerald-500/5 rounded-xl p-3">
+          <div class="flex items-center justify-between mb-2">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-500">+ Registrar Nueva Evolución Médica</h4>
+            <span class="text-[11px] text-slate-400">Seleccione una patología del desplegable o añada una nueva</span>
+          </div>
+          <form id="evolutionForm" onsubmit="saveEvolution(event)" class="space-y-2">
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+              <div class="col-span-1 sm:col-span-2">
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">Fecha *</label>
+                <input type="date" id="ev_fecha" required class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">TA (mmHg)</label>
+                <input type="text" id="ev_ta" placeholder="120/80" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">FC (lpm)</label>
+                <input type="number" id="ev_fc" placeholder="76" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">F.R (rpm)</label>
+                <input type="number" id="ev_fr" placeholder="16" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">SatO2 (%)</label>
+                <input type="number" id="ev_sato2" min="50" max="100" placeholder="98" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">Peso (kg)</label>
+                <input type="number" step="0.1" id="ev_peso" placeholder="72.5" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold uppercase mb-0.5">Días Incap.</label>
+                <input type="number" id="ev_incapacidad" min="0" value="0" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 items-end">
+              <div class="flex flex-col justify-between">
+                <div class="flex items-center justify-between gap-1 mb-0.5 min-h-[16px]">
+                  <label class="text-[10px] font-semibold uppercase leading-tight whitespace-nowrap">Motivo de Consulta *</label>
+                </div>
+                <input type="text" id="ev_motivo" required placeholder="Control periódico / Sintomatología" class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs leading-normal" />
+              </div>
+              <div class="flex flex-col justify-between">
+                <div class="flex items-center justify-between gap-1 mb-0.5 min-h-[16px]">
+                  <label class="text-[10px] font-semibold uppercase leading-tight whitespace-nowrap">Evolución Clínica *</label>
+                </div>
+                <input type="text" id="ev_evolucion" required placeholder="Paciente estable, sin signos de alarma..." class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs leading-normal" />
+              </div>
+              <div class="relative flex flex-col justify-between">
+                <div class="flex items-center justify-between gap-1.5 mb-0.5 min-h-[16px]">
+                  <label for="ev_diagnostico_input" class="text-[10px] font-semibold uppercase leading-tight whitespace-nowrap">Diagnóstico (Patología) *</label>
+                  <button type="button" onclick="saveCurrentDiagnosisToCatalog()" class="text-[10px] text-emerald-500 hover:underline font-semibold leading-tight whitespace-nowrap shrink-0">+ Guardar en catálogo</button>
+                </div>
+                <div class="relative flex items-center">
+                  <input type="text" id="ev_diagnostico_input" autocomplete="off" required
+                    placeholder="Escriba código CIE-10 o patología..."
+                    oninput="filterDiagnosisSuggestions()"
+                    onfocus="filterDiagnosisSuggestions()"
+                    class="w-full px-2 py-1 pr-6 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 focus:border-emerald-500 focus:outline-none text-xs leading-normal" />
+                  <button type="button" onclick="toggleDiagnosisDropdown()" title="Ver todas las patologías"
+                    class="absolute right-1.5 text-[10px] text-slate-400 hover:text-emerald-500 px-0.5 leading-none">▾</button>
+                </div>
+                <div id="ev_diagnostico_suggestions"
+                  class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xl z-50 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                </div>
+              </div>
+              <div class="flex flex-col justify-between">
+                <div class="flex items-center justify-between gap-1 mb-0.5 min-h-[16px]">
+                  <label class="text-[10px] font-semibold uppercase leading-tight whitespace-nowrap">Tratamiento / Indicaciones *</label>
+                </div>
+                <input type="text" id="ev_tratamiento" required placeholder="Continuar esquema, hidratación, control..." class="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs leading-normal" />
+              </div>
+            </div>
+
+            <div class="flex justify-end">
+              <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Añadir Evolución</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider">Historial de Evoluciones Médicas</span>
+            <span id="clin_evCount" class="text-[11px] text-slate-400">0 atenciones</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-100 dark:bg-slate-800/40 text-[10px] uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <th class="py-1.5 px-2">Fecha</th>
+                  <th class="py-1.5 px-2">Motivo Consulta</th>
+                  <th class="py-1.5 px-2">Evolución</th>
+                  <th class="py-1.5 px-2">TA</th>
+                  <th class="py-1.5 px-2">FC</th>
+                  <th class="py-1.5 px-2">FR</th>
+                  <th class="py-1.5 px-2">SatO2</th>
+                  <th class="py-1.5 px-2">Peso</th>
+                  <th class="py-1.5 px-2">Diagnóstico</th>
+                  <th class="py-1.5 px-2">Tratamiento</th>
+                  <th class="py-1.5 px-2 text-center">Incap.</th>
+                  <th class="py-1.5 px-2 text-right"></th>
+                </tr>
+              </thead>
+              <tbody id="clin_evolutionsBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: GESTOR DE CATÁLOGO DE PATOLOGÍAS / DIAGNÓSTICOS -->
+  <div id="catalogModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 bg-slate-50 dark:bg-slate-800/70">
+        <div>
+          <h3 class="font-bold text-sm">Catálogo Personalizado de Patologías / Diagnósticos</h3>
+          <p class="text-[11px] text-slate-400">Las patologías guardadas aquí aparecerán en el desplegable de diagnóstico y alimentarán la estadística.</p>
+        </div>
+        <button type="button" onclick="closeModal('catalogModal')" title="Cerrar catálogo"
+          class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition shrink-0 shadow-sm">
+          <span>Cerrar</span>
+          <span class="text-sm leading-none">✕</span>
+        </button>
+      </div>
+
+      <div class="p-4 space-y-3">
+        <form onsubmit="addCatalogDiagnosis(event)" class="flex gap-2">
+          <input type="text" id="newCatalogInput" required placeholder="Ej. M54.5 Lumbago no especificado / E11 Diabetes Mellitus tipo 2..." class="flex-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500" />
+          <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">+ Agregar Patología</button>
+        </form>
+
+        <div class="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800" id="catalogListContainer"></div>
+
+        <div class="flex justify-between items-center pt-2 border-t border-slate-200 dark:border-slate-800">
+          <button type="button" onclick="resetDefaultCatalog()" class="text-[11px] text-slate-400 hover:text-slate-200 underline">Restaurar patologías base SSO</button>
+          <button type="button" onclick="closeModal('catalogModal')" class="px-3.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-medium">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: DIRECTORIO DE TRABAJADORES (trabajadores_pecs) -->
+  <div id="directoryModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-3 bg-slate-50 dark:bg-slate-800/70">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-mono text-[11px] font-bold">trabajadores_pecs</span>
+            <h3 class="font-bold text-sm">Directorio General de Trabajadores · Control de Estado Laboral</h3>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-0.5">Sincronizado con el directorio compartido `trabajadores_pecs`. Alterne entre Activo y Retirado conservando todo el historial clínico.</p>
+        </div>
+        <button type="button" onclick="closeModal('directoryModal')" title="Cerrar directorio"
+          class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition shrink-0 shadow-sm">
+          <span>Cerrar</span>
+          <span class="text-sm leading-none">✕</span>
+        </button>
+      </div>
+
+      <div class="p-4 space-y-3 max-h-[84vh] overflow-y-auto">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 flex-1">
+            <input type="text" id="dirSearchInput" oninput="renderDirectoryModal()" placeholder="Buscar por nombre, cédula, cargo o área..." class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs w-full sm:w-72 focus:outline-none focus:border-emerald-500" />
+            <select id="dirStatusFilter" onchange="renderDirectoryModal()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:border-emerald-500">
+              <option value="">Todos los estados</option>
+              <option value="Activo">Solo Activos</option>
+              <option value="Retirado">Solo Retirados</option>
+            </select>
+          </div>
+          <div id="dirSummaryBadges" class="flex items-center gap-2 text-xs"></div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-2 px-3">Trabajador</th>
+                <th class="py-2 px-2">Cédula</th>
+                <th class="py-2 px-2">Cargo / Área</th>
+                <th class="py-2 px-2">Grupo(s) Prioritario(s)</th>
+                <th class="py-2 px-2 text-center">Evoluciones</th>
+                <th class="py-2 px-2 text-center">Estado / Fecha Retiro</th>
+                <th class="py-2 px-3 text-right">Cambio Rápido</th>
+              </tr>
+            </thead>
+            <tbody id="directoryTableBody" class="divide-y divide-slate-200 dark:divide-slate-800">
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOTIFICACIÓN FLOTANTE (TOAST) -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-medium shadow-xl border border-slate-700 dark:border-emerald-400/40"></div>
+
+  <script>
+    // =========================================================================
+    // CONFIGURACIÓN Y CONSTANTES DEL SISTEMA (PECSAMBIENTE S.A. - PECS-SSA-DM-07)
+    // =========================================================================
+    const STORAGE_KEY = 'pecsambiente_grupos_prioritarios_v1';
+    const DIRECTORY_STORAGE_KEY = 'trabajadores_pecs';
+    const DIAGNOSIS_CATALOG_KEY = 'pecsambiente_diagnosticos_catalogo_v1';
+    const THEME_KEY = 'pecsambiente_theme_v1';
+
+    const GROUPS_CATALOG_KEY = 'pecsambiente_grupos_catalogo_v1';
+    const DEFAULT_priorityGroups = [
+      'Adulto mayor (≥60 años)',
+      'Embarazo / Lactancia',
+      'Discapacidad',
+      'Enfermedad crónica / Riesgo metabólico',
+      'Condición inmunológica / Antecedente relevante',
+      'Otro grupo prioritario'
+    ];
+
+    const DEFAULT_DIAGNOSES = [
+      'I10 Hipertensión esencial (primaria)',
+      'E11.9 Diabetes mellitus tipo 2 sin complicaciones',
+      'E66.9 Obesidad no especificada',
+      'E78.5 Hiperlipidemia no especificada',
+      'Z34.8 Supervisión de otros embarazos normales',
+      'Z73.6 Limitación de actividades debido a discapacidad',
+      'M54.5 Lumbago no especificado',
+      'J00 Rinofaringitis aguda (resfriado común)',
+      'R51 Cefalea tensional',
+      'E86 Depleción del volumen / Deshidratación leve'
+    ];
+
+    const DISTINCT_PALETTE = [
+      '#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6',
+      '#f43f5e', '#84cc16', '#3b82f6', '#f97316', '#14b8a6', '#a855f7'
+    ];
+
+    let workers = [];
+    let diagnosisCatalog = [];
+    let priorityGroups = [];
+    let currentWorkerId = null;
+    let activeBottomTab = 'charts';
+    let latestPathStats = [];
+    let chartGroupsInstance = null;
+    let chartVulnerableAreasInstance = null;
+    let chartPathologiesInstance = null;
+
+    // =========================================================================
+    // INICIALIZACIÓN Y CONTROL DE PESTAÑAS INFERIORES
+    // =========================================================================
+    const FONT_SCALE_KEY = 'pecsambiente_font_scale_v1';
+    let currentFontScale = 1;
+
+    function initFontScale() {
+      const saved = parseFloat(localStorage.getItem(FONT_SCALE_KEY));
+      currentFontScale = (!isNaN(saved) && saved >= 0.85 && saved <= 1.5) ? saved : 1;
+      applyFontScale(currentFontScale, false);
+    }
+
+    function applyFontScale(scale, persist = true) {
+      const clamped = Math.min(1.5, Math.max(0.85, Number(scale.toFixed(2))));
+      currentFontScale = clamped;
+      document.documentElement.style.setProperty('--app-font-scale', String(clamped));
+      const labelEl = document.getElementById('fontScaleLabel');
+      if (labelEl) {
+        labelEl.innerHTML = `<span class="text-xs font-extrabold">A</span><span class="font-mono text-[10px] opacity-80">${Math.round(clamped * 100)}%</span>`;
+      }
+      if (persist) {
+        localStorage.setItem(FONT_SCALE_KEY, String(clamped));
+        if (typeof renderCharts === 'function' && activeBottomTab === 'charts' && statsDrawerOpen) {
+          renderCharts(getFilteredWorkers(), latestPathStats);
+        }
+        showToast(`Tamaño de letra: ${Math.round(clamped * 100)}%`);
+      }
+    }
+
+    function adjustFontScale(delta) {
+      applyFontScale(currentFontScale + delta, true);
+    }
+
+    function resetFontScale() {
+      applyFontScale(1, true);
+    }
+
+    function bindFontWheelControl() {
+      const ctrl = document.getElementById('fontSizeWheelControl');
+      if (!ctrl || ctrl._wheelBound) return;
+      ctrl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.deltaY < 0 ? 0.05 : -0.05;
+        applyFontScale(currentFontScale + step, true);
+      }, { passive: false });
+      ctrl._wheelBound = true;
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      initFontScale();
+      bindFontWheelControl();
+      loadPriorityGroups();
+      populateGroupControls();
+      loadDiagnosisCatalog();
+      loadFromStorage();
+      if (workers.length === 0) {
+        loadDemoData(false);
+      }
+      syncCatalogWithExistingEvolutions();
+      syncGroupsWithWorkers();
+      populateGroupControls(true);
+      renderDashboard();
+    });
+
+    let statsDrawerOpen = true;
+
+    function toggleStatsDrawer(forceState = null) {
+      statsDrawerOpen = forceState !== null ? forceState : !statsDrawerOpen;
+      const body = document.getElementById('statsDrawerBody');
+      const chevron = document.getElementById('statsDrawerChevron');
+      const subNav = document.getElementById('subTabsNav');
+      if (statsDrawerOpen) {
+        body.classList.remove('hidden');
+        subNav.classList.remove('opacity-50');
+        chevron.textContent = 'Ocultar ▲';
+        if (activeBottomTab === 'charts') {
+          renderCharts(getFilteredWorkers(), latestPathStats);
+        }
+      } else {
+        body.classList.add('hidden');
+        subNav.classList.add('opacity-50');
+        chevron.textContent = 'Mostrar ▼';
+      }
+    }
+
+    function switchBottomTab(tabName) {
+      activeBottomTab = tabName;
+      if (!statsDrawerOpen) {
+        toggleStatsDrawer(true);
+      }
+      const btnCharts = document.getElementById('tabBtnCharts');
+      const btnMorbidity = document.getElementById('tabBtnMorbidity');
+      const panelCharts = document.getElementById('tabPanelCharts');
+      const panelMorbidity = document.getElementById('tabPanelMorbidity');
+
+      const activeClasses = ['border-sky-500', 'text-sky-600', 'dark:text-sky-400', 'bg-white', 'dark:bg-slate-900'];
+      const inactiveClasses = ['border-transparent', 'text-slate-500', 'dark:text-slate-400'];
+
+      if (tabName === 'charts') {
+        panelCharts.classList.remove('hidden');
+        panelMorbidity.classList.add('hidden');
+        btnCharts.classList.add(...activeClasses);
+        btnCharts.classList.remove(...inactiveClasses);
+        btnMorbidity.classList.remove(...activeClasses);
+        btnMorbidity.classList.add(...inactiveClasses);
+        renderCharts(getFilteredWorkers(), latestPathStats);
+      } else {
+        panelCharts.classList.add('hidden');
+        panelMorbidity.classList.remove('hidden');
+        btnMorbidity.classList.add(...activeClasses);
+        btnMorbidity.classList.remove(...inactiveClasses);
+        btnCharts.classList.remove(...activeClasses);
+        btnCharts.classList.add(...inactiveClasses);
+        renderMorbidityTabContent();
+      }
+    }
+
+    function initTheme() {
+      const saved = localStorage.getItem(THEME_KEY) || 'dark';
+      const html = document.documentElement;
+      if (saved === 'dark') {
+        html.classList.add('dark');
+        document.getElementById('themeBtn').textContent = '☀️';
+      } else {
+        html.classList.remove('dark');
+        document.getElementById('themeBtn').textContent = '🌙';
+      }
+    }
+
+    function applyThemeState(targetDark) {
+      const html = document.documentElement;
+      if (targetDark) {
+        html.classList.add('dark');
+      } else {
+        html.classList.remove('dark');
+      }
+      localStorage.setItem(THEME_KEY, targetDark ? 'dark' : 'light');
+      const btn = document.getElementById('themeBtn');
+      if (btn) btn.textContent = targetDark ? '☀️' : '🌙';
+      renderCharts(getFilteredWorkers(), latestPathStats);
+    }
+
+    function runFallbackCircleReveal(x, y, maxRadius, targetDark, collapseToButton) {
+      const overlay = document.createElement('div');
+      const r = Math.ceil(maxRadius);
+      const bg = collapseToButton ? '#060913' : '#f1f5f9';
+      const startClip = collapseToButton ? `circle(${r}px at ${x}px ${y}px)` : `circle(0px at ${x}px ${y}px)`;
+      const endClip = collapseToButton ? `circle(0px at ${x}px ${y}px)` : `circle(${r}px at ${x}px ${y}px)`;
+
+      if (collapseToButton) {
+        applyThemeState(targetDark);
+      }
+
+      overlay.style.cssText = `
+        position: fixed;
+        inset: 0;
+        z-index: 9998;
+        pointer-events: none;
+        background: ${bg};
+        clip-path: ${startClip};
+        transition: clip-path 1.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+        opacity: 1;
+      `;
+      document.body.appendChild(overlay);
+
+      if (!collapseToButton) {
+        applyThemeState(targetDark);
+      }
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          overlay.style.clipPath = endClip;
+        });
+      });
+
+      setTimeout(() => {
+        overlay.style.opacity = '0';
+        setTimeout(() => overlay.remove(), 260);
+      }, 1360);
+    }
+
+    function toggleTheme(event) {
+      const html = document.documentElement;
+      const targetDark = !html.classList.contains('dark');
+      const collapseToButton = !targetDark;
+      const btn = document.getElementById('themeBtn');
+
+      let x = window.innerWidth - 28;
+      let y = 24;
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        x = rect.left + rect.width / 2;
+        y = rect.top + rect.height / 2;
+      } else if (event && typeof event.clientX === 'number') {
+        x = event.clientX;
+        y = event.clientY;
+      }
+
+      const maxRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      html.style.setProperty('--theme-x', `${x}px`);
+      html.style.setProperty('--theme-y', `${y}px`);
+      html.style.setProperty('--theme-r', `${Math.ceil(maxRadius)}px`);
+      html.classList.remove('theme-dir-expand', 'theme-dir-collapse');
+      html.classList.add(collapseToButton ? 'theme-dir-collapse' : 'theme-dir-expand');
+
+      if (typeof document.startViewTransition === 'function') {
+        const vt = document.startViewTransition(() => {
+          applyThemeState(targetDark);
+        });
+        vt.finished.finally(() => {
+          html.classList.remove('theme-dir-expand', 'theme-dir-collapse');
+        });
+      } else {
+        runFallbackCircleReveal(x, y, maxRadius, targetDark, collapseToButton);
+        setTimeout(() => {
+          html.classList.remove('theme-dir-expand', 'theme-dir-collapse');
+        }, 1630);
+      }
+    }
+
+    function toggleMenu(id) {
+      document.getElementById(id).classList.toggle('hidden');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    function loadPriorityGroups() {
+      try {
+        const raw = localStorage.getItem(GROUPS_CATALOG_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          priorityGroups = Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_priorityGroups];
+        } else {
+          priorityGroups = [...DEFAULT_priorityGroups];
+          savePriorityGroups();
+        }
+      } catch (e) {
+        priorityGroups = [...DEFAULT_priorityGroups];
+      }
+    }
+
+    function savePriorityGroups() {
+      localStorage.setItem(GROUPS_CATALOG_KEY, JSON.stringify(priorityGroups));
+    }
+
+    function syncGroupsWithWorkers() {
+      let added = false;
+      workers.forEach(w => {
+        (w.grupos || []).forEach(g => {
+          const clean = (g || '').trim();
+          if (clean && !priorityGroups.includes(clean)) {
+            priorityGroups.push(clean);
+            added = true;
+          }
+        });
+      });
+      if (added) savePriorityGroups();
+    }
+
+    function populateGroupControls(preserveChecked = false) {
+      const filterSelect = document.getElementById('filterGroup');
+      const prevFilter = filterSelect ? filterSelect.value : '';
+      const checkboxContainer = document.getElementById('priorityCheckboxes');
+      const checkedValues = preserveChecked
+        ? [...document.querySelectorAll('input[name="w_grupos"]:checked')].map(cb => cb.value)
+        : [];
+
+      if (filterSelect) {
+        filterSelect.innerHTML = '<option value="">Todos los grupos</option>';
+        priorityGroups.forEach(group => {
+          const opt = document.createElement('option');
+          opt.value = group;
+          opt.textContent = group;
+          filterSelect.appendChild(opt);
+        });
+        filterSelect.value = priorityGroups.includes(prevFilter) ? prevFilter : '';
+      }
+
+      if (checkboxContainer) {
+        checkboxContainer.innerHTML = '';
+        priorityGroups.forEach((group, idx) => {
+          const wrapper = document.createElement('div');
+          wrapper.className = 'flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:border-emerald-500';
+          const isChecked = checkedValues.includes(group) ? 'checked' : '';
+          wrapper.innerHTML = `
+            <label class="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+              <input type="checkbox" name="w_grupos" value="${group.replace(/"/g, '&quot;')}" ${isChecked} class="rounded text-emerald-600 focus:ring-emerald-500 shrink-0" />
+              <span class="truncate" title="${group.replace(/"/g, '&quot;')}">${group}</span>
+            </label>
+            <button type="button" onclick="removePriorityGroupOption(${idx})" title="Quitar opción de grupo" class="text-rose-500 hover:bg-rose-500/15 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">✕</button>
+          `;
+          checkboxContainer.appendChild(wrapper);
+        });
+      }
+    }
+
+    function addPriorityGroupOption() {
+      const input = document.getElementById('newGroupOptionInput');
+      const val = input.value.trim();
+      if (!val) {
+        input.focus();
+        return;
+      }
+      if (priorityGroups.some(g => g.toLowerCase() === val.toLowerCase())) {
+        alert('Esa clasificación de grupo prioritario ya existe.');
+        return;
+      }
+      priorityGroups.push(val);
+      savePriorityGroups();
+      input.value = '';
+      populateGroupControls(true);
+      const newCb = [...document.querySelectorAll('input[name="w_grupos"]')].find(cb => cb.value === val);
+      if (newCb) newCb.checked = true;
+      renderDashboard();
+      showToast('Grupo prioritario agregado');
+    }
+
+    function removePriorityGroupOption(index) {
+      const target = priorityGroups[index];
+      if (!target) return;
+      if (priorityGroups.length <= 1) {
+        alert('Debe existir al menos una opción de grupo prioritario.');
+        return;
+      }
+      if (!confirm(`¿Quitar "${target}" de las opciones de Clasificación de Grupo(s) Prioritario(s)?`)) return;
+      priorityGroups.splice(index, 1);
+      savePriorityGroups();
+      populateGroupControls(true);
+      renderDashboard();
+      showToast('Opción de grupo eliminada');
+    }
+
+    function resetDefaultGroups() {
+      if (!confirm('¿Restaurar las clasificaciones base de grupos prioritarios?')) return;
+      DEFAULT_priorityGroups.forEach(g => {
+        if (!priorityGroups.includes(g)) priorityGroups.push(g);
+      });
+      savePriorityGroups();
+      populateGroupControls(true);
+      renderDashboard();
+      showToast('Grupos prioritarios base restaurados');
+    }
+
+    // =========================================================================
+    // CATÁLOGO PERSONALIZADO DE PATOLOGÍAS / DIAGNÓSTICOS
+    // =========================================================================
+    function loadDiagnosisCatalog() {
+      try {
+        const raw = localStorage.getItem(DIAGNOSIS_CATALOG_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          diagnosisCatalog = Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_DIAGNOSES];
+        } else {
+          diagnosisCatalog = [...DEFAULT_DIAGNOSES];
+          saveDiagnosisCatalog();
+        }
+      } catch (e) {
+        diagnosisCatalog = [...DEFAULT_DIAGNOSES];
+      }
+    }
+
+    function saveDiagnosisCatalog() {
+      localStorage.setItem(DIAGNOSIS_CATALOG_KEY, JSON.stringify(diagnosisCatalog));
+    }
+
+    function syncCatalogWithExistingEvolutions() {
+      let added = false;
+      workers.forEach(w => {
+        (w.evoluciones || []).forEach(ev => {
+          const d = (ev.diagnostico || '').trim();
+          if (d && !diagnosisCatalog.includes(d)) {
+            diagnosisCatalog.push(d);
+            added = true;
+          }
+        });
+      });
+      if (added) saveDiagnosisCatalog();
+    }
+
+    function populateDiagnosisDropdowns() {
+      const filterSelect = document.getElementById('filterPathology');
+      const prevFilterVal = filterSelect.value;
+      filterSelect.innerHTML = '<option value="">Todas las patologías</option>';
+      diagnosisCatalog.forEach(diag => {
+        const opt = document.createElement('option');
+        opt.value = diag;
+        opt.textContent = diag;
+        filterSelect.appendChild(opt);
+      });
+      filterSelect.value = diagnosisCatalog.includes(prevFilterVal) ? prevFilterVal : '';
+    }
+
+    function highlightMatch(text, query) {
+      if (!query) return text;
+      const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(${escapedQuery})`, 'ig');
+      return text.replace(regex, '<mark class="bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-semibold rounded px-0.5">$1</mark>');
+    }
+
+    function filterDiagnosisSuggestions(showAllWhenEmpty = true) {
+      const input = document.getElementById('ev_diagnostico_input');
+      const box = document.getElementById('ev_diagnostico_suggestions');
+      if (!input || !box) return;
+
+      const q = input.value.trim();
+      const qLower = q.toLowerCase();
+
+      const matches = qLower
+        ? diagnosisCatalog.filter(d => d.toLowerCase().includes(qLower))
+        : (showAllWhenEmpty ? [...diagnosisCatalog] : []);
+
+      if (matches.length === 0 && !q) {
+        box.classList.add('hidden');
+        return;
+      }
+
+      let htmlRows = '';
+      if (matches.length > 0) {
+        htmlRows += matches.map(diag => `
+          <button type="button" data-diag="${diag.replace(/"/g, '&quot;')}"
+            onmousedown="event.preventDefault(); selectDiagnosisSuggestion(this.dataset.diag)"
+            class="w-full text-left px-2.5 py-1.5 hover:bg-emerald-500/15 dark:hover:bg-emerald-500/20 flex items-center justify-between gap-2 transition">
+            <span class="truncate">${highlightMatch(diag, q)}</span>
+            <span class="text-[10px] text-slate-400 shrink-0">Elegir</span>
+          </button>
+        `).join('');
+      }
+
+      if (q && !diagnosisCatalog.some(d => d.toLowerCase() === qLower)) {
+        htmlRows += `
+          <button type="button" data-diag="${q.replace(/"/g, '&quot;')}"
+            onmousedown="event.preventDefault(); saveAndSelectDiagnosis(this.dataset.diag)"
+            class="w-full text-left px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
+            <span class="truncate">+ Guardar y usar: "${q}"</span>
+            <span class="text-[10px] uppercase shrink-0">Nuevo</span>
+          </button>
+        `;
+      } else if (matches.length === 0) {
+        htmlRows = `<div class="px-2.5 py-2 text-slate-400">Sin coincidencias en catálogo. Se guardará al registrar.</div>`;
+      }
+
+      box.innerHTML = htmlRows;
+      box.classList.remove('hidden');
+    }
+
+    function toggleDiagnosisDropdown() {
+      const box = document.getElementById('ev_diagnostico_suggestions');
+      const input = document.getElementById('ev_diagnostico_input');
+      if (!box.classList.contains('hidden')) {
+        box.classList.add('hidden');
+      } else {
+        input.focus();
+        filterDiagnosisSuggestions(true);
+      }
+    }
+
+    function selectDiagnosisSuggestion(diag) {
+      const input = document.getElementById('ev_diagnostico_input');
+      const box = document.getElementById('ev_diagnostico_suggestions');
+      input.value = diag;
+      box.classList.add('hidden');
+    }
+
+    function saveAndSelectDiagnosis(val) {
+      const clean = (val || '').trim();
+      if (!clean) return;
+      if (!diagnosisCatalog.some(d => d.toLowerCase() === clean.toLowerCase())) {
+        diagnosisCatalog.unshift(clean);
+        saveDiagnosisCatalog();
+        populateDiagnosisDropdowns();
+      }
+      selectDiagnosisSuggestion(clean);
+      showToast('Patología guardada en catálogo');
+    }
+
+    function saveCurrentDiagnosisToCatalog() {
+      const input = document.getElementById('ev_diagnostico_input');
+      const val = input.value.trim();
+      if (!val) {
+        alert('Escriba primero el código o nombre de la patología.');
+        input.focus();
+        return;
+      }
+      saveAndSelectDiagnosis(val);
+    }
+
+    document.addEventListener('click', (e) => {
+      const input = document.getElementById('ev_diagnostico_input');
+      const box = document.getElementById('ev_diagnostico_suggestions');
+      if (input && box && !e.target.closest('#ev_diagnostico_input') && !e.target.closest('#ev_diagnostico_suggestions') && !e.target.closest('[onclick="toggleDiagnosisDropdown()"]')) {
+        box.classList.add('hidden');
+      }
+    });
+
+    function openCatalogModal() {
+      renderCatalogList();
+      document.getElementById('catalogModal').classList.remove('hidden');
+    }
+
+    function renderCatalogList() {
+      const container = document.getElementById('catalogListContainer');
+      if (diagnosisCatalog.length === 0) {
+        container.innerHTML = '<div class="p-4 text-center text-xs text-slate-400">No hay patologías registradas en el catálogo.</div>';
+        return;
+      }
+      container.innerHTML = diagnosisCatalog.map((diag, idx) => `
+        <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50">
+          <span class="font-medium">${diag}</span>
+          <button type="button" onclick="removeCatalogDiagnosis(${idx})" title="Eliminar del catálogo" class="text-rose-500 hover:bg-rose-500/10 px-2 py-0.5 rounded text-[11px]">Eliminar</button>
+        </div>
+      `).join('');
+    }
+
+    function addCatalogDiagnosis(event) {
+      event.preventDefault();
+      const input = document.getElementById('newCatalogInput');
+      const val = input.value.trim();
+      if (!val) return;
+      if (diagnosisCatalog.some(d => d.toLowerCase() === val.toLowerCase())) {
+        alert('Esta patología ya se encuentra en tu catálogo.');
+        return;
+      }
+      diagnosisCatalog.unshift(val);
+      saveDiagnosisCatalog();
+      input.value = '';
+      renderCatalogList();
+      populateDiagnosisDropdowns();
+      showToast('Patología añadida al catálogo');
+    }
+
+    function removeCatalogDiagnosis(index) {
+      diagnosisCatalog.splice(index, 1);
+      saveDiagnosisCatalog();
+      renderCatalogList();
+      populateDiagnosisDropdowns();
+      showToast('Patología eliminada del catálogo');
+    }
+
+    function resetDefaultCatalog() {
+      if (!confirm('¿Restaurar las patologías base de SSO sin borrar las que ya usaste en evoluciones?')) return;
+      DEFAULT_DIAGNOSES.forEach(d => {
+        if (!diagnosisCatalog.includes(d)) diagnosisCatalog.push(d);
+      });
+      saveDiagnosisCatalog();
+      renderCatalogList();
+      populateDiagnosisDropdowns();
+      showToast('Catálogo base restaurado');
+    }
+
+    // =========================================================================
+    // PERSISTENCIA, ESTADO LABORAL Y SINCRONIZACIÓN CON trabajadores_pecs
+    // =========================================================================
+    function normalizeWorkerStatus(w) {
+      if (!w) return w;
+      const isRetirado = (w.estado || '').toLowerCase() === 'retirado';
+      w.estado = isRetirado ? 'Retirado' : 'Activo';
+      w.fechaRetiro = isRetirado ? (w.fechaRetiro || '') : '';
+      return w;
+    }
+
+    function syncWorkersDirectoryStorage() {
+      try {
+        const rawDir = localStorage.getItem(DIRECTORY_STORAGE_KEY);
+        const dirList = rawDir ? JSON.parse(rawDir) : [];
+        const dirMap = new Map(
+          (Array.isArray(dirList) ? dirList : []).map(item => [String(item.cedula || item.id || '').trim(), item])
+        );
+
+        workers.forEach(w => {
+          normalizeWorkerStatus(w);
+          const key = String(w.cedula || w.id || '').trim();
+          if (!key) return;
+          const prev = dirMap.get(key) || {};
+          dirMap.set(key, {
+            ...prev,
+            id: prev.id || w.id,
+            nombre: w.nombre,
+            cedula: w.cedula,
+            edad: w.edad || prev.edad || '',
+            fechaNac: w.fechaNac || prev.fechaNac || '',
+            cargo: w.cargo || prev.cargo || '',
+            area: w.area || prev.area || '',
+            fechaInicio: w.fechaInicio || prev.fechaInicio || '',
+            sangre: w.sangre || prev.sangre || '',
+            gruposPrioritarios: w.grupos || [],
+            estado: w.estado,
+            fechaRetiro: w.fechaRetiro || ''
+          });
+        });
+
+        localStorage.setItem(DIRECTORY_STORAGE_KEY, JSON.stringify(Array.from(dirMap.values())));
+      } catch (e) {
+        console.warn('No se pudo sincronizar trabajadores_pecs:', e);
+      }
+    }
+
+    function saveToStorage() {
+      workers.forEach(normalizeWorkerStatus);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(workers));
+      syncWorkersDirectoryStorage();
+    }
+
+    function loadFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        workers = raw ? JSON.parse(raw).map(normalizeWorkerStatus) : [];
+
+        const rawDir = localStorage.getItem(DIRECTORY_STORAGE_KEY);
+        if (rawDir && workers.length > 0) {
+          const dirList = JSON.parse(rawDir);
+          if (Array.isArray(dirList)) {
+            const dirByCedula = new Map(dirList.map(d => [String(d.cedula || '').trim(), d]));
+            workers.forEach(w => {
+              const match = dirByCedula.get(String(w.cedula || '').trim());
+              if (match && match.estado) {
+                w.estado = match.estado === 'Retirado' ? 'Retirado' : 'Activo';
+                w.fechaRetiro = w.estado === 'Retirado' ? (match.fechaRetiro || w.fechaRetiro || '') : '';
+              }
+            });
+          }
+        }
+        syncWorkersDirectoryStorage();
+      } catch (e) {
+        workers = [];
+      }
+    }
+
+    function toggleWorkerStatus(workerId, forcedState = null) {
+      const w = workers.find(x => x.id === workerId);
+      if (!w) return;
+      normalizeWorkerStatus(w);
+
+      const currentState = w.estado;
+      const nextState = forcedState || (currentState === 'Retirado' ? 'Activo' : 'Retirado');
+      if (nextState === currentState) return;
+
+      const todayISO = new Date().toISOString().slice(0, 10);
+
+      if (nextState === 'Retirado') {
+        const ok = confirm(`¿Confirma cambiar el estado de ${w.nombre} (${w.cedula}) a RETIRADO?\nSe registrará la fecha de retiro (${todayISO}) conservando todo su historial clínico.`);
+        if (!ok) return;
+        w.estado = 'Retirado';
+        w.fechaRetiro = todayISO;
+        showToast(`${w.nombre} marcado como Retirado (${todayISO})`);
+      } else {
+        const ok = confirm(`¿Confirma reactivar a ${w.nombre} (${w.cedula}) a estado ACTIVO?\nSe limpiará la fecha de retiro registrada.`);
+        if (!ok) return;
+        w.estado = 'Activo';
+        w.fechaRetiro = '';
+        showToast(`${w.nombre} reactivado a estado Activo`);
+      }
+
+      saveToStorage();
+      renderDashboard();
+
+      if (currentWorkerId === workerId && !document.getElementById('clinicalModal').classList.contains('hidden')) {
+        openClinicalModal(workerId);
+      }
+      if (!document.getElementById('directoryModal').classList.contains('hidden')) {
+        renderDirectoryModal();
+      }
+    }
+
+    function openDirectoryModal() {
+      renderDirectoryModal();
+      document.getElementById('directoryModal').classList.remove('hidden');
+    }
+
+    function renderDirectoryModal() {
+      const tbody = document.getElementById('directoryTableBody');
+      if (!tbody) return;
+      const q = (document.getElementById('dirSearchInput')?.value || '').trim().toLowerCase();
+      const statusFilter = document.getElementById('dirStatusFilter')?.value || '';
+
+      const totalActivos = workers.filter(w => (w.estado || 'Activo') !== 'Retirado').length;
+      const totalRetirados = workers.filter(w => w.estado === 'Retirado').length;
+
+      const summaryEl = document.getElementById('dirSummaryBadges');
+      if (summaryEl) {
+        summaryEl.innerHTML = `
+          <span class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold">Activos: ${totalActivos}</span>
+          <span class="px-2 py-1 rounded-lg bg-slate-500/15 text-slate-600 dark:text-slate-300 font-semibold">Retirados: ${totalRetirados}</span>
+        `;
+      }
+
+      const filtered = workers.filter(w => {
+        const st = w.estado || 'Activo';
+        if (statusFilter && st !== statusFilter) return false;
+        if (q) {
+          const hay = `${w.nombre} ${w.cedula} ${w.cargo} ${w.area} ${(w.grupos || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400">No hay trabajadores en el directorio con ese criterio.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(w => {
+        const isRet = w.estado === 'Retirado';
+        return `
+          <tr class="${isRet ? 'bg-slate-100/80 dark:bg-slate-800/35 text-slate-500 dark:text-slate-400' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'} transition">
+            <td class="py-2 px-3">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold ${isRet ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-slate-100'}">${w.nombre}</span>
+                ${isRet ? '<span class="px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-400/30 text-[10px] font-semibold">Retirado</span>' : ''}
+              </div>
+            </td>
+            <td class="py-2 px-2 font-mono text-[11px]">${w.cedula}</td>
+            <td class="py-2 px-2">
+              <div class="font-medium">${w.cargo || '—'}</div>
+              <div class="text-[11px] opacity-75">${w.area || '—'}</div>
+            </td>
+            <td class="py-2 px-2 text-[11px] max-w-[200px] truncate" title="${(w.grupos || []).join(', ')}">${(w.grupos || []).join(', ') || '—'}</td>
+            <td class="py-2 px-2 text-center font-semibold">${(w.evoluciones || []).length}</td>
+            <td class="py-2 px-2 text-center">
+              ${isRet
+                ? `<span class="inline-block px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-slate-500/25 text-[10px] font-semibold">Retirado${w.fechaRetiro ? ' · ' + w.fechaRetiro : ''}</span>`
+                : `<span class="inline-block px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-semibold">Activo</span>`
+              }
+            </td>
+            <td class="py-2 px-3 text-right whitespace-nowrap">
+              <button type="button" onclick="openClinicalModal('${w.id}')" class="px-2 py-1 rounded bg-sky-600/15 hover:bg-sky-600/25 text-sky-600 dark:text-sky-400 text-[11px] font-semibold mr-1">Ficha</button>
+              <button type="button" onclick="toggleWorkerStatus('${w.id}')"
+                class="px-2.5 py-1 rounded text-[11px] font-semibold border transition ${isRet
+                  ? 'bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-500/15 hover:bg-amber-500/20 text-slate-600 dark:text-slate-300 hover:text-amber-500 border-slate-400/30'}">
+                ${isRet ? '↺ Reactivar' : 'Marcar Retirado'}
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function loadDemoData(confirmOverwrite = true) {
+      if (confirmOverwrite && workers.length > 0) {
+        if (!confirm('¿Desea reemplazar los registros actuales con los datos de demostración SSO?')) return;
+      }
+      workers = [
+        {
+          id: 'W-1001',
+          nombre: 'CARLOS ALBERTO MENDOZA VERA',
+          cedula: '1714589234',
+          fechaNac: '1963-05-14',
+          edad: 63,
+          cargo: 'Supervisor de Operaciones',
+          area: 'Operaciones Campo (El Coca)',
+          fechaInicio: '2018-03-01',
+          peso: 81.5,
+          talla: 1.71,
+          imc: '27.87 (Sobrepeso)',
+          pa: '138/86',
+          sangre: 'O+',
+          estado: 'Activo',
+          fechaRetiro: '',
+          grupos: ['Adulto mayor (≥60 años)', 'Enfermedad crónica / Riesgo metabólico'],
+          prioridad: 'Alto',
+          antPersonales: 'Hipertensión arterial esencial diagnosticada en 2019; dislipidemia leve.',
+          antFamiliares: 'Padre con HTA y evento cerebrovascular; madre con Diabetes Mellitus tipo 2.',
+          medicacion: 'Losartán 50 mg VO cada 24h, Atorvastatina 20 mg VO noche.',
+          evoluciones: [
+            {
+              id: 'EV-1',
+              fecha: '2026-10-15',
+              motivo: 'Control periódico grupo prioritario y monitoreo térmico campo',
+              evolucion: 'Asintomático cardiovascular, adecuada hidratación oral durante jornada en El Coca.',
+              ta: '134/84',
+              fc: 74,
+              fr: 16,
+              sato2: 98,
+              peso: 82.0,
+              diagnostico: 'I10 Hipertensión esencial (primaria)',
+              tratamiento: 'Continuar Losartán 50 mg, hidratación con sales de rehidratación oral en campo.',
+              diasIncapacidad: 0
+            },
+            {
+              id: 'EV-2',
+              fecha: '2026-11-28',
+              motivo: 'Control mensual de presión arterial y perfil lipídico',
+              evolucion: 'Refiere leve cefalea vespertina post-turno; adherencia terapéutica adecuada.',
+              ta: '142/90',
+              fc: 78,
+              fr: 17,
+              sato2: 97,
+              peso: 81.5,
+              diagnostico: 'R51 Cefalea tensional',
+              tratamiento: 'Ajuste higiénico-dietético hiposódico, control de TA en 7 días, evitar exposición solar directa prolongada.',
+              diasIncapacidad: 1
+            }
+          ]
+        },
+        {
+          id: 'W-1002',
+          nombre: 'MARÍA FERNANDA QUINTERO SALAZAR',
+          cedula: '1723904512',
+          fechaNac: '1994-09-22',
+          edad: 32,
+          cargo: 'Analista Ambiental Senior',
+          area: 'Gestión Ambiental',
+          fechaInicio: '2021-07-12',
+          peso: 64.0,
+          talla: 1.62,
+          imc: '24.39 (Normal)',
+          pa: '110/70',
+          sangre: 'A+',
+          estado: 'Activo',
+          fechaRetiro: '',
+          grupos: ['Embarazo / Lactancia'],
+          prioridad: 'Alto',
+          antPersonales: 'Gestación actual de 24 semanas sin complicaciones obstétricas previas.',
+          antFamiliares: 'Sin antecedentes patológicos familiares de relevancia.',
+          medicacion: 'Ácido fólico + Hierro elemental + Calcio VO diario.',
+          evoluciones: [
+            {
+              id: 'EV-3',
+              fecha: '2026-11-18',
+              motivo: 'Seguimiento prenatal ocupacional y reubicación temporal sin exposición química',
+              evolucion: 'Buena tolerancia a jornada administrativa en oficina; sin edema ni signos de alarma.',
+              ta: '112/68',
+              fc: 82,
+              fr: 16,
+              sato2: 99,
+              peso: 64.0,
+              diagnostico: 'Z34.8 Supervisión de otros embarazos normales',
+              tratamiento: 'Mantener restricción de actividades en campo y manipulación de muestras químicas; pausas activas cada 2h.',
+              diasIncapacidad: 0
+            }
+          ]
+        },
+        {
+          id: 'W-1003',
+          nombre: 'JORGE LUIS TAPIA CHICAIZA',
+          cedula: '0502847190',
+          fechaNac: '1985-02-10',
+          edad: 41,
+          cargo: 'Operador de Unidad Vacuum',
+          area: 'Operaciones Campo (El Coca)',
+          fechaInicio: '2019-11-04',
+          peso: 93.0,
+          talla: 1.74,
+          imc: '30.72 (Obesidad I)',
+          pa: '130/82',
+          sangre: 'O+',
+          estado: 'Activo',
+          fechaRetiro: '',
+          grupos: ['Enfermedad crónica / Riesgo metabólico'],
+          prioridad: 'Moderado',
+          antPersonales: 'Diabetes Mellitus tipo 2 diagnosticada en 2023; obesidad grado I.',
+          antFamiliares: 'Madre y hermano con Diabetes Mellitus tipo 2.',
+          medicacion: 'Metformina 850 mg VO BID.',
+          evoluciones: [
+            {
+              id: 'EV-4',
+              fecha: '2026-12-02',
+              motivo: 'Control metabólico y evaluación de fatiga / somnolencia postprandial',
+              evolucion: 'Glucemia capilar ayunas 118 mg/dL. Refiere somnolencia leve tras almuerzo.',
+              ta: '128/80',
+              fc: 76,
+              fr: 16,
+              sato2: 97,
+              peso: 93.0,
+              diagnostico: 'E11.9 Diabetes mellitus tipo 2 sin complicaciones',
+              tratamiento: 'Fraccionamiento de dieta baja en carbohidratos simples, pausa activa pre-conducción, control en 30 días.',
+              diasIncapacidad: 0
+            }
+          ]
+        },
+        {
+          id: 'W-1004',
+          nombre: 'DIANA CAROLINA MORALES PAZMIÑO',
+          cedula: '1719843201',
+          fechaNac: '1990-11-03',
+          edad: 36,
+          cargo: 'Asistente de Facturación y Archivo',
+          area: 'Administración Quito',
+          fechaInicio: '2020-02-17',
+          peso: 58.0,
+          talla: 1.60,
+          imc: '22.66 (Normal)',
+          pa: '115/75',
+          sangre: 'B+',
+          estado: 'Activo',
+          fechaRetiro: '',
+          grupos: ['Discapacidad'],
+          prioridad: 'Control periódico',
+          antPersonales: 'Discapacidad física motriz leve en miembro inferior derecho (42% carnet MSP).',
+          antFamiliares: 'Niega antecedentes relevantes.',
+          medicacion: 'Ninguna de uso crónico.',
+          evoluciones: [
+            {
+              id: 'EV-5',
+              fecha: '2026-11-05',
+              motivo: 'Control ergonómico y evaluación osteomuscular semestral',
+              evolucion: 'Puesto de trabajo adaptado con silla ergonómica y reposapiés; sin dolor lumbar.',
+              ta: '114/72',
+              fc: 70,
+              fr: 15,
+              sato2: 98,
+              peso: 58.0,
+              diagnostico: 'Z73.6 Limitación de actividades debido a discapacidad',
+              tratamiento: 'Continuar programa de ergonomía laboral y fisioterapia preventiva.',
+              diasIncapacidad: 0
+            }
+          ]
+        },
+        {
+          id: 'W-1005',
+          nombre: 'SEGUNDO PATRICIO GUAMÁN TOAPANTA',
+          cedula: '1709348127',
+          fechaNac: '1978-07-29',
+          edad: 48,
+          cargo: 'Técnico Mecánico Industrial',
+          area: 'Mantenimiento Industrial',
+          fechaInicio: '2017-08-21',
+          peso: 76.0,
+          talla: 1.69,
+          imc: '26.61 (Sobrepeso)',
+          pa: '124/80',
+          sangre: 'O-',
+          estado: 'Retirado',
+          fechaRetiro: '2026-12-06',
+          grupos: ['Condición inmunológica / Antecedente relevante'],
+          prioridad: 'Moderado',
+          antPersonales: 'Antecedente de artritis reumatoide en remisión clínica bajo tratamiento inmunomodulador.',
+          antFamiliares: 'Hermana con hipotiroidismo.',
+          medicacion: 'Metotrexato 10 mg semanal + Ácido fólico 5 mg.',
+          evoluciones: [
+            {
+              id: 'EV-6',
+              fecha: '2026-12-04',
+              motivo: 'Cuadro respiratorio alto agudo y verificación de esquema vacunal',
+              evolucion: 'Rinorrea hialina y odinofagia de 24h sin fiebre ni dificultad respiratoria.',
+              ta: '122/78',
+              fc: 84,
+              fr: 18,
+              sato2: 96,
+              peso: 76.0,
+              diagnostico: 'J00 Rinofaringitis aguda (resfriado común)',
+              tratamiento: 'Paracetamol 500 mg c/8h por 3 días, reposo domiciliario 2 días, aislamiento respiratorio.',
+              diasIncapacidad: 2
+            }
+          ]
+        }
+      ];
+      syncCatalogWithExistingEvolutions();
+      saveToStorage();
+      renderDashboard();
+      showToast('Datos de demostración SSO cargados correctamente');
+    }
+
+    function clearAllData() {
+      if (!confirm('¿Está seguro de eliminar todos los registros almacenados localmente?')) return;
+      workers = [];
+      saveToStorage();
+      renderDashboard();
+      showToast('Base de datos local vaciada');
+    }
+
+    function exportJSON() {
+      const payload = { workers, diagnosisCatalog, priorityGroups };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PECS_Grupos_Prioritarios_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Respaldo JSON descargado (incluye catálogo de patologías)');
+    }
+
+    function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed)) {
+            workers = parsed.map(normalizeWorkerStatus);
+          } else if (parsed && Array.isArray(parsed.workers)) {
+            workers = parsed.workers.map(normalizeWorkerStatus);
+            if (Array.isArray(parsed.diagnosisCatalog)) {
+              diagnosisCatalog = parsed.diagnosisCatalog;
+              saveDiagnosisCatalog();
+            }
+            if (Array.isArray(parsed.priorityGroups) && parsed.priorityGroups.length > 0) {
+              priorityGroups = parsed.priorityGroups;
+              savePriorityGroups();
+            }
+          } else {
+            throw new Error('Formato inválido');
+          }
+          syncCatalogWithExistingEvolutions();
+          saveToStorage();
+          renderDashboard();
+          showToast(`Se restauraron ${workers.length} registros`);
+        } catch (err) {
+          alert('El archivo JSON no tiene una estructura válida.');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    // =========================================================================
+    // CÁLCULOS CLÍNICOS Y UTILIDADES
+    // =========================================================================
+    function autoCalculateAge() {
+      const dob = document.getElementById('w_fechaNac').value;
+      if (!dob) return;
+      const birth = new Date(dob);
+      const today = new Date();
+      let age = today.getFullYear() - birth.getFullYear();
+      const m = today.getMonth() - birth.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+      if (age >= 0) document.getElementById('w_edad').value = age;
+    }
+
+    function calculateBMIValue(peso, tallaRaw) {
+      const p = parseFloat(peso);
+      let t = parseFloat(tallaRaw);
+      if (!p || !t || p <= 0 || t <= 0) return { num: null, label: '' };
+      if (t > 3) t = t / 100;
+      const imc = p / (t * t);
+      let cat = 'Normal';
+      if (imc < 18.5) cat = 'Bajo peso';
+      else if (imc < 25) cat = 'Normal';
+      else if (imc < 30) cat = 'Sobrepeso';
+      else if (imc < 35) cat = 'Obesidad I';
+      else if (imc < 40) cat = 'Obesidad II';
+      else cat = 'Obesidad III';
+      return { num: imc, label: `${imc.toFixed(2)} (${cat})` };
+    }
+
+    function autoCalculateBMI() {
+      const peso = document.getElementById('w_peso').value;
+      const talla = document.getElementById('w_talla').value;
+      const res = calculateBMIValue(peso, talla);
+      document.getElementById('w_imc').value = res.label;
+    }
+
+    function hasVitalOrBMIAlert(worker) {
+      const bmiRes = calculateBMIValue(worker.peso, worker.talla);
+      if (bmiRes.num && (bmiRes.num >= 30 || bmiRes.num < 18.5)) return true;
+
+      const lastEv = getLatestEvolution(worker);
+      const paStr = (lastEv && lastEv.ta) ? lastEv.ta : worker.pa;
+      if (paStr && paStr.includes('/')) {
+        const [sys, dia] = paStr.split('/').map(Number);
+        if (sys >= 140 || dia >= 90 || sys < 90 || dia < 60) return true;
+      }
+
+      if (lastEv) {
+        if (lastEv.sato2 && Number(lastEv.sato2) < 94) return true;
+        if (lastEv.fc && (Number(lastEv.fc) > 105 || Number(lastEv.fc) < 55)) return true;
+      }
+      return false;
+    }
+
+    function getLatestEvolution(worker) {
+      if (!worker.evoluciones || worker.evoluciones.length === 0) return null;
+      return [...worker.evoluciones].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))[0];
+    }
+
+    function getWorkerIncapacityDays(worker, dateFrom = '', dateTo = '') {
+      if (!worker.evoluciones) return 0;
+      return worker.evoluciones
+        .filter(ev => (!dateFrom || ev.fecha >= dateFrom) && (!dateTo || ev.fecha <= dateTo))
+        .reduce((acc, ev) => acc + (Number(ev.diasIncapacidad) || 0), 0);
+    }
+
+    function computePathologyStats(list) {
+      const dateFrom = document.getElementById('filterDateFrom').value;
+      const dateTo = document.getElementById('filterDateTo').value;
+      const map = {};
+
+      list.forEach(w => {
+        const seenWorkersForDiag = new Set();
+        (w.evoluciones || [])
+          .filter(ev => (!dateFrom || ev.fecha >= dateFrom) && (!dateTo || ev.fecha <= dateTo))
+          .forEach(ev => {
+            const diag = (ev.diagnostico || 'Sin diagnóstico').trim();
+            if (!map[diag]) {
+              map[diag] = { diagnostico: diag, atenciones: 0, trabajadores: 0, diasIncap: 0 };
+            }
+            map[diag].atenciones += 1;
+            map[diag].diasIncap += Number(ev.diasIncapacidad) || 0;
+            if (!seenWorkersForDiag.has(diag)) {
+              map[diag].trabajadores += 1;
+              seenWorkersForDiag.add(diag);
+            }
+          });
+      });
+
+      return Object.values(map).sort((a, b) => b.atenciones - a.atenciones || b.trabajadores - a.trabajadores);
+    }
+
+    // =========================================================================
+    // FILTRADO Y RENDERIZADO DEL DASHBOARD
+    // =========================================================================
+    function updateAreaFilterOptions() {
+      const select = document.getElementById('filterArea');
+      const current = select.value;
+      const areas = [...new Set(workers.map(w => w.area).filter(Boolean))].sort();
+      select.innerHTML = '<option value="">Todas las áreas</option>';
+      areas.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a;
+        opt.textContent = a;
+        select.appendChild(opt);
+      });
+      select.value = areas.includes(current) ? current : '';
+    }
+
+    function getFilteredWorkers() {
+      const q = document.getElementById('filterSearch').value.trim().toLowerCase();
+      const group = document.getElementById('filterGroup').value;
+      const pathology = document.getElementById('filterPathology').value;
+      const area = document.getElementById('filterArea').value;
+      const priority = document.getElementById('filterPriority').value;
+      const status = document.getElementById('filterStatus')?.value || '';
+      const dateFrom = document.getElementById('filterDateFrom').value;
+      const dateTo = document.getElementById('filterDateTo').value;
+
+      return workers.filter(w => {
+        const wStatus = w.estado || 'Activo';
+        if (status && wStatus !== status) return false;
+        if (group && !(w.grupos || []).includes(group)) return false;
+        if (area && w.area !== area) return false;
+        if (priority && w.prioridad !== priority) return false;
+
+        if (pathology) {
+          const hasPathology = (w.evoluciones || []).some(ev => (ev.diagnostico || '').trim() === pathology);
+          if (!hasPathology) return false;
+        }
+
+        if (dateFrom || dateTo) {
+          const hasEvInRange = (w.evoluciones || []).some(ev =>
+            (!dateFrom || ev.fecha >= dateFrom) && (!dateTo || ev.fecha <= dateTo)
+          );
+          if (!hasEvInRange) return false;
+        }
+
+        if (q) {
+          const diags = (w.evoluciones || []).map(e => `${e.diagnostico} ${e.motivo}`).join(' ');
+          const haystack = `${w.nombre} ${w.cedula} ${w.cargo} ${w.area} ${w.antPersonales} ${diags}`.toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function togglePathologyFilter(diag) {
+      const sel = document.getElementById('filterPathology');
+      sel.value = (sel.value === diag) ? '' : diag;
+      renderDashboard();
+      if (sel.value) {
+        showToast(`Nómina filtrada por: ${diag}`);
+      } else {
+        showToast('Filtro de patología limpiado');
+      }
+    }
+
+    function resetFilters() {
+      document.getElementById('filterSearch').value = '';
+      document.getElementById('filterGroup').value = '';
+      document.getElementById('filterPathology').value = '';
+      document.getElementById('filterArea').value = '';
+      document.getElementById('filterPriority').value = '';
+      if (document.getElementById('filterStatus')) document.getElementById('filterStatus').value = '';
+      document.getElementById('filterDateFrom').value = '';
+      document.getElementById('filterDateTo').value = '';
+      renderDashboard();
+    }
+
+    function renderDashboard() {
+      updateAreaFilterOptions();
+      populateDiagnosisDropdowns();
+      const filtered = getFilteredWorkers();
+      latestPathStats = computePathologyStats(filtered);
+      renderKPIs(filtered, latestPathStats);
+      renderTable(filtered);
+      renderMorbidityTabContent();
+      if (activeBottomTab === 'charts') {
+        renderCharts(filtered, latestPathStats);
+      }
+    }
+
+    function renderKPIs(list, pathStats) {
+      const dateFrom = document.getElementById('filterDateFrom').value;
+      const dateTo = document.getElementById('filterDateTo').value;
+
+      const total = list.length;
+      const highCount = list.filter(w => w.prioridad === 'Alto').length;
+
+      let totalEv = 0;
+      let latestDate = '';
+      let totalIncapDays = 0;
+      let incapWorkers = 0;
+      let alertCount = 0;
+
+      const groupCounts = {};
+
+      list.forEach(w => {
+        const evs = (w.evoluciones || []).filter(ev =>
+          (!dateFrom || ev.fecha >= dateFrom) && (!dateTo || ev.fecha <= dateTo)
+        );
+        totalEv += evs.length;
+        evs.forEach(ev => {
+          if (ev.fecha > latestDate) latestDate = ev.fecha;
+        });
+
+        const dIncap = getWorkerIncapacityDays(w, dateFrom, dateTo);
+        if (dIncap > 0) {
+          totalIncapDays += dIncap;
+          incapWorkers++;
+        }
+
+        if (hasVitalOrBMIAlert(w)) alertCount++;
+
+        (w.grupos || []).forEach(g => {
+          groupCounts[g] = (groupCounts[g] || 0) + 1;
+        });
+      });
+
+      const topGroup = Object.entries(groupCounts).sort((a, b) => b[1] - a[1])[0];
+      const topPath = pathStats[0];
+
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiHighPriority').textContent = `${highCount} prioridad alta`;
+      document.getElementById('kpiEvolutions').textContent = totalEv;
+      document.getElementById('kpiLastDate').textContent = latestDate ? `Última: ${latestDate}` : 'Sin registros';
+      document.getElementById('kpiIncapacityDays').textContent = totalIncapDays;
+      document.getElementById('kpiIncapacityCases').textContent = `${incapWorkers} trabajador(es)`;
+      document.getElementById('kpiAlerts').textContent = alertCount;
+
+      const topPathEl = document.getElementById('kpiTopPathology');
+      topPathEl.textContent = topPath ? `${topPath.diagnostico} (${topPath.atenciones})` : '—';
+      topPathEl.title = topPath ? topPath.diagnostico : '';
+      document.getElementById('kpiTopGroup').textContent = topGroup ? `Grupo: ${topGroup[0].split(' (')[0]} (${topGroup[1]})` : 'Grupo: —';
+      document.getElementById('morbidityTabBadge').textContent = pathStats.length;
+    }
+
+    function renderMorbidityTabContent() {
+      const tbody = document.getElementById('morbidityTableBody');
+      const searchQ = (document.getElementById('morbiditySearchInput')?.value || '').trim().toLowerCase();
+      const activeFilter = document.getElementById('filterPathology').value;
+
+      const totalAtenciones = latestPathStats.reduce((sum, p) => sum + p.atenciones, 0);
+      const visibleStats = latestPathStats.filter(p => !searchQ || p.diagnostico.toLowerCase().includes(searchQ));
+
+      if (visibleStats.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-6 text-center text-slate-400">
+              No hay patologías registradas que coincidan con el criterio actual.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = visibleStats.map((item, idx) => {
+        const pct = totalAtenciones ? ((item.atenciones / totalAtenciones) * 100).toFixed(1) : '0.0';
+        const isSelected = activeFilter === item.diagnostico;
+        const barColor = DISTINCT_PALETTE[idx % DISTINCT_PALETTE.length];
+
+        return `
+          <tr data-diag="${item.diagnostico.replace(/"/g, '&quot;')}" onclick="togglePathologyFilter(this.dataset.diag)"
+            class="cursor-pointer transition ${isSelected ? 'bg-indigo-500/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}">
+            <td class="py-2 px-3 font-mono text-slate-400">${idx + 1}</td>
+            <td class="py-2 px-3 font-semibold flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${barColor}"></span>
+              <span>${item.diagnostico}</span>
+            </td>
+            <td class="py-2 px-3 text-center font-bold text-indigo-500 dark:text-indigo-300">${item.atenciones}</td>
+            <td class="py-2 px-3 text-center font-semibold">${item.trabajadores}</td>
+            <td class="py-2 px-3">
+              <div class="flex items-center gap-2">
+                <div class="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full rounded-full" style="width:${pct}%; background:${barColor}"></div>
+                </div>
+                <span class="text-[11px] font-mono w-12 text-right">${pct}%</span>
+              </div>
+            </td>
+            <td class="py-2 px-3 text-center font-semibold ${item.diasIncap > 0 ? 'text-amber-500' : 'text-slate-400'}">${item.diasIncap} d</td>
+            <td class="py-2 px-3 text-right">
+              <span class="px-2 py-0.5 rounded text-[11px] font-medium ${isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                ${isSelected ? 'Filtro activo ✕' : 'Filtrar nómina'}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderCharts(list, pathStats = computePathologyStats(list)) {
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+
+      const groupLabels = priorityGroups.map(g => g.split(' (')[0]);
+      const groupData = priorityGroups.map(g => list.filter(w => (w.grupos || []).includes(g)).length);
+
+      if (chartGroupsInstance) chartGroupsInstance.destroy();
+      chartGroupsInstance = new Chart(document.getElementById('chartGroups'), {
+        type: 'doughnut',
+        data: {
+          labels: groupLabels,
+          datasets: [{
+            data: groupData,
+            backgroundColor: ['#10b981', '#ec4899', '#38bdf8', '#f59e0b', '#8b5cf6', '#64748b'],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '60%',
+          plugins: {
+            legend: {
+              position: 'right',
+              labels: { color: textColor, font: { size: 10 }, boxWidth: 11 }
+            }
+          }
+        }
+      });
+
+      const topPaths = pathStats.slice(0, 8);
+      document.getElementById('pathologyStatsTotal').textContent = `${pathStats.length} patología(s) activas`;
+      const pathLabels = topPaths.map(p => {
+        const codeOrShort = p.diagnostico.split(' ')[0];
+        return codeOrShort.length >= 3 ? codeOrShort : (p.diagnostico.length > 14 ? p.diagnostico.slice(0, 14) + '…' : p.diagnostico);
+      });
+      const pathAtenciones = topPaths.map(p => p.atenciones);
+      const pathColors = topPaths.map((_, idx) => DISTINCT_PALETTE[idx % DISTINCT_PALETTE.length]);
+
+      if (chartPathologiesInstance) chartPathologiesInstance.destroy();
+      chartPathologiesInstance = new Chart(document.getElementById('chartPathologies'), {
+        type: 'bar',
+        data: {
+          labels: pathLabels,
+          datasets: [
+            {
+              label: 'Atenciones registradas',
+              data: pathAtenciones,
+              backgroundColor: pathColors,
+              borderRadius: 6,
+              maxBarThickness: 36
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              ticks: { color: textColor, font: { size: 10 } },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: textColor, precision: 0, font: { size: 10 } },
+              grid: { color: gridColor }
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => {
+                  const idx = items[0].dataIndex;
+                  return topPaths[idx]?.diagnostico || '';
+                },
+                label: (ctx) => {
+                  const item = topPaths[ctx.dataIndex];
+                  return ` Atenciones: ${item.atenciones} | Trabajadores afectados: ${item.trabajadores}`;
+                }
+              }
+            }
+          }
+        }
+      });
+
+      const areaCounts = {};
+      list.forEach(w => {
+        const a = w.area || 'Sin área asignada';
+        areaCounts[a] = (areaCounts[a] || 0) + 1;
+      });
+      const sortedAreas = Object.entries(areaCounts).sort((a, b) => b[1] - a[1]);
+      const areaLabels = sortedAreas.map(([area]) => area.length > 18 ? area.slice(0, 18) + '…' : area);
+      const areaValues = sortedAreas.map(([, count]) => count);
+      const areaColors = sortedAreas.map((_, idx) => DISTINCT_PALETTE[(idx + 1) % DISTINCT_PALETTE.length]);
+
+      if (chartVulnerableAreasInstance) chartVulnerableAreasInstance.destroy();
+      chartVulnerableAreasInstance = new Chart(document.getElementById('chartVulnerableAreas'), {
+        type: 'bar',
+        data: {
+          labels: areaLabels,
+          datasets: [
+            {
+              label: 'Personal vulnerable',
+              data: areaValues,
+              backgroundColor: areaColors,
+              borderRadius: 6,
+              maxBarThickness: 38
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              ticks: { color: textColor, font: { size: 10 } },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: textColor, precision: 0, font: { size: 10 } },
+              grid: { color: gridColor }
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => sortedAreas[items[0].dataIndex]?.[0] || '',
+                label: (ctx) => ` Personal vulnerable: ${ctx.parsed.y} trabajador(es)`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function renderTable(list) {
+      const tbody = document.getElementById('workersTableBody');
+      document.getElementById('tableCountBadge').textContent = `${list.length} registro(s)`;
+
+      if (list.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="10" class="py-8 text-center text-slate-400">
+              No se encontraron trabajadores con los filtros aplicados. Presione <strong>"+ Nuevo Trabajador"</strong> para iniciar.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      const rowTints = [
+        'bg-white dark:bg-slate-900 border-l-4 border-l-emerald-500/75',
+        'bg-sky-50/60 dark:bg-sky-950/20 border-l-4 border-l-sky-500/75',
+        'bg-indigo-50/50 dark:bg-indigo-950/20 border-l-4 border-l-indigo-500/75',
+        'bg-amber-50/50 dark:bg-amber-950/15 border-l-4 border-l-amber-500/75',
+        'bg-teal-50/55 dark:bg-teal-950/20 border-l-4 border-l-teal-500/75',
+        'bg-purple-50/50 dark:bg-purple-950/20 border-l-4 border-l-purple-500/75'
+      ];
+
+      tbody.innerHTML = list.map((w, idx) => {
+        const lastEv = getLatestEvolution(w);
+        const incapDays = getWorkerIncapacityDays(w);
+        const alertFlag = hasVitalOrBMIAlert(w);
+        const isRetirado = (w.estado || 'Activo') === 'Retirado';
+        const rowTintClass = isRetirado
+          ? 'bg-slate-100/90 dark:bg-slate-900/55 border-l-4 border-l-slate-400/70 opacity-75'
+          : rowTints[idx % rowTints.length];
+
+        const priorityStyle =
+          w.prioridad === 'Alto' ? 'bg-rose-500/15 text-rose-500 border-rose-500/30' :
+          w.prioridad === 'Moderado' ? 'bg-amber-500/15 text-amber-500 border-amber-500/30' :
+          'bg-emerald-500/15 text-emerald-500 border-emerald-500/30';
+
+        const groupsBadges = (w.grupos || []).map(g =>
+          `<span class="inline-block px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 text-[10px] mr-1 mb-0.5">${g}</span>`
+        ).join('');
+
+        return `
+          <tr class="${rowTintClass} hover:brightness-95 dark:hover:brightness-125 transition cursor-pointer" onclick="openClinicalModal('${w.id}')">
+            <td class="py-2 px-3">
+              <div class="font-bold ${isRetirado ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-slate-100'} flex flex-wrap items-center gap-1.5">
+                <span>${w.nombre}</span>
+                ${isRetirado ? `<span title="Retirado${w.fechaRetiro ? ' el ' + w.fechaRetiro : ''}" class="px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-slate-400/30 text-[10px] font-semibold">Retirado</span>` : ''}
+                ${alertFlag ? '<span title="Alerta clínica en signos vitales o IMC" class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>' : ''}
+              </div>
+              <div class="text-[11px] font-mono text-slate-500">${w.cedula}${isRetirado && w.fechaRetiro ? ` · Retiro: ${w.fechaRetiro}` : ''}</div>
+            </td>
+            <td class="py-2 px-2">
+              <div>${w.edad ? w.edad + ' años' : '—'}</div>
+              <div class="text-[11px] text-slate-400">GS: <strong>${w.sangre || '—'}</strong></div>
+            </td>
+            <td class="py-2 px-2">
+              <div class="font-medium">${w.cargo || '—'}</div>
+              <div class="text-[11px] text-slate-400">${w.area || '—'}</div>
+            </td>
+            <td class="py-2 px-2 max-w-[230px]">${groupsBadges || '—'}</td>
+            <td class="py-2 px-2">
+              <div class="text-[11px]">IMC: <strong>${w.imc || '—'}</strong></div>
+              <div class="text-[11px] text-slate-400">PA: ${(lastEv && lastEv.ta) ? lastEv.ta : (w.pa || '—')}</div>
+            </td>
+            <td class="py-2 px-2 max-w-[220px]">
+              ${lastEv ? `
+                <div class="text-[11px] font-semibold text-sky-500">${lastEv.fecha}</div>
+                <div class="truncate text-[11px]" title="${lastEv.diagnostico}">${lastEv.diagnostico}</div>
+              ` : '<span class="text-[11px] text-slate-400">Sin evoluciones</span>'}
+            </td>
+            <td class="py-2 px-2 text-center font-bold ${incapDays > 0 ? 'text-amber-500' : 'text-slate-400'}">
+              ${incapDays}
+            </td>
+            <td class="py-2 px-2 text-center">
+              <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${priorityStyle}">${w.prioridad}</span>
+            </td>
+            <td class="py-2 px-2 text-center whitespace-nowrap" onclick="event.stopPropagation()">
+              <button type="button" onclick="toggleWorkerStatus('${w.id}')"
+                title="${isRetirado ? 'Clic para reactivar trabajador a Activo' : 'Clic para marcar trabajador como Retirado'}"
+                class="px-2 py-0.5 rounded-full border text-[10px] font-semibold transition ${isRetirado
+                  ? 'bg-slate-500/15 hover:bg-emerald-500/20 text-slate-600 dark:text-slate-300 hover:text-emerald-400 border-slate-400/35'
+                  : 'bg-emerald-500/15 hover:bg-amber-500/20 text-emerald-600 dark:text-emerald-400 hover:text-amber-400 border-emerald-500/30'}">
+                ${isRetirado ? 'Retirado ↺' : 'Activo ⇄'}
+              </button>
+            </td>
+            <td class="py-2 px-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+              <button onclick="openClinicalModal('${w.id}')" title="Ver ficha clínica y evoluciones" class="px-2 py-1 rounded bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-500 font-semibold text-[11px] mr-1">Ficha</button>
+              <button onclick="exportWorkerPDF('${w.id}')" title="Imprimir / Descargar PDF individual (PECS-SSA-DM-07)" class="px-2 py-1 rounded bg-sky-600/15 hover:bg-sky-600/25 text-sky-600 dark:text-sky-400 font-semibold text-[11px] mr-1">PDF</button>
+              <button onclick="openWorkerModal('${w.id}')" title="Editar datos base" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-[11px] mr-1">✎</button>
+              <button onclick="deleteWorker('${w.id}')" title="Eliminar trabajador" class="px-2 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[11px]">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // GESTIÓN CRUD DE TRABAJADORES Y EVOLUCIONES (PECS-SSA-DM-07)
+    // =========================================================================
+    function toggleWorkerModalRetiroField() {
+      const st = document.getElementById('w_estado').value;
+      const wrap = document.getElementById('w_fechaRetiroWrap');
+      const dateInput = document.getElementById('w_fechaRetiro');
+      if (st === 'Retirado') {
+        wrap.classList.remove('hidden');
+        if (!dateInput.value) dateInput.value = new Date().toISOString().slice(0, 10);
+      } else {
+        wrap.classList.add('hidden');
+        dateInput.value = '';
+      }
+    }
+
+    function openWorkerModal(workerId = null) {
+      populateGroupControls(false);
+      const form = document.getElementById('workerForm');
+      form.reset();
+      document.getElementById('w_id').value = '';
+      document.querySelectorAll('input[name="w_grupos"]').forEach(cb => cb.checked = false);
+
+      if (workerId) {
+        const w = workers.find(x => x.id === workerId);
+        if (!w) return;
+        document.getElementById('workerModalTitle').textContent = `Editar Ficha Base · ${w.nombre}`;
+        document.getElementById('w_id').value = w.id;
+        document.getElementById('w_nombre').value = w.nombre || '';
+        document.getElementById('w_cedula').value = w.cedula || '';
+        document.getElementById('w_fechaNac').value = w.fechaNac || '';
+        document.getElementById('w_edad').value = w.edad || '';
+        document.getElementById('w_cargo').value = w.cargo || '';
+        document.getElementById('w_area').value = w.area || '';
+        document.getElementById('w_fechaInicio').value = w.fechaInicio || '';
+        document.getElementById('w_peso').value = w.peso || '';
+        document.getElementById('w_talla').value = w.talla || '';
+        document.getElementById('w_imc').value = w.imc || '';
+        document.getElementById('w_pa').value = w.pa || '';
+        document.getElementById('w_sangre').value = w.sangre || '';
+        document.getElementById('w_estado').value = w.estado || 'Activo';
+        document.getElementById('w_fechaRetiro').value = w.fechaRetiro || '';
+        toggleWorkerModalRetiroField();
+        document.getElementById('w_prioridad').value = w.prioridad || 'Moderado';
+        document.getElementById('w_antPersonales').value = w.antPersonales || '';
+        document.getElementById('w_antFamiliares').value = w.antFamiliares || '';
+        document.getElementById('w_medicacion').value = w.medicacion || '';
+
+        document.querySelectorAll('input[name="w_grupos"]').forEach(cb => {
+          cb.checked = (w.grupos || []).includes(cb.value);
+        });
+      } else {
+        document.getElementById('workerModalTitle').textContent = 'Nuevo Registro de Trabajador · Grupo Prioritario';
+        document.getElementById('w_estado').value = 'Activo';
+        document.getElementById('w_fechaRetiro').value = '';
+        toggleWorkerModalRetiroField();
+      }
+
+      document.getElementById('workerModal').classList.remove('hidden');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function saveWorker(event) {
+      event.preventDefault();
+      const selectedGroups = [...document.querySelectorAll('input[name="w_grupos"]:checked')].map(cb => cb.value);
+      if (selectedGroups.length === 0) {
+        alert('Seleccione al menos un Grupo Prioritario para el trabajador.');
+        return;
+      }
+
+      const id = document.getElementById('w_id').value;
+      const peso = document.getElementById('w_peso').value;
+      const talla = document.getElementById('w_talla').value;
+      const bmiRes = calculateBMIValue(peso, talla);
+
+      const estadoSel = document.getElementById('w_estado').value || 'Activo';
+      const fechaRetiroInput = document.getElementById('w_fechaRetiro').value;
+      const fechaRetiroFinal = estadoSel === 'Retirado'
+        ? (fechaRetiroInput || new Date().toISOString().slice(0, 10))
+        : '';
+
+      const payload = {
+        nombre: document.getElementById('w_nombre').value.trim().toUpperCase(),
+        cedula: document.getElementById('w_cedula').value.trim(),
+        fechaNac: document.getElementById('w_fechaNac').value,
+        edad: Number(document.getElementById('w_edad').value) || '',
+        cargo: document.getElementById('w_cargo').value.trim(),
+        area: document.getElementById('w_area').value.trim(),
+        fechaInicio: document.getElementById('w_fechaInicio').value,
+        peso: peso ? Number(peso) : '',
+        talla: talla ? Number(talla) : '',
+        imc: bmiRes.label || document.getElementById('w_imc').value,
+        pa: document.getElementById('w_pa').value.trim(),
+        sangre: document.getElementById('w_sangre').value,
+        estado: estadoSel,
+        fechaRetiro: fechaRetiroFinal,
+        grupos: selectedGroups,
+        prioridad: document.getElementById('w_prioridad').value,
+        antPersonales: document.getElementById('w_antPersonales').value.trim(),
+        antFamiliares: document.getElementById('w_antFamiliares').value.trim(),
+        medicacion: document.getElementById('w_medicacion').value.trim()
+      };
+
+      if (id) {
+        const idx = workers.findIndex(w => w.id === id);
+        if (idx !== -1) {
+          workers[idx] = { ...workers[idx], ...payload };
+        }
+        showToast('Ficha de trabajador actualizada');
+      } else {
+        workers.unshift({
+          id: 'W-' + Date.now(),
+          ...payload,
+          evoluciones: []
+        });
+        showToast('Trabajador agregado a grupos prioritarios');
+      }
+
+      saveToStorage();
+      closeModal('workerModal');
+      renderDashboard();
+      if (currentWorkerId && id === currentWorkerId) {
+        openClinicalModal(currentWorkerId);
+      }
+    }
+
+    function deleteWorker(id) {
+      const w = workers.find(x => x.id === id);
+      if (!w) return;
+      if (!confirm(`¿Eliminar definitivamente la ficha de ${w.nombre} y todas sus evoluciones?`)) return;
+      workers = workers.filter(x => x.id !== id);
+      saveToStorage();
+      renderDashboard();
+      showToast('Registro eliminado');
+    }
+
+    // =========================================================================
+    // MODAL CLÍNICO Y EVOLUCIONES MÉDICAS
+    // =========================================================================
+    function openClinicalModal(workerId) {
+      const w = workers.find(x => x.id === workerId);
+      if (!w) return;
+      currentWorkerId = workerId;
+
+      const isRet = (w.estado || 'Activo') === 'Retirado';
+      document.getElementById('clin_title').textContent = w.nombre;
+      const statusBadge = document.getElementById('clin_statusBadge');
+      const toggleBtn = document.getElementById('clin_toggleStatusBtn');
+      if (statusBadge) {
+        statusBadge.textContent = isRet ? `Retirado${w.fechaRetiro ? ' (' + w.fechaRetiro + ')' : ''}` : 'Activo';
+        statusBadge.className = isRet
+          ? 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-400/35'
+          : 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
+      }
+      if (toggleBtn) {
+        toggleBtn.textContent = isRet ? '↺ Reactivar a Activo' : 'Marcar como Retirado';
+        toggleBtn.className = isRet
+          ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+          : 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition bg-slate-500/15 hover:bg-amber-500/20 text-slate-700 dark:text-slate-200 hover:text-amber-400 border-slate-400/35';
+      }
+      document.getElementById('clin_subtitle').textContent = `Cédula: ${w.cedula} · ${w.cargo} · ${w.area} · Estado: ${isRet ? 'Retirado' + (w.fechaRetiro ? ' (' + w.fechaRetiro + ')' : '') : 'Activo'} · Grupo(s): ${(w.grupos || []).join(', ')}`;
+
+      document.getElementById('clin_headerGrid').innerHTML = `
+        <div><span class="text-slate-400 block text-[10px]">EDAD / F. NAC</span><strong>${w.edad || '—'} años</strong> (${w.fechaNac || '—'})</div>
+        <div><span class="text-slate-400 block text-[10px]">F. INICIO TRABAJO</span><strong>${w.fechaInicio || '—'}</strong></div>
+        <div><span class="text-slate-400 block text-[10px]">PESO / TALLA</span><strong>${w.peso || '—'} kg / ${w.talla || '—'} m</strong></div>
+        <div><span class="text-slate-400 block text-[10px]">IMC BASAL</span><strong class="text-emerald-500">${w.imc || '—'}</strong></div>
+        <div><span class="text-slate-400 block text-[10px]">PA BASAL</span><strong>${w.pa || '—'} mmHg</strong></div>
+        <div><span class="text-slate-400 block text-[10px]">TIPO DE SANGRE</span><strong>${w.sangre || '—'}</strong></div>
+      `;
+
+      document.getElementById('clin_antecedentesGrid').innerHTML = `
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+          <span class="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Antecedentes Patológicos Personales</span>
+          <p>${w.antPersonales || 'Sin antecedentes registrados'}</p>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+          <span class="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Antecedentes Patológicos Familiares</span>
+          <p>${w.antFamiliares || 'Sin antecedentes registrados'}</p>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+          <span class="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Medicación Actual</span>
+          <p>${w.medicacion || 'Ninguna'}</p>
+        </div>
+      `;
+
+      populateDiagnosisDropdowns();
+      document.getElementById('ev_diagnostico_input').value = '';
+      document.getElementById('ev_diagnostico_suggestions').classList.add('hidden');
+      document.getElementById('ev_fecha').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('ev_peso').value = w.peso || '';
+
+      renderEvolutionsTable(w);
+      document.getElementById('clinicalModal').classList.remove('hidden');
+    }
+
+    function editCurrentWorker() {
+      if (!currentWorkerId) return;
+      const targetId = currentWorkerId;
+      closeModal('clinicalModal');
+      openWorkerModal(targetId);
+    }
+
+    function renderEvolutionsTable(worker) {
+      const tbody = document.getElementById('clin_evolutionsBody');
+      const evs = [...(worker.evoluciones || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+      document.getElementById('clin_evCount').textContent = `${evs.length} atención(es)`;
+
+      if (evs.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="12" class="py-5 text-center text-slate-400">No hay evoluciones médicas registradas para este trabajador.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = evs.map(ev => `
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <td class="py-1.5 px-2 whitespace-nowrap font-semibold">${ev.fecha}</td>
+          <td class="py-1.5 px-2">${ev.motivo}</td>
+          <td class="py-1.5 px-2">${ev.evolucion}</td>
+          <td class="py-1.5 px-2 whitespace-nowrap">${ev.ta || '—'}</td>
+          <td class="py-1.5 px-2">${ev.fc || '—'}</td>
+          <td class="py-1.5 px-2">${ev.fr || '—'}</td>
+          <td class="py-1.5 px-2">${ev.sato2 ? ev.sato2 + '%' : '—'}</td>
+          <td class="py-1.5 px-2">${ev.peso || '—'}</td>
+          <td class="py-1.5 px-2 font-medium text-sky-500">${ev.diagnostico}</td>
+          <td class="py-1.5 px-2">${ev.tratamiento}</td>
+          <td class="py-1.5 px-2 text-center font-bold ${Number(ev.diasIncapacidad) > 0 ? 'text-amber-500' : ''}">${ev.diasIncapacidad || 0}</td>
+          <td class="py-1.5 px-2 text-right">
+            <button onclick="deleteEvolution('${ev.id}')" title="Eliminar evolución" class="text-rose-500 hover:underline text-[11px]">✕</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function saveEvolution(event) {
+      event.preventDefault();
+      const w = workers.find(x => x.id === currentWorkerId);
+      if (!w) return;
+
+      const diagnosticoFinal = document.getElementById('ev_diagnostico_input').value.trim();
+      if (!diagnosticoFinal) {
+        alert('Escriba o seleccione un diagnóstico (patología).');
+        document.getElementById('ev_diagnostico_input').focus();
+        return;
+      }
+      if (!diagnosisCatalog.some(d => d.toLowerCase() === diagnosticoFinal.toLowerCase())) {
+        diagnosisCatalog.unshift(diagnosticoFinal);
+        saveDiagnosisCatalog();
+      }
+      document.getElementById('ev_diagnostico_suggestions').classList.add('hidden');
+
+      const newEv = {
+        id: 'EV-' + Date.now(),
+        fecha: document.getElementById('ev_fecha').value,
+        motivo: document.getElementById('ev_motivo').value.trim(),
+        evolucion: document.getElementById('ev_evolucion').value.trim(),
+        ta: document.getElementById('ev_ta').value.trim(),
+        fc: document.getElementById('ev_fc').value ? Number(document.getElementById('ev_fc').value) : '',
+        fr: document.getElementById('ev_fr').value ? Number(document.getElementById('ev_fr').value) : '',
+        sato2: document.getElementById('ev_sato2').value ? Number(document.getElementById('ev_sato2').value) : '',
+        peso: document.getElementById('ev_peso').value ? Number(document.getElementById('ev_peso').value) : '',
+        diagnostico: diagnosticoFinal,
+        tratamiento: document.getElementById('ev_tratamiento').value.trim(),
+        diasIncapacidad: Number(document.getElementById('ev_incapacidad').value) || 0
+      };
+
+      if (!w.evoluciones) w.evoluciones = [];
+      w.evoluciones.push(newEv);
+
+      if (newEv.peso) {
+        w.peso = newEv.peso;
+        const bmi = calculateBMIValue(w.peso, w.talla);
+        if (bmi.label) w.imc = bmi.label;
+      }
+
+      saveToStorage();
+      document.getElementById('evolutionForm').reset();
+      document.getElementById('ev_fecha').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('ev_incapacidad').value = 0;
+
+      openClinicalModal(w.id);
+      renderDashboard();
+      showToast('Evolución médica agregada');
+    }
+
+    function deleteEvolution(evId) {
+      const w = workers.find(x => x.id === currentWorkerId);
+      if (!w) return;
+      if (!confirm('¿Eliminar esta evolución médica?')) return;
+      w.evoluciones = (w.evoluciones || []).filter(e => e.id !== evId);
+      saveToStorage();
+      renderEvolutionsTable(w);
+      renderDashboard();
+      showToast('Evolución eliminada');
+    }
+
+    // =========================================================================
+    // EXPORTACIÓN: EXCEL (.XLSX), TSV Y PDF (PECS-SSA-DM-07)
+    // =========================================================================
+    function cleanTSVCell(val) {
+      return String(val ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+    }
+
+    function copyTSV() {
+      const list = getFilteredWorkers();
+      const headers = [
+        'NOMBRE', 'CÉDULA', 'EDAD', 'FECHA NACIMIENTO', 'CARGO', 'ÁREA DE TRABAJO',
+        'F INICIO TRABAJO', 'PESO (kg)', 'TALLA (m)', 'IMC', 'PA BASAL', 'T SANGRE',
+        'ESTADO', 'FECHA RETIRO', 'GRUPO PRIORITARIO', 'NIVEL SEGUIMIENTO', 'ANTECEDENTES PERSONALES',
+        'ANTECEDENTES FAMILIARES', 'MEDICACIÓN', 'TOTAL EVOLUCIONES', 'DÍAS INCAPACIDAD'
+      ];
+
+      const rows = list.map(w => [
+        w.nombre, w.cedula, w.edad, w.fechaNac, w.cargo, w.area,
+        w.fechaInicio, w.peso, w.talla, w.imc, w.pa, w.sangre,
+        (w.estado || 'Activo'), (w.fechaRetiro || ''), (w.grupos || []).join(' | '), w.prioridad, w.antPersonales,
+        w.antFamiliares, w.medicacion, (w.evoluciones || []).length, getWorkerIncapacityDays(w)
+      ].map(cleanTSVCell).join('\t'));
+
+      const tsv = [headers.join('\t'), ...rows].join('\n');
+      navigator.clipboard.writeText(tsv).then(() => {
+        showToast(`Copiados ${list.length} registros en formato TSV al portapapeles`);
+      }).catch(() => {
+        alert('No se pudo acceder al portapapeles. Verifique permisos del navegador.');
+      });
+    }
+
+    function exportExcel() {
+      const list = getFilteredWorkers();
+      const wb = XLSX.utils.book_new();
+
+      const consolidatedRows = list.map((w, idx) => ({
+        'N°': idx + 1,
+        'NOMBRE': w.nombre,
+        'CÉDULA': w.cedula,
+        'EDAD': w.edad,
+        'FECHA NACIMIENTO': w.fechaNac,
+        'CARGO': w.cargo,
+        'ÁREA DE TRABAJO': w.area,
+        'F INICIO TRABAJO': w.fechaInicio,
+        'PESO (kg)': w.peso,
+        'TALLA (m)': w.talla,
+        'IMC': w.imc,
+        'PA BASAL': w.pa,
+        'T SANGRE': w.sangre,
+        'ESTADO': w.estado || 'Activo',
+        'FECHA RETIRO': w.fechaRetiro || '',
+        'GRUPOS PRIORITARIOS': (w.grupos || []).join('; '),
+        'NIVEL SEGUIMIENTO': w.prioridad,
+        'ANTECEDENTES PATOLÓGICOS PERSONALES': w.antPersonales,
+        'ANTECEDENTES PATOLÓGICOS FAMILIARES': w.antFamiliares,
+        'MEDICACIÓN': w.medicacion,
+        'ATENCIONES': (w.evoluciones || []).length,
+        'DÍAS DE INCAPACIDAD': getWorkerIncapacityDays(w)
+      }));
+
+      const ws1 = XLSX.utils.json_to_sheet(consolidatedRows);
+      XLSX.utils.book_append_sheet(wb, ws1, 'Grupos_Prioritarios');
+
+      const evolutionRows = [];
+      list.forEach(w => {
+        (w.evoluciones || []).forEach(ev => {
+          evolutionRows.push({
+            'CÉDULA': w.cedula,
+            'NOMBRE': w.nombre,
+            'ESTADO': w.estado || 'Activo',
+            'ÁREA DE TRABAJO': w.area,
+            'GRUPO PRIORITARIO': (w.grupos || []).join('; '),
+            'FECHA': ev.fecha,
+            'MOTIVO DE CONSULTA': ev.motivo,
+            'EVOLUCIÓN': ev.evolucion,
+            'TA': ev.ta,
+            'FC': ev.fc,
+            'F.R': ev.fr,
+            'SatO2': ev.sato2,
+            'PESO': ev.peso,
+            'DIAGNÓSTICO': ev.diagnostico,
+            'TRATAMIENTO': ev.tratamiento,
+            'DIAS DE INCAPACIDAD': ev.diasIncapacidad
+          });
+        });
+      });
+
+      const ws2 = XLSX.utils.json_to_sheet(evolutionRows.length ? evolutionRows : [{ 'NOTA': 'Sin evoluciones registradas' }]);
+      XLSX.utils.book_append_sheet(wb, ws2, 'Evoluciones_PECS-SSA-DM-07');
+
+      const pathStats = computePathologyStats(list);
+      const totalAtenciones = pathStats.reduce((acc, p) => acc + p.atenciones, 0);
+      const statsRows = pathStats.map((p, idx) => ({
+        'N°': idx + 1,
+        'PATOLOGÍA / DIAGNÓSTICO': p.diagnostico,
+        'TOTAL ATENCIONES': p.atenciones,
+        'TRABAJADORES AFECTADOS': p.trabajadores,
+        '% DEL TOTAL ATENCIONES': totalAtenciones ? Number(((p.atenciones / totalAtenciones) * 100).toFixed(1)) : 0,
+        'DÍAS DE INCAPACIDAD': p.diasIncap
+      }));
+
+      const ws3 = XLSX.utils.json_to_sheet(statsRows.length ? statsRows : [{ 'NOTA': 'Sin estadísticas registradas' }]);
+      XLSX.utils.book_append_sheet(wb, ws3, 'Estadistica_Patologias');
+
+      XLSX.writeFile(wb, `PECSAMBIENTE_Grupos_Prioritarios_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Archivo Excel (.xlsx) generado con estadística de patologías');
+    }
+
+    function exportGeneralPDF() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const list = getFilteredWorkers();
+
+      doc.setFontSize(13);
+      doc.setFont('helvetica', 'bold');
+      doc.text('PECSAMBIENTE S.A. - CONTROL DE PERSONAL EN GRUPOS PRIORITARIOS', 14, 15);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Documento de referencia: PECS-SSA-DM-07 (REV 01) | Fecha emisión: ${new Date().toLocaleDateString('es-EC')} | Total registros: ${list.length}`, 14, 21);
+
+      const body = list.map((w, i) => [
+        i + 1,
+        w.nombre,
+        w.cedula,
+        w.edad || '—',
+        `${w.cargo}\n(${w.area})`,
+        (w.grupos || []).join(', '),
+        w.estado === 'Retirado' ? `Retirado${w.fechaRetiro ? '\n' + w.fechaRetiro : ''}` : 'Activo',
+        w.prioridad,
+        w.imc || '—',
+        getLatestEvolution(w)?.diagnostico || 'Sin evoluciones',
+        getWorkerIncapacityDays(w)
+      ]);
+
+      doc.autoTable({
+        startY: 25,
+        head: [['N°', 'Nombre', 'Cédula', 'Edad', 'Cargo / Área', 'Grupo Prioritario', 'Estado', 'Seguimiento', 'IMC', 'Último Diagnóstico', 'Incap. (d)']],
+        body,
+        styles: { fontSize: 7.2, cellPadding: 1.8 },
+        headStyles: { fillColor: [16, 185, 129] }
+      });
+
+      const pathStats = computePathologyStats(list);
+      if (pathStats.length > 0) {
+        const totalAtenciones = pathStats.reduce((acc, p) => acc + p.atenciones, 0);
+        doc.autoTable({
+          startY: doc.lastAutoTable.finalY + 6,
+          head: [['N°', 'Patología / Diagnóstico', 'Atenciones', 'Trabajadores', '% Frecuencia', 'Días Incapacidad']],
+          body: pathStats.map((p, idx) => [
+            idx + 1,
+            p.diagnostico,
+            p.atenciones,
+            p.trabajadores,
+            `${totalAtenciones ? ((p.atenciones / totalAtenciones) * 100).toFixed(1) : 0}%`,
+            p.diasIncap
+          ]),
+          styles: { fontSize: 7.5, cellPadding: 2 },
+          headStyles: { fillColor: [99, 102, 241] }
+        });
+      }
+
+      doc.save(`Reporte_Grupos_Prioritarios_${new Date().toISOString().slice(0, 10)}.pdf`);
+      showToast('Reporte PDF consolidado generado');
+    }
+
+    function exportWorkerPDF(workerId) {
+      const w = workers.find(x => x.id === workerId);
+      if (!w) return;
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+      doc.setFontSize(13);
+      doc.setFont('helvetica', 'bold');
+      doc.text('PECSAMBIENTE S.A. - REGISTRO DE EVOLUCIÓN MÉDICA', 14, 14);
+      doc.setFontSize(9);
+      doc.text('Documento No. PECS-SSA-DM-07 | REV 01', 230, 14);
+
+      const estadoLabel = (w.estado || 'Activo') === 'Retirado'
+        ? `Retirado${w.fechaRetiro ? ' (' + w.fechaRetiro + ')' : ''}`
+        : 'Activo';
+
+      doc.autoTable({
+        startY: 18,
+        theme: 'grid',
+        styles: { fontSize: 8, cellPadding: 1.8 },
+        body: [
+          [`NOMBRE: ${w.nombre}`, `CÉDULA: ${w.cedula}`, `EDAD: ${w.edad || '—'}`, `F. NACIMIENTO: ${w.fechaNac || '—'}`],
+          [`CARGO: ${w.cargo}`, `ÁREA: ${w.area}`, `F. INICIO TRABAJO: ${w.fechaInicio || '—'}`, `ESTADO: ${estadoLabel}`],
+          [`PESO: ${w.peso || '—'} kg`, `TALLA: ${w.talla || '—'} m`, `IMC: ${w.imc || '—'}`, `PA BASAL: ${w.pa || '—'} | GS: ${w.sangre || '—'}`],
+          [{ content: `GRUPO(S) PRIORITARIO(S): ${(w.grupos || []).join(', ')} (Seguimiento: ${w.prioridad})`, colSpan: 4 }],
+          [
+            { content: `Antecedentes Patológicos Personales:\n${w.antPersonales || 'Ninguno'}`, colSpan: 2 },
+            { content: `Antecedentes Patológicos Familiares:\n${w.antFamiliares || 'Ninguno'}`, colSpan: 1 },
+            { content: `Medicación:\n${w.medicacion || 'Ninguna'}`, colSpan: 1 }
+          ]
+        ]
+      });
+
+      const evRows = (w.evoluciones || []).map(ev => [
+        ev.fecha,
+        ev.motivo,
+        ev.evolucion,
+        ev.ta || '—',
+        ev.fc || '—',
+        ev.fr || '—',
+        ev.sato2 ? ev.sato2 + '%' : '—',
+        ev.peso || '—',
+        ev.diagnostico,
+        ev.tratamiento,
+        ev.diasIncapacidad || 0
+      ]);
+
+      doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 4,
+        head: [['FECHA', 'MOTIVO DE CONSULTA', 'EVOLUCIÓN', 'TA', 'FC', 'F.R', 'SatO2', 'PESO', 'DIAGNÓSTICO', 'TRATAMIENTO', 'DÍAS INCAP.']],
+        body: evRows.length ? evRows : [['—', 'Sin evoluciones registradas', '', '', '', '', '', '', '', '', '0']],
+        styles: { fontSize: 7.5, cellPadding: 1.8 },
+        headStyles: { fillColor: [15, 23, 42] }
+      });
+
+      doc.save(`PECS-SSA-DM-07_${w.cedula}_${w.nombre.replace(/\s+/g, '_')}.pdf`);
+      showToast('Ficha individual PECS-SSA-DM-07 exportada a PDF');
+    }
+  </script>
+</body>
+</html>

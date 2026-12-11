@@ -10,18 +10,25 @@ import {
 } from 'react';
 import { Chart, registerables } from 'chart.js';
 import {
+  ArrowUpDown,
+  Award,
   BarChart3,
   ChevronDown,
   ChevronUp,
   CloudUpload,
   Eye,
   FileDown,
+  Search,
   Trash2,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
   BASE_PROTOCOLS,
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
+  MONTHS,
+  normalizeCedulaInput,
   type AptitudeStatus,
   type CertificateRecord,
   type ProtocolTemplates,
@@ -169,6 +176,7 @@ interface CertificateFormProps {
   initialCert: CertificateRecord | null;
   prefillWorker: WorkerProfile | null;
   records: CertificateRecord[];
+  operationalAreas?: string[];
   isDark: boolean;
   nextRegNumber: string;
   workers: WorkerProfile[];
@@ -199,6 +207,7 @@ export function CertificateForm({
   initialCert,
   prefillWorker,
   records,
+  operationalAreas = [],
   isDark,
   nextRegNumber,
   workers,
@@ -216,10 +225,17 @@ export function CertificateForm({
   const todayStr = new Date().toISOString().split('T')[0];
 
   const [showAnalyticsTab, setShowAnalyticsTab] = useState(false);
+  const [statsMonthFilter, setStatsMonthFilter] = useState<string>('ALL');
+  const [statsAreaFilter, setStatsAreaFilter] = useState<string>('ALL');
+  const [workerStatsSort, setWorkerStatsSort] = useState<'desc' | 'asc'>('desc');
+  const [workerStatsRiskFilter, setWorkerStatsRiskFilter] = useState<'all' | RiskType>('all');
+  const [workerStatsSearch, setWorkerStatsSearch] = useState('');
   const risksCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const aptCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const workerStatsCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const risksChartRef = useRef<Chart | null>(null);
   const aptChartRef = useRef<Chart | null>(null);
+  const workerStatsChartRef = useRef<Chart | null>(null);
 
   const [openSections, setOpenSections] = useState({
     trabajador: false,
@@ -232,6 +248,54 @@ export function CertificateForm({
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const normalizeStatsArea = (raw?: string): string => {
+    const clean = String(raw || '').trim();
+    return clean || 'Sin área asignada';
+  };
+
+  const formatYearMonthLabel = (ym: string): string => {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || 'Sin fecha';
+    const [year, monthCode] = ym.split('-');
+    const found = MONTHS.find((m) => m.code === monthCode);
+    return found ? `${found.name} ${year}` : ym;
+  };
+
+  const availableStatsMonths = useMemo(() => {
+    const set = new Set<string>();
+    records.forEach((r) => {
+      const ym = (r.issueDate || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [records]);
+
+  const availableStatsAreas = useMemo(() => {
+    const map = new Map<string, string>();
+    operationalAreas.forEach((a) => {
+      const clean = String(a || '').trim();
+      if (clean) map.set(clean.toUpperCase(), clean);
+    });
+    records.forEach((r) => {
+      const area = normalizeStatsArea(r.projectArea);
+      if (!map.has(area.toUpperCase())) map.set(area.toUpperCase(), area);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [records, operationalAreas]);
+
+  const filteredStatsRecords = useMemo(() => {
+    return records.filter((r) => {
+      if (statsMonthFilter !== 'ALL') {
+        const ym = (r.issueDate || '').slice(0, 7);
+        if (ym !== statsMonthFilter) return false;
+      }
+      if (statsAreaFilter !== 'ALL') {
+        const area = normalizeStatsArea(r.projectArea).toUpperCase();
+        if (area !== statsAreaFilter.toUpperCase()) return false;
+      }
+      return true;
+    });
+  }, [records, statsMonthFilter, statsAreaFilter]);
+
   const kpiStats = useMemo(() => {
     let el = 0;
     let al = 0;
@@ -242,7 +306,7 @@ export function CertificateForm({
     let expiring = 0;
     let expired = 0;
 
-    records.forEach((r) => {
+    filteredStatsRecords.forEach((r) => {
       if ((r.risks || []).includes('electrico')) el++;
       if ((r.risks || []).includes('alturas')) al++;
       if ((r.risks || []).includes('confinados')) cf++;
@@ -256,9 +320,249 @@ export function CertificateForm({
       else if (r.aptitude !== 'APTO') noApto++;
     });
 
-    const aptosPct = records.length ? Math.round((aptos / records.length) * 100) : 0;
-    return { el, al, cf, aptos, rest, noApto, expiring, expired, aptosPct };
-  }, [records]);
+    const aptosPct = filteredStatsRecords.length
+      ? Math.round((aptos / filteredStatsRecords.length) * 100)
+      : 0;
+    return {
+      total: filteredStatsRecords.length,
+      el,
+      al,
+      cf,
+      aptos,
+      rest,
+      noApto,
+      expiring,
+      expired,
+      aptosPct,
+    };
+  }, [filteredStatsRecords]);
+
+  const areaAndMonthAnalytics = useMemo(() => {
+    interface AreaRow {
+      key: string;
+      area: string;
+      electrico: number;
+      alturas: number;
+      confinados: number;
+      totalCerts: number;
+      totalRisks: number;
+    }
+    const areaMap = new Map<string, AreaRow>();
+
+    filteredStatsRecords.forEach((r) => {
+      const areaLabel = normalizeStatsArea(r.projectArea);
+      const key = areaLabel.toUpperCase();
+      const row = areaMap.get(key) || {
+        key,
+        area: areaLabel,
+        electrico: 0,
+        alturas: 0,
+        confinados: 0,
+        totalCerts: 0,
+        totalRisks: 0,
+      };
+      row.totalCerts += 1;
+      const rList = r.risks || [];
+      if (rList.includes('electrico')) {
+        row.electrico += 1;
+        row.totalRisks += 1;
+      }
+      if (rList.includes('alturas')) {
+        row.alturas += 1;
+        row.totalRisks += 1;
+      }
+      if (rList.includes('confinados')) {
+        row.confinados += 1;
+        row.totalRisks += 1;
+      }
+      areaMap.set(key, row);
+    });
+
+    const areaRows = Array.from(areaMap.values()).sort(
+      (a, b) => b.totalCerts - a.totalCerts || b.totalRisks - a.totalRisks || a.area.localeCompare(b.area)
+    );
+
+    const activeAreaColumns = Array.from(
+      new Set(filteredStatsRecords.map((r) => normalizeStatsArea(r.projectArea)))
+    ).sort((a, b) => a.localeCompare(b));
+
+    interface MonthRow {
+      ym: string;
+      label: string;
+      byArea: Record<string, number>;
+      electrico: number;
+      alturas: number;
+      confinados: number;
+      totalCerts: number;
+      totalRisks: number;
+    }
+
+    const monthMap = new Map<string, MonthRow>();
+    filteredStatsRecords.forEach((r) => {
+      const rawYm = (r.issueDate || '').slice(0, 7);
+      const ym = /^\d{4}-\d{2}$/.test(rawYm) ? rawYm : 'SIN_FECHA';
+      const areaLabel = normalizeStatsArea(r.projectArea);
+      const row = monthMap.get(ym) || {
+        ym,
+        label: ym === 'SIN_FECHA' ? 'Sin fecha' : formatYearMonthLabel(ym),
+        byArea: {},
+        electrico: 0,
+        alturas: 0,
+        confinados: 0,
+        totalCerts: 0,
+        totalRisks: 0,
+      };
+      row.totalCerts += 1;
+      row.byArea[areaLabel] = (row.byArea[areaLabel] || 0) + 1;
+      const rList = r.risks || [];
+      if (rList.includes('electrico')) {
+        row.electrico += 1;
+        row.totalRisks += 1;
+      }
+      if (rList.includes('alturas')) {
+        row.alturas += 1;
+        row.totalRisks += 1;
+      }
+      if (rList.includes('confinados')) {
+        row.confinados += 1;
+        row.totalRisks += 1;
+      }
+      monthMap.set(ym, row);
+    });
+
+    const monthRows = Array.from(monthMap.values()).sort((a, b) => b.ym.localeCompare(a.ym));
+
+    return {
+      areaRows,
+      activeAreaColumns,
+      monthRows,
+      grandTotalCerts: filteredStatsRecords.length,
+      grandTotalRisks: areaRows.reduce((acc, x) => acc + x.totalRisks, 0),
+      grandElectrico: areaRows.reduce((acc, x) => acc + x.electrico, 0),
+      grandAlturas: areaRows.reduce((acc, x) => acc + x.alturas, 0),
+      grandConfinados: areaRows.reduce((acc, x) => acc + x.confinados, 0),
+    };
+  }, [filteredStatsRecords]);
+
+  const workerRiskAnalytics = useMemo(() => {
+    interface WorkerWorkStat {
+      key: string;
+      workerId: string;
+      workerName: string;
+      workerRole: string;
+      totalCerts: number;
+      totalRiskTasks: number;
+      electricoCount: number;
+      alturasCount: number;
+      confinadosCount: number;
+      activities: string[];
+      latestIssueDate: string;
+      latestAptitude: AptitudeStatus;
+    }
+
+    const map = new Map<string, WorkerWorkStat>();
+
+    filteredStatsRecords.forEach((r) => {
+      const normId = normalizeCedulaInput(r.workerId);
+      const cleanName = (r.workerName || 'SIN NOMBRE').trim();
+      const key = normId || cleanName.toUpperCase();
+      if (!key) return;
+
+      const existing = map.get(key) || {
+        key,
+        workerId: normId || r.workerId || '—',
+        workerName: cleanName,
+        workerRole: r.workerRole || '—',
+        totalCerts: 0,
+        totalRiskTasks: 0,
+        electricoCount: 0,
+        alturasCount: 0,
+        confinadosCount: 0,
+        activities: [],
+        latestIssueDate: '',
+        latestAptitude: r.aptitude,
+      };
+
+      existing.totalCerts += 1;
+      const riskList = r.risks || [];
+      if (riskList.includes('electrico')) {
+        existing.electricoCount += 1;
+        existing.totalRiskTasks += 1;
+      }
+      if (riskList.includes('alturas')) {
+        existing.alturasCount += 1;
+        existing.totalRiskTasks += 1;
+      }
+      if (riskList.includes('confinados')) {
+        existing.confinadosCount += 1;
+        existing.totalRiskTasks += 1;
+      }
+
+      const act = (r.activityToPerform || '').trim();
+      if (act && !existing.activities.includes(act)) {
+        existing.activities.push(act);
+      }
+      if ((r.issueDate || '') >= existing.latestIssueDate) {
+        existing.latestIssueDate = r.issueDate || '';
+        existing.latestAptitude = r.aptitude;
+        if (r.workerRole) existing.workerRole = r.workerRole;
+      }
+
+      map.set(key, existing);
+    });
+
+    const allDesc = Array.from(map.values()).sort(
+      (a, b) =>
+        b.totalCerts - a.totalCerts ||
+        b.totalRiskTasks - a.totalRiskTasks ||
+        a.workerName.localeCompare(b.workerName)
+    );
+
+    const topWorker = allDesc[0] || null;
+    const bottomWorker =
+      allDesc.length > 0 ? allDesc[allDesc.length - 1] : null;
+    const avgCerts =
+      allDesc.length > 0
+        ? (filteredStatsRecords.length / allDesc.length).toFixed(1)
+        : '0';
+
+    const evaluatedKeys = new Set(allDesc.map((item) => item.key));
+    const workersWithoutCerts = workers.filter((w) => {
+      const k = normalizeCedulaInput(w.workerId) || (w.workerName || '').trim().toUpperCase();
+      return (w.estado || 'Activo') !== 'Retirado' && k && !evaluatedKeys.has(k);
+    }).length;
+
+    const q = workerStatsSearch.trim().toLowerCase();
+    const filteredList = allDesc
+      .filter((item) => {
+        if (workerStatsRiskFilter === 'electrico' && item.electricoCount === 0) return false;
+        if (workerStatsRiskFilter === 'alturas' && item.alturasCount === 0) return false;
+        if (workerStatsRiskFilter === 'confinados' && item.confinadosCount === 0) return false;
+        if (!q) return true;
+        return (
+          item.workerName.toLowerCase().includes(q) ||
+          item.workerId.toLowerCase().includes(q) ||
+          item.workerRole.toLowerCase().includes(q) ||
+          item.activities.some((a) => a.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => {
+        const diff =
+          workerStatsSort === 'desc'
+            ? b.totalCerts - a.totalCerts || b.totalRiskTasks - a.totalRiskTasks
+            : a.totalCerts - b.totalCerts || a.totalRiskTasks - b.totalRiskTasks;
+        return diff !== 0 ? diff : a.workerName.localeCompare(b.workerName);
+      });
+
+    return {
+      allDesc,
+      filteredList,
+      topWorker,
+      bottomWorker,
+      avgCerts,
+      workersWithoutCerts,
+    };
+  }, [filteredStatsRecords, workers, workerStatsSort, workerStatsRiskFilter, workerStatsSearch]);
 
   useEffect(() => {
     if (!showAnalyticsTab) {
@@ -269,6 +573,10 @@ export function CertificateForm({
       if (aptChartRef.current) {
         aptChartRef.current.destroy();
         aptChartRef.current = null;
+      }
+      if (workerStatsChartRef.current) {
+        workerStatsChartRef.current.destroy();
+        workerStatsChartRef.current = null;
       }
       return;
     }
@@ -313,7 +621,7 @@ export function CertificateForm({
       let aptCount = 0;
       let restCount = 0;
       let noAptoCount = 0;
-      records.forEach((r) => {
+      filteredStatsRecords.forEach((r) => {
         if (r.aptitude === 'APTO') aptCount++;
         else if (r.aptitude === 'APTO CON RESTRICCIONES') restCount++;
         else noAptoCount++;
@@ -341,6 +649,62 @@ export function CertificateForm({
       });
     }
 
+    if (workerStatsCanvasRef.current) {
+      if (workerStatsChartRef.current) workerStatsChartRef.current.destroy();
+      const chartRows = workerRiskAnalytics.filteredList.slice(0, 10);
+      workerStatsChartRef.current = new Chart(workerStatsCanvasRef.current, {
+        type: 'bar',
+        data: {
+          labels: chartRows.map((w) =>
+            w.workerName.length > 26
+              ? `${w.workerName.slice(0, 24)}…`
+              : w.workerName
+          ),
+          datasets: [
+            {
+              label: 'Eléctrico',
+              data: chartRows.map((w) => w.electricoCount),
+              backgroundColor: '#f59e0b',
+              borderRadius: 4,
+            },
+            {
+              label: 'Alturas',
+              data: chartRows.map((w) => w.alturasCount),
+              backgroundColor: '#10b981',
+              borderRadius: 4,
+            },
+            {
+              label: 'Confinados',
+              data: chartRows.map((w) => w.confinadosCount),
+              backgroundColor: '#06b6d4',
+              borderRadius: 4,
+            },
+          ],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'bottom', labels: { color: textColor } },
+          },
+          scales: {
+            x: {
+              stacked: true,
+              beginAtZero: true,
+              ticks: { precision: 0, color: textColor },
+              grid: { color: gridColor },
+            },
+            y: {
+              stacked: true,
+              ticks: { color: textColor, font: { size: 11 } },
+              grid: { display: false },
+            },
+          },
+        },
+      });
+    }
+
     return () => {
       if (risksChartRef.current) {
         risksChartRef.current.destroy();
@@ -350,14 +714,26 @@ export function CertificateForm({
         aptChartRef.current.destroy();
         aptChartRef.current = null;
       }
+      if (workerStatsChartRef.current) {
+        workerStatsChartRef.current.destroy();
+        workerStatsChartRef.current = null;
+      }
     };
-  }, [showAnalyticsTab, records, isDark, kpiStats.el, kpiStats.al, kpiStats.cf]);
+  }, [
+    showAnalyticsTab,
+    filteredStatsRecords,
+    isDark,
+    kpiStats.el,
+    kpiStats.al,
+    kpiStats.cf,
+    workerRiskAnalytics.filteredList,
+  ]);
 
   const [risks, setRisks] = useState<RiskType[]>(
     initialCert?.risks || ['electrico']
   );
   const [companyName, setCompanyName] = useState(
-    initialCert?.companyName || 'PECKSAMBIENTE S.A.'
+    initialCert?.companyName || prefillWorker?.company || 'PECSAMBIENTE'
   );
   const [regNumber, setRegNumber] = useState(
     initialCert?.regNumber || nextRegNumber
@@ -388,7 +764,9 @@ export function CertificateForm({
     initialCert?.workerRole || prefillWorker?.workerRole || ''
   );
   const [projectArea, setProjectArea] = useState(
-    initialCert?.projectArea || 'Puerto Francisco de Orellana (El Coca)'
+    initialCert?.projectArea ||
+      prefillWorker?.workArea ||
+      'Puerto Francisco de Orellana (El Coca)'
   );
   const [riskSpec, setRiskSpec] = useState(initialCert?.riskSpec || '');
   const [workerMedications, setWorkerMedications] = useState(
@@ -473,6 +851,7 @@ export function CertificateForm({
       ),
       projectArea: mergeUniquePhrases(
         fieldHistory['cert.projectArea'] || [],
+        operationalAreas,
         records.map((r) => r.projectArea),
         ['Puerto Francisco de Orellana (El Coca)']
       ),
@@ -521,7 +900,7 @@ export function CertificateForm({
         BASE_PROTOCOLS.confinados.med
       ),
     };
-  }, [fieldHistory, records, workers, protocolTemplates]);
+  }, [fieldHistory, records, workers, protocolTemplates, operationalAreas]);
 
   const handleRemoveSavedPhrase = (key: string, phrase: string) => {
     setFieldHistory(removeFieldPhrase(key, phrase));
@@ -572,6 +951,12 @@ export function CertificateForm({
           prefillWorker.workerAge
       );
       setWorkerRole(prefillWorker.workerRole);
+      if (prefillWorker.company) {
+        setCompanyName(prefillWorker.company);
+      }
+      if (prefillWorker.workArea) {
+        setProjectArea(prefillWorker.workArea);
+      }
       if (prefillWorker.workerMedications) {
         setWorkerMedications(prefillWorker.workerMedications);
       }
@@ -685,6 +1070,8 @@ export function CertificateForm({
     setWorkerId(w.workerId);
     setWorkerAge(calculateAgeFromBirthDate(w.birthDate) || w.workerAge);
     setWorkerRole(w.workerRole);
+    if (w.company) setCompanyName(w.company);
+    if (w.workArea) setProjectArea(w.workArea);
     if (w.workerMedications) setWorkerMedications(w.workerMedications);
     setShowAutocomplete(false);
     onNotify(`Datos cargados: ${w.workerName}`, 'info');
@@ -825,216 +1212,6 @@ export function CertificateForm({
 
   return (
     <div className="space-y-6">
-      {/* KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Total Evaluaciones
-          </span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-navy-900 dark:text-white tabular-nums">
-              {records.length}
-            </span>
-            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              Sincronizado
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {kpiStats.el} Eléctrico · {kpiStats.al} Alturas · {kpiStats.cf} Confinados
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            Aptos Vigentes
-          </span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {kpiStats.aptos}
-            </span>
-            <span className="text-sm font-bold text-emerald-600 dark:text-emerald-300 tabular-nums">
-              ({kpiStats.aptosPct}%)
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-            Habilitados sin restricción y vigentes
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-rose-700 dark:text-rose-400">
-            Restricciones / No Aptos
-          </span>
-          <div className="mt-2">
-            <span className="text-3xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums">
-              {kpiStats.rest + kpiStats.noApto}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {kpiStats.rest} con restricciones · {kpiStats.noApto} no aptos
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-            Por Vencer (≤ 30 días)
-          </span>
-          <div className="mt-2">
-            <span className="text-3xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
-              {kpiStats.expiring + kpiStats.expired}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-            {kpiStats.expiring} próximos a vencer · {kpiStats.expired} vencidos
-          </p>
-        </div>
-      </div>
-
-      {/* Collapsible Charts & Recent Certificates Panel */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowAnalyticsTab((prev) => !prev)}
-          className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
-              <BarChart3 className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                Estadísticas y Últimos Certificados Registrados
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Distribución por riesgo, estado de aptitud médica y últimos certificados emitidos
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold tabular-nums">
-              {records.length} registro(s)
-            </span>
-            {showAnalyticsTab ? (
-              <ChevronUp className="w-4 h-4 text-slate-500" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-slate-500" />
-            )}
-          </div>
-        </button>
-
-        {showAnalyticsTab && (
-          <div className="px-5 pb-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-5">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
-                <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-                  Distribución por Tipo de Trabajo de Alto Riesgo
-                </h4>
-                <div className="h-56">
-                  <canvas ref={risksCanvasRef} />
-                </div>
-              </div>
-
-              <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
-                <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-                  Estado de Aptitud Médica Ocupacional
-                </h4>
-                <div className="h-56">
-                  <canvas ref={aptCanvasRef} />
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <h4 className="text-sm font-bold text-navy-900 dark:text-white">
-                  Últimos Certificados Registrados
-                </h4>
-                <button
-                  type="button"
-                  onClick={onViewAllRecords}
-                  className="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  Ver todos →
-                </button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs">
-                      <th className="py-2.5 px-4 font-bold">Registro</th>
-                      <th className="py-2.5 px-4 font-bold">Trabajador / Actividad</th>
-                      <th className="py-2.5 px-4 font-bold">Riesgos</th>
-                      <th className="py-2.5 px-4 font-bold">Aptitud</th>
-                      <th className="py-2.5 px-4 font-bold">Vigencia</th>
-                      <th className="py-2.5 px-4 font-bold text-right">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {records.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="py-6 text-center text-xs text-slate-500 dark:text-slate-400"
-                        >
-                          Sin evaluaciones aún. Completa el formulario inferior para emitir tu primer certificado.
-                        </td>
-                      </tr>
-                    ) : (
-                      records.slice(0, 5).map((r) => (
-                        <tr
-                          key={r.id}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
-                        >
-                          <td className="py-2.5 px-4 font-mono text-xs font-bold text-navy-900 dark:text-emerald-300 tabular-nums whitespace-nowrap">
-                            {r.regNumber}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <div className="font-bold text-slate-900 dark:text-white">
-                              {r.workerName}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
-                              {r.activityToPerform || r.workerRole}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 text-xs font-semibold">
-                            {(r.risks || [])
-                              .map((x) => BASE_PROTOCOLS[x]?.shortLabel || x)
-                              .join(' · ')}
-                          </td>
-                          <td className="py-2.5 px-4 text-xs font-extrabold">{r.aptitude}</td>
-                          <td className="py-2.5 px-4">
-                            <ValidityBadge expiryDate={r.expiryDate} />
-                          </td>
-                          <td className="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onOpenPreview(r)}
-                              className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                              title="Vista previa"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDownloadPdf(r)}
-                              className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
-                              title="Descargar PDF A4"
-                            >
-                              <FileDown className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6">
         {/* Paso 1: Selección de Riesgos (Fija) */}
         <div className="bg-navy-900 text-white rounded-2xl p-4 sm:p-5 space-y-3">
@@ -1934,6 +2111,721 @@ export function CertificateForm({
             <FileDown className="w-4 h-4 text-emerald-400" />
             <span>{saving ? 'Generando...' : 'Guardar y Descargar PDF A4'}</span>
           </button>
+        </div>
+      </div>
+
+      {/* ESTADÍSTICAS AL FINAL: FILTRO POR MES Y ÁREA + KPIs + ANALÍTICA */}
+      <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-navy-900 dark:text-white">
+              Estadísticas de Trabajos de Alto Riesgo
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Filtra los trabajos realizados por mes y por área operativa o consulta el total general.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statsMonthFilter}
+              onChange={(e) => setStatsMonthFilter(e.target.value)}
+              aria-label="Filtrar estadísticas por mes"
+              className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+            >
+              <option value="ALL">Todos los meses (Total)</option>
+              {availableStatsMonths.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatYearMonthLabel(ym)}
+                </option>
+              ))}
+            </select>
+            <select
+              value={statsAreaFilter}
+              onChange={(e) => setStatsAreaFilter(e.target.value)}
+              aria-label="Filtrar estadísticas por área operativa"
+              className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+            >
+              <option value="ALL">Todas las áreas operativas</option>
+              {availableStatsAreas.map((area) => (
+                <option key={area} value={area}>
+                  {area}
+                </option>
+              ))}
+            </select>
+            {(statsMonthFilter !== 'ALL' || statsAreaFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatsMonthFilter('ALL');
+                  setStatsAreaFilter('ALL');
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Limpiar filtros
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* KPI Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Total Evaluaciones ({statsMonthFilter === 'ALL' ? 'Global' : formatYearMonthLabel(statsMonthFilter)})
+            </span>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-3xl font-extrabold text-navy-900 dark:text-white tabular-nums">
+                {kpiStats.total}
+              </span>
+              <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                Sincronizado
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
+              {kpiStats.el} Eléctrico · {kpiStats.al} Alturas · {kpiStats.cf} Confinados
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              Aptos Vigentes
+            </span>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {kpiStats.aptos}
+              </span>
+              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-300 tabular-nums">
+                ({kpiStats.aptosPct}%)
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+              Habilitados sin restricción y vigentes
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-rose-700 dark:text-rose-400">
+              Restricciones / No Aptos
+            </span>
+            <div className="mt-2">
+              <span className="text-3xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums">
+                {kpiStats.rest + kpiStats.noApto}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
+              {kpiStats.rest} con restricciones · {kpiStats.noApto} no aptos
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+              Por Vencer (≤ 30 días)
+            </span>
+            <div className="mt-2">
+              <span className="text-3xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
+                {kpiStats.expiring + kpiStats.expired}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
+              {kpiStats.expiring} próximos a vencer · {kpiStats.expired} vencidos
+            </p>
+          </div>
+        </div>
+
+        {/* Tabla Resumen de Trabajos por Área Operativa y por Mes */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+                  Trabajos Realizados por Área Operativa
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {statsMonthFilter === 'ALL'
+                    ? 'Consolidado total por área'
+                    : `Mes: ${formatYearMonthLabel(statsMonthFilter)}`}
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold tabular-nums">
+                Total: {areaAndMonthAnalytics.grandTotalCerts}
+              </span>
+            </div>
+            <div className="overflow-x-auto max-h-72 overflow-y-auto custom-scroll">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3 font-bold">Área Operativa</th>
+                    <th className="py-2 px-2 font-bold text-center">⚡ Eléc.</th>
+                    <th className="py-2 px-2 font-bold text-center">🪜 Alt.</th>
+                    <th className="py-2 px-2 font-bold text-center">🕳️ Conf.</th>
+                    <th className="py-2 px-2 font-bold text-center">Certificados</th>
+                    <th className="py-2 px-2 font-bold text-center">Riesgos</th>
+                    <th className="py-2 px-3 font-bold text-right">%</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {areaAndMonthAnalytics.areaRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-5 text-center text-slate-500">
+                        Sin certificados para el filtro seleccionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    areaAndMonthAnalytics.areaRows.map((row) => {
+                      const pct =
+                        areaAndMonthAnalytics.grandTotalCerts > 0
+                          ? Math.round((row.totalCerts / areaAndMonthAnalytics.grandTotalCerts) * 100)
+                          : 0;
+                      return (
+                        <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white">
+                            {row.area}
+                          </td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.electrico}</td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.alturas}</td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.confinados}</td>
+                          <td className="py-2 px-2 text-center font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            {row.totalCerts}
+                          </td>
+                          <td className="py-2 px-2 text-center font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                            {row.totalRisks}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums text-slate-500">
+                            {pct}%
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {areaAndMonthAnalytics.areaRows.length > 0 && (
+                  <tfoot className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <td className="py-2 px-3">TOTAL GENERAL</td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandElectrico}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandAlturas}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandConfinados}
+                      </td>
+                      <td className="py-2 px-2 text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalCerts}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalRisks}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums">100%</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+                  Trabajos por Mes de Cada Área y Total
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Detalle mensual de trabajos ejecutados por área operativa
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold tabular-nums">
+                {areaAndMonthAnalytics.monthRows.length} mes(es)
+              </span>
+            </div>
+            <div className="overflow-x-auto max-h-72 overflow-y-auto custom-scroll">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3 font-bold whitespace-nowrap">Mes</th>
+                    {areaAndMonthAnalytics.activeAreaColumns.map((area) => (
+                      <th
+                        key={area}
+                        className="py-2 px-2 font-bold text-center whitespace-nowrap"
+                        title={area}
+                      >
+                        {area.length > 16 ? `${area.slice(0, 14)}…` : area}
+                      </th>
+                    ))}
+                    <th className="py-2 px-3 font-bold text-center whitespace-nowrap">
+                      Total Mes
+                    </th>
+                    <th className="py-2 px-3 font-bold text-center whitespace-nowrap">
+                      Riesgos
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {areaAndMonthAnalytics.monthRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={3 + areaAndMonthAnalytics.activeAreaColumns.length}
+                        className="py-5 text-center text-slate-500"
+                      >
+                        Sin registros mensuales bajo el filtro seleccionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    areaAndMonthAnalytics.monthRows.map((mRow) => (
+                      <tr key={mRow.ym} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {mRow.label}
+                        </td>
+                        {areaAndMonthAnalytics.activeAreaColumns.map((area) => (
+                          <td
+                            key={`${mRow.ym}-${area}`}
+                            className="py-2 px-2 text-center tabular-nums text-slate-600 dark:text-slate-300"
+                          >
+                            {mRow.byArea[area] || 0}
+                          </td>
+                        ))}
+                        <td className="py-2 px-3 text-center font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {mRow.totalCerts}
+                        </td>
+                        <td className="py-2 px-3 text-center font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                          {mRow.totalRisks}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {areaAndMonthAnalytics.monthRows.length > 0 && (
+                  <tfoot className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <td className="py-2 px-3 whitespace-nowrap">TOTAL GENERAL</td>
+                      {areaAndMonthAnalytics.activeAreaColumns.map((area) => {
+                        const areaTotal = areaAndMonthAnalytics.monthRows.reduce(
+                          (acc, mr) => acc + (mr.byArea[area] || 0),
+                          0
+                        );
+                        return (
+                          <td key={`tot-${area}`} className="py-2 px-2 text-center tabular-nums">
+                            {areaTotal}
+                          </td>
+                        );
+                      })}
+                      <td className="py-2 px-3 text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalCerts}
+                      </td>
+                      <td className="py-2 px-3 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalRisks}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Charts, Worker Risk Stats & Recent Certificates Panel */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAnalyticsTab((prev) => !prev)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+                <BarChart3 className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                  Gráficos, Trabajos por Trabajador y Últimos Certificados Registrados
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  Distribución por riesgo, aptitud médica, comparativa por trabajador y últimos certificados emitidos
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold tabular-nums">
+                {filteredStatsRecords.length} registro(s)
+              </span>
+              {showAnalyticsTab ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
+            </div>
+          </button>
+
+          {showAnalyticsTab && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
+                  <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
+                    Distribución por Tipo de Trabajo de Alto Riesgo
+                  </h4>
+                  <div className="h-56">
+                    <canvas ref={risksCanvasRef} />
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
+                  <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
+                    Estado de Aptitud Médica Ocupacional
+                  </h4>
+                  <div className="h-56">
+                    <canvas ref={aptCanvasRef} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Estadística de Trabajos de Alto Riesgo por Trabajador */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+                      <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Estadística de Trabajos de Alto Riesgo por Trabajador</span>
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Cantidad de trabajos evaluados por trabajador, comparativa entre quién realiza más o menos y desglose por tipo de riesgo.
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 tabular-nums self-start">
+                    {workerRiskAnalytics.allDesc.length} trabajador(es) evaluado(s)
+                  </span>
+                </div>
+
+                {workerRiskAnalytics.allDesc.length > 0 && (
+                  <>
+                    {/* Tarjetas Destacadas: Más vs Menos Trabajos */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="rounded-xl p-3.5 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-1.5">
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                          <TrendingUp className="w-3.5 h-3.5" />
+                          Quien realiza MÁS trabajos
+                        </span>
+                        <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {workerRiskAnalytics.topWorker?.workerName}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                            {workerRiskAnalytics.topWorker?.totalCerts} certificado(s)
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 text-[11px] tabular-nums">
+                            ({workerRiskAnalytics.topWorker?.totalRiskTasks} trabajos de riesgo)
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                          {(workerRiskAnalytics.topWorker?.electricoCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+                              ⚡ Eléctrico: {workerRiskAnalytics.topWorker?.electricoCount}
+                            </span>
+                          )}
+                          {(workerRiskAnalytics.topWorker?.alturasCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
+                              🪜 Alturas: {workerRiskAnalytics.topWorker?.alturasCount}
+                            </span>
+                          )}
+                          {(workerRiskAnalytics.topWorker?.confinadosCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300">
+                              🕳️ Confinados: {workerRiskAnalytics.topWorker?.confinadosCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl p-3.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-1.5">
+                        <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                          <TrendingDown className="w-3.5 h-3.5" />
+                          Quien realiza MENOS trabajos (evaluados)
+                        </span>
+                        <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {workerRiskAnalytics.bottomWorker?.workerName}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+                            {workerRiskAnalytics.bottomWorker?.totalCerts} certificado(s)
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 text-[11px] tabular-nums">
+                            ({workerRiskAnalytics.bottomWorker?.totalRiskTasks} trabajos de riesgo)
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                          {(workerRiskAnalytics.bottomWorker?.electricoCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+                              ⚡ Eléctrico: {workerRiskAnalytics.bottomWorker?.electricoCount}
+                            </span>
+                          )}
+                          {(workerRiskAnalytics.bottomWorker?.alturasCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
+                              🪜 Alturas: {workerRiskAnalytics.bottomWorker?.alturasCount}
+                            </span>
+                          )}
+                          {(workerRiskAnalytics.bottomWorker?.confinadosCount || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300">
+                              🕳️ Confinados: {workerRiskAnalytics.bottomWorker?.confinadosCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          Promedio y Cobertura de Personal
+                        </span>
+                        <p className="text-xl font-extrabold text-navy-900 dark:text-white tabular-nums">
+                          {workerRiskAnalytics.avgCerts} <span className="text-xs font-semibold text-slate-500">cert./trabajador</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {workerRiskAnalytics.workersWithoutCerts > 0
+                            ? `${workerRiskAnalytics.workersWithoutCerts} trabajador(es) activo(s) del directorio aún no registran trabajos de alto riesgo.`
+                            : 'Todo el personal activo del directorio registra al menos un certificado.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Controles de Filtro y Ordenamiento */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={workerStatsSearch}
+                          onChange={(e) => setWorkerStatsSearch(e.target.value)}
+                          placeholder="Filtrar trabajador, cédula o actividad..."
+                          className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <select
+                        value={workerStatsRiskFilter}
+                        onChange={(e) =>
+                          setWorkerStatsRiskFilter(e.target.value as 'all' | RiskType)
+                        }
+                        aria-label="Filtrar estadística por tipo de trabajo"
+                        className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                      >
+                        <option value="all">Todos los tipos de trabajo</option>
+                        <option value="electrico">⚡ Con Riesgo Eléctrico</option>
+                        <option value="alturas">🪜 Con Trabajo en Alturas</option>
+                        <option value="confinados">🕳️ Con Espacios Confinados</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWorkerStatsSort((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                        }
+                        className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl font-bold text-slate-800 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ArrowUpDown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>
+                          {workerStatsSort === 'desc'
+                            ? 'Orden: Más trabajos primero'
+                            : 'Orden: Menos trabajos primero'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Gráfico apilado por trabajador (Top 10 según orden actual) */}
+                    {workerRiskAnalytics.filteredList.length > 0 && (
+                      <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+                        <h5 className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+                          Comparativa Visual por Trabajador y Tipo de Trabajo ({workerStatsSort === 'desc' ? 'Top 10 con más trabajos' : 'Top 10 con menos trabajos'})
+                        </h5>
+                        <div
+                          style={{
+                            height: `${Math.max(180, Math.min(workerRiskAnalytics.filteredList.length, 10) * 32 + 52)}px`,
+                          }}
+                        >
+                          <canvas ref={workerStatsCanvasRef} />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Tabla Detallada de Trabajos por Trabajador */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+                      <div className="overflow-x-auto max-h-80 overflow-y-auto custom-scroll">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                            <tr>
+                              <th className="py-2.5 px-3 font-bold">#</th>
+                              <th className="py-2.5 px-3 font-bold">Trabajador / Cargo</th>
+                              <th className="py-2.5 px-3 font-bold text-center">Certificados</th>
+                              <th className="py-2.5 px-3 font-bold">Tipos de Trabajo Realizados</th>
+                              <th className="py-2.5 px-3 font-bold">Actividades Evaluadas</th>
+                              <th className="py-2.5 px-3 font-bold text-right">Última Aptitud</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {workerRiskAnalytics.filteredList.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={6}
+                                  className="py-5 text-center text-slate-500 dark:text-slate-400"
+                                >
+                                  No hay trabajadores que coincidan con el filtro aplicado.
+                                </td>
+                              </tr>
+                            ) : (
+                              workerRiskAnalytics.filteredList.map((item, idx) => (
+                                <tr
+                                  key={item.key}
+                                  className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
+                                >
+                                  <td className="py-2 px-3 font-mono font-bold text-slate-500 tabular-nums">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <div className="font-bold text-slate-900 dark:text-white">
+                                      {item.workerName}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                      CI: {item.workerId} · <span className="font-sans">{item.workerRole}</span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-center">
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-navy-900/10 dark:bg-emerald-950/60 text-navy-900 dark:text-emerald-300 font-extrabold tabular-nums">
+                                      {item.totalCerts}
+                                    </span>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                                      {item.totalRiskTasks} riesgo(s)
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <div className="flex flex-wrap gap-1 text-[11px] font-bold">
+                                      {item.electricoCount > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 tabular-nums">
+                                          ⚡ Eléctrico ({item.electricoCount})
+                                        </span>
+                                      )}
+                                      {item.alturasCount > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 tabular-nums">
+                                          🪜 Alturas ({item.alturasCount})
+                                        </span>
+                                      )}
+                                      {item.confinadosCount > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-cyan-100 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800/70 tabular-nums">
+                                          🕳️ Confinados ({item.confinadosCount})
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-[240px]">
+                                    {item.activities.slice(0, 2).join(' · ') || '—'}
+                                    {item.activities.length > 2 && (
+                                      <span className="text-slate-400">
+                                        {' '}
+                                        (+{item.activities.length - 2} más)
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-right whitespace-nowrap">
+                                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                                      {item.latestAptitude}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                      {item.latestIssueDate || '—'}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+                    Últimos Certificados Registrados
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={onViewAllRecords}
+                    className="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Ver todos →
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs">
+                        <th className="py-2.5 px-4 font-bold">Registro</th>
+                        <th className="py-2.5 px-4 font-bold">Trabajador / Actividad</th>
+                        <th className="py-2.5 px-4 font-bold">Riesgos</th>
+                        <th className="py-2.5 px-4 font-bold">Aptitud</th>
+                        <th className="py-2.5 px-4 font-bold">Vigencia</th>
+                        <th className="py-2.5 px-4 font-bold text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {filteredStatsRecords.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            className="py-6 text-center text-xs text-slate-500 dark:text-slate-400"
+                          >
+                            Sin evaluaciones para los filtros seleccionados. Completa el formulario superior para emitir un certificado.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredStatsRecords.slice(0, 5).map((r) => (
+                          <tr
+                            key={r.id}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
+                          >
+                            <td className="py-2.5 px-4 font-mono text-xs font-bold text-navy-900 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                              {r.regNumber}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {r.workerName}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400">
+                                {r.activityToPerform || r.workerRole}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4 text-xs font-semibold">
+                              {(r.risks || [])
+                                .map((x) => BASE_PROTOCOLS[x]?.shortLabel || x)
+                                .join(' · ')}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs font-extrabold">{r.aptitude}</td>
+                            <td className="py-2.5 px-4">
+                              <ValidityBadge expiryDate={r.expiryDate} />
+                            </td>
+                            <td className="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => onOpenPreview(r)}
+                                className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                                title="Vista previa"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDownloadPdf(r)}
+                                className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                                title="Descargar PDF A4"
+                              >
+                                <FileDown className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

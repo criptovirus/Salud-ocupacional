@@ -1,38 +1,88 @@
-import { SEED_DATA } from '../data/morbiditySeed2026';
 import { COLLECTIONS, type CloudBatchOp } from '../services/firebase';
 import {
+  MD19_AREAS,
   MD19_MONTHS,
+  type CompanyAreasItem,
   type Md19Record,
+  type PendActivity,
+  type PendColor,
+  type PendPriority,
+  type PendQuickNote,
+  type PendSection,
+  type PendSubsection,
+  type PriorityEvolution,
+  type PriorityLevel,
+  type PriorityWorkerRecord,
+  type VaccineCatalogItem,
   type VaccineWorkerRecord,
 } from '../types/sso';
+import {
+  cloneDefaultVaccineScheme,
+  normalizeVaccineScheme,
+} from './vaccineScheme';
 
 export const MORB_STORAGE_KEY = 'pecs_ssa_md19_morbilidad_2026_v1';
 export const IMM_STORAGE_KEY = 'pecs_ssa_dm16_vacunas_v2';
+export const IMM_SCHEME_STORAGE_KEY = 'pecs_ssa_dm16_scheme_v1';
+export const PRIORITY_STORAGE_KEY = 'pecs_ssa_dm07_grupos_prioritarios_v1';
+export const PRIORITY_GROUPS_CATALOG_KEY = 'pecs_ssa_dm07_priority_groups_v1';
+export const PRIORITY_DIAGNOSIS_CATALOG_KEY = 'pecs_ssa_dm07_diagnosis_catalog_v1';
+export const PEND_STORAGE_KEY = 'pecs_progresohub_pendientes_v1';
+export const PEND_NOTES_STORAGE_KEY = 'pecs_progresohub_quick_notes_v1';
+export const AREAS_STORAGE_KEY = 'pecs_ssa_operational_areas_v1';
+export const COMPANIES_STORAGE_KEY = 'pecs_ssa_companies_areas_v1';
+export const CLEANUP_NON_DIR_LOCAL_KEY = 'pecs_ssa_cleanup_non_dir_v1';
 
 export const MD19_META_DOC_ID = 'md19_META';
 export const DM16_META_DOC_ID = 'dm16_META';
+export const PG07_META_DOC_ID = 'pg07_META';
+export const PEND_DATA_DOC_ID = 'pend_DATA';
+export const PEND_NOTES_DOC_ID = 'pend_NOTES';
+export const AREAS_DATA_DOC_ID = 'areas_DATA';
+export const CLEANUP_NON_DIR_CLOUD_DOC_ID = 'cleanup_non_dir_v1';
 const DM16_CHUNK_SIZE = 250;
+const PG07_CHUNK_SIZE = 150;
 
-export function unpackMorbiditySeed(): Md19Record[] {
-  return SEED_DATA.map((r, idx) => ({
-    id: `R-${idx + 1}`,
-    mes: r.m,
-    fecha: r.f,
-    hora: r.h,
-    areaIdx: r.a,
-    nombre: r.n,
-    cargo: r.c,
-    edad: r.e,
-    sexo: r.s === 'F' ? 'F' : 'M',
-    grupoEdadIdx: r.g,
-    inmun: r.i ? [...r.i] : [0, 0, 0, 0],
-    motivo: r.mo ? [...r.mo] : [0, 0, 0, 0, 0, 0, 0, 0],
-    dx: r.dx || '',
-    enf: r.en ? [...r.en] : [0, 0, 0],
-    acc: r.ac ? [...r.ac] : [0, 0, 0],
-    med: r.me || '',
-    pat: r.pa ? [...r.pa] : new Array(17).fill(0),
-  }));
+export const DEFAULT_PRIORITY_GROUPS: string[] = [
+  'Adulto mayor (≥60 años)',
+  'Embarazo / Lactancia',
+  'Discapacidad',
+  'Enfermedad crónica / Riesgo metabólico',
+  'Enfermedad catastrófica / Alta complejidad',
+  'Condición inmunológica / Antecedente relevante',
+];
+
+export const DEFAULT_PRIORITY_DIAGNOSES: string[] = [
+  'I10 Hipertensión esencial (primaria)',
+  'E11.9 Diabetes mellitus tipo 2 sin complicaciones',
+  'E66.0 Obesidad debida a exceso de calorías',
+  'E78.5 Hiperlipidemia, no especificada',
+  'M54.5 Lumbago no especificado',
+  'J00 Rinofaringitis aguda (resfriado común)',
+  'J02.9 Faringitis aguda, no especificada',
+  'K29.7 Gastritis, no especificada',
+  'R51 Cefalea tensional',
+  'Z34.8 Supervisión de otros embarazos normales',
+  'Z73.6 Limitación de actividades debido a discapacidad',
+  'H52.1 Miopía / Defecto de refracción',
+  'G47.3 Trastornos del sueño / Fatiga laboral',
+  'L23.9 Dermatitis alérgica de contacto',
+  'Control médico preventivo / Sin patología aguda',
+];
+
+export function ensureLocalNonDirectoryCleanup(): boolean {
+  try {
+    if (localStorage.getItem(CLEANUP_NON_DIR_LOCAL_KEY) === '1') {
+      return false;
+    }
+    localStorage.setItem(MORB_STORAGE_KEY, JSON.stringify([]));
+    localStorage.setItem(IMM_STORAGE_KEY, JSON.stringify([]));
+    localStorage.setItem(PRIORITY_STORAGE_KEY, JSON.stringify([]));
+    localStorage.setItem(CLEANUP_NON_DIR_LOCAL_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Record {
@@ -57,6 +107,7 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
     fecha: String(r.fecha || ''),
     hora: String(r.hora || ''),
     areaIdx: typeof r.areaIdx === 'number' ? r.areaIdx : 0,
+    ...(r.area ? { area: String(r.area).trim().toUpperCase() } : {}),
     nombre: String(r.nombre || '').trim().toUpperCase(),
     cargo: String(r.cargo || '').trim().toUpperCase(),
     edad: edadVal,
@@ -83,6 +134,7 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
 }
 
 export function loadInitialMorbidityRecords(): Md19Record[] {
+  ensureLocalNonDirectoryCleanup();
   try {
     const saved = localStorage.getItem(MORB_STORAGE_KEY);
     if (saved !== null) {
@@ -92,11 +144,10 @@ export function loadInitialMorbidityRecords(): Md19Record[] {
       }
     }
   } catch {
-    // fallback to seed below
+    // fallback to empty
   }
-  const seeded = unpackMorbiditySeed();
-  saveMorbidityToLocal(seeded);
-  return seeded;
+  saveMorbidityToLocal([]);
+  return [];
 }
 
 export function saveMorbidityToLocal(records: Md19Record[]): void {
@@ -111,6 +162,19 @@ export function normalizeVaccineWorker(raw: unknown, idx: number): VaccineWorker
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<VaccineWorkerRecord>;
   const empresa = String(r.empresa || 'PECSAMBIENTE').toUpperCase();
   const activo = r.activo !== undefined ? Boolean(r.activo) : empresa !== 'RETIRADOS';
+  const normArr = (src: unknown, minLen: number) => {
+    const arr = Array.isArray(src) ? src : [];
+    const len = Math.max(minLen, arr.length);
+    return Array.from({ length: len }, (_, i) => String(arr[i] || ''));
+  };
+  const customVaccines: Record<string, string[]> = {};
+  if (r.customVaccines && typeof r.customVaccines === 'object') {
+    Object.entries(r.customVaccines).forEach(([k, v]) => {
+      if (Array.isArray(v)) {
+        customVaccines[k] = v.map((item) => String(item || ''));
+      }
+    });
+  }
   return {
     id: String(r.id || `W-${Date.now()}-${idx}`),
     empresa,
@@ -124,18 +188,20 @@ export function normalizeVaccineWorker(raw: unknown, idx: number): VaccineWorker
     cargo: String(r.cargo || '').trim().toUpperCase(),
     area: String(r.area || '').trim().toUpperCase(),
     estadoDoc: String(r.estadoDoc || ''),
-    fa: [0, 1].map((i) => String(r.fa?.[i] || '')),
-    tif: [0, 1].map((i) => String(r.tif?.[i] || '')),
-    hep: [0, 1, 2, 3, 4, 5].map((i) => String(r.hep?.[i] || '')),
-    tet: [0, 1, 2, 3, 4, 5, 6].map((i) => String(r.tet?.[i] || '')),
-    cov: [0, 1, 2, 3].map((i) => String(r.cov?.[i] || '')),
+    fa: normArr(r.fa, 2),
+    tif: normArr(r.tif, 2),
+    hep: normArr(r.hep, 6),
+    tet: normArr(r.tet, 7),
+    cov: normArr(r.cov, 4),
     inf: String(r.inf || ''),
     sar: String(r.sar || ''),
+    customVaccines,
     extraCols: r.extraCols || {},
   };
 }
 
 export function loadInitialImmunizationWorkers(): VaccineWorkerRecord[] {
+  ensureLocalNonDirectoryCleanup();
   try {
     const saved = localStorage.getItem(IMM_STORAGE_KEY);
     if (saved) {
@@ -159,11 +225,43 @@ export function saveImmunizationsToLocal(workers: VaccineWorkerRecord[]): void {
   }
 }
 
+export function loadInitialVaccineScheme(): VaccineCatalogItem[] {
+  try {
+    const saved = localStorage.getItem(IMM_SCHEME_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return normalizeVaccineScheme(parsed);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return cloneDefaultVaccineScheme();
+}
+
+export function saveVaccineSchemeToLocal(scheme: VaccineCatalogItem[]): void {
+  try {
+    localStorage.setItem(IMM_SCHEME_STORAGE_KEY, JSON.stringify(scheme));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export interface MorbidityCloudDoc {
   id: string;
   mes?: string;
   records?: unknown[];
+  vaccineScheme?: unknown[];
+  priorityGroups?: string[];
+  diagnosisCatalog?: string[];
+  sections?: unknown[];
+  quickNotes?: unknown[];
+  areas?: unknown[];
+  companies?: unknown[];
   initialized?: boolean;
+  appliedAt?: string;
+  appliedBy?: string;
   total?: number;
   chunkIndex?: number;
   chunkCount?: number;
@@ -267,7 +365,12 @@ export function buildMorbidityCloudBatchOps(
 
 export function parseImmunizationsFromCloudDocs(
   docs: MorbidityCloudDoc[]
-): { initialized: boolean; workers: VaccineWorkerRecord[]; chunkCount: number } {
+): {
+  initialized: boolean;
+  workers: VaccineWorkerRecord[];
+  vaccineScheme?: VaccineCatalogItem[];
+  chunkCount: number;
+} {
   const dm16Docs = docs.filter((d) => d.id.startsWith('dm16_'));
   if (dm16Docs.length === 0) {
     return { initialized: false, workers: [], chunkCount: 0 };
@@ -299,6 +402,9 @@ export function parseImmunizationsFromCloudDocs(
   return {
     initialized: true,
     workers,
+    vaccineScheme: Array.isArray(metaDoc?.vaccineScheme)
+      ? normalizeVaccineScheme(metaDoc.vaccineScheme)
+      : undefined,
     chunkCount: Math.max(activeChunkCount, chunkDocs.length),
   };
 }
@@ -306,7 +412,8 @@ export function parseImmunizationsFromCloudDocs(
 export function buildImmunizationsCloudBatchOps(
   nextWorkers: VaccineWorkerRecord[],
   prevChunkCount: number,
-  updatedBy: string
+  updatedBy: string,
+  vaccineScheme?: VaccineCatalogItem[]
 ): { ops: CloudBatchOp[]; newChunkCount: number } {
   const ops: CloudBatchOp[] = [];
   const now = new Date().toISOString();
@@ -345,6 +452,7 @@ export function buildImmunizationsCloudBatchOps(
       initialized: true,
       chunkCount: newChunkCount,
       total: nextWorkers.length,
+      ...(vaccineScheme && vaccineScheme.length > 0 ? { vaccineScheme } : {}),
       updatedAt: now,
       updatedBy,
     },
@@ -352,3 +460,791 @@ export function buildImmunizationsCloudBatchOps(
 
   return { ops, newChunkCount };
 }
+
+// =========================================================================
+// GRUPOS PRIORITARIOS (PECS-SSA-DM-07)
+// =========================================================================
+export function calculateBMIValue(
+  pesoRaw: string | number | undefined | null,
+  tallaRaw: string | number | undefined | null
+): { num: number | null; label: string } {
+  const p = Number(pesoRaw);
+  let t = Number(tallaRaw);
+  if (!p || !t || Number.isNaN(p) || Number.isNaN(t) || p <= 0 || t <= 0) {
+    return { num: null, label: '' };
+  }
+  if (t > 3) t = t / 100;
+  const imc = p / (t * t);
+  let cat = 'Normal';
+  if (imc < 18.5) cat = 'Bajo peso';
+  else if (imc < 25) cat = 'Normal';
+  else if (imc < 30) cat = 'Sobrepeso';
+  else if (imc < 35) cat = 'Obesidad I';
+  else if (imc < 40) cat = 'Obesidad II';
+  else cat = 'Obesidad III';
+  return { num: imc, label: `${imc.toFixed(2)} (${cat})` };
+}
+
+export function parseEvolutionDiagnoses(ev: {
+  diagnostico?: string;
+  diagnosticos?: string[];
+}): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const addItem = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  if (Array.isArray(ev.diagnosticos) && ev.diagnosticos.length > 0) {
+    ev.diagnosticos.forEach((d) => addItem(String(d || '')));
+  }
+  if (ev.diagnostico) {
+    String(ev.diagnostico)
+      .split(/\s*\|\s*|\s*;\s*|\n+/)
+      .forEach((part) => addItem(part));
+  }
+  return result;
+}
+
+export function normalizePriorityEvolution(
+  raw: unknown,
+  idx: number
+): PriorityEvolution {
+  const e = (raw && typeof raw === 'object' ? raw : {}) as Partial<PriorityEvolution>;
+  const fcVal =
+    e.fc !== '' && e.fc !== undefined && e.fc !== null && !Number.isNaN(Number(e.fc))
+      ? Number(e.fc)
+      : '';
+  const frVal =
+    e.fr !== '' && e.fr !== undefined && e.fr !== null && !Number.isNaN(Number(e.fr))
+      ? Number(e.fr)
+      : '';
+  const satVal =
+    e.sato2 !== '' && e.sato2 !== undefined && e.sato2 !== null && !Number.isNaN(Number(e.sato2))
+      ? Number(e.sato2)
+      : '';
+  const pesoVal =
+    e.peso !== '' && e.peso !== undefined && e.peso !== null && !Number.isNaN(Number(e.peso))
+      ? Number(e.peso)
+      : '';
+
+  const diagList = parseEvolutionDiagnoses({
+    diagnostico: String(e.diagnostico || ''),
+    diagnosticos: Array.isArray(e.diagnosticos)
+      ? e.diagnosticos.map((d) => String(d || ''))
+      : undefined,
+  });
+
+  return {
+    id: String(e.id || `EV-${Date.now()}-${idx}`),
+    fecha: String(e.fecha || ''),
+    motivo: String(e.motivo || ''),
+    evolucion: String(e.evolucion || ''),
+    ta: String(e.ta || ''),
+    fc: fcVal,
+    fr: frVal,
+    sato2: satVal,
+    peso: pesoVal,
+    diagnostico: diagList.join(' | ') || String(e.diagnostico || ''),
+    diagnosticos: diagList,
+    tratamiento: String(e.tratamiento || ''),
+    diasIncapacidad: Number(e.diasIncapacidad) || 0,
+    proximaCita: String(e.proximaCita || ''),
+  };
+}
+
+export function normalizePriorityWorker(
+  raw: unknown,
+  idx: number
+): PriorityWorkerRecord {
+  const w = (raw && typeof raw === 'object' ? raw : {}) as Partial<PriorityWorkerRecord>;
+  const isRetirado = String(w.estado || '').toLowerCase() === 'retirado';
+  const edadVal =
+    w.edad !== '' && w.edad !== undefined && w.edad !== null && !Number.isNaN(Number(w.edad))
+      ? Number(w.edad)
+      : '';
+  const pesoVal =
+    w.peso !== '' && w.peso !== undefined && w.peso !== null && !Number.isNaN(Number(w.peso))
+      ? Number(w.peso)
+      : '';
+  const tallaVal =
+    w.talla !== '' && w.talla !== undefined && w.talla !== null && !Number.isNaN(Number(w.talla))
+      ? Number(w.talla)
+      : '';
+
+  const prioRaw = String(w.prioridad || 'Moderado');
+  const prioridad: PriorityLevel =
+    prioRaw === 'Alto' || prioRaw === 'Moderado' || prioRaw === 'Control periódico'
+      ? prioRaw
+      : 'Moderado';
+
+  const evs = Array.isArray(w.evoluciones)
+    ? w.evoluciones.map((ev, eIdx) => normalizePriorityEvolution(ev, eIdx))
+    : [];
+
+  let proximaCita = String(w.proximaCita || '').trim();
+  if (!proximaCita && evs.length > 0) {
+    const latestWithCita = [...evs]
+      .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
+      .find((ev) => (ev.proximaCita || '').trim() !== '');
+    if (latestWithCita?.proximaCita) proximaCita = latestWithCita.proximaCita.trim();
+  }
+
+  return {
+    id: String(w.id || `PG-${Date.now()}-${idx}`),
+    nombre: String(w.nombre || '').trim().toUpperCase(),
+    cedula: String(w.cedula || '').trim(),
+    fechaNac: String(w.fechaNac || ''),
+    edad: edadVal,
+    cargo: String(w.cargo || '').trim(),
+    area: String(w.area || '').trim(),
+    fechaInicio: String(w.fechaInicio || ''),
+    peso: pesoVal,
+    talla: tallaVal,
+    imc: String(w.imc || calculateBMIValue(pesoVal, tallaVal).label || ''),
+    pa: String(w.pa || ''),
+    sangre: String(w.sangre || ''),
+    estado: isRetirado ? 'Retirado' : 'Activo',
+    fechaRetiro: isRetirado ? String(w.fechaRetiro || '') : '',
+    grupos: Array.isArray(w.grupos) ? w.grupos.map((g) => String(g).trim()).filter(Boolean) : [],
+    prioridad,
+    antPersonales: String(w.antPersonales || ''),
+    antFamiliares: String(w.antFamiliares || ''),
+    medicacion: String(w.medicacion || ''),
+    proximaCita,
+    proximaCitaNota: String(w.proximaCitaNota || ''),
+    evoluciones: evs,
+  };
+}
+
+export function loadInitialPriorityWorkers(): PriorityWorkerRecord[] {
+  ensureLocalNonDirectoryCleanup();
+  try {
+    const saved = localStorage.getItem(PRIORITY_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item, i) => normalizePriorityWorker(item, i));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function savePriorityWorkersToLocal(workers: PriorityWorkerRecord[]): void {
+  try {
+    localStorage.setItem(PRIORITY_STORAGE_KEY, JSON.stringify(workers));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadInitialPriorityGroupsCatalog(): string[] {
+  try {
+    const raw = localStorage.getItem(PRIORITY_GROUPS_CATALOG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((g) => String(g).trim()).filter(Boolean);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [...DEFAULT_PRIORITY_GROUPS];
+}
+
+export function savePriorityGroupsCatalogToLocal(groups: string[]): void {
+  try {
+    localStorage.setItem(PRIORITY_GROUPS_CATALOG_KEY, JSON.stringify(groups));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadInitialPriorityDiagnosisCatalog(): string[] {
+  try {
+    const raw = localStorage.getItem(PRIORITY_DIAGNOSIS_CATALOG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((d) => String(d).trim()).filter(Boolean);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [...DEFAULT_PRIORITY_DIAGNOSES];
+}
+
+export function savePriorityDiagnosisCatalogToLocal(diagnoses: string[]): void {
+  try {
+    localStorage.setItem(PRIORITY_DIAGNOSIS_CATALOG_KEY, JSON.stringify(diagnoses));
+  } catch {
+    // ignore
+  }
+}
+
+export function parsePriorityGroupsFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  workers: PriorityWorkerRecord[];
+  priorityGroups?: string[];
+  diagnosisCatalog?: string[];
+  chunkCount: number;
+} {
+  const pgDocs = docs.filter((d) => d.id.startsWith('pg07_'));
+  if (pgDocs.length === 0) {
+    return { initialized: false, workers: [], chunkCount: 0 };
+  }
+
+  const metaDoc = pgDocs.find((d) => d.id === PG07_META_DOC_ID);
+  const chunkDocs = pgDocs
+    .filter((d) => d.id.startsWith('pg07_CHUNK_'))
+    .sort((a, b) => {
+      const ai = Number(a.chunkIndex ?? a.id.replace('pg07_CHUNK_', '')) || 0;
+      const bi = Number(b.chunkIndex ?? b.id.replace('pg07_CHUNK_', '')) || 0;
+      return ai - bi;
+    });
+
+  const activeChunkCount =
+    typeof metaDoc?.chunkCount === 'number' ? metaDoc.chunkCount : chunkDocs.length;
+
+  const workers: PriorityWorkerRecord[] = [];
+  chunkDocs.forEach((cd, idx) => {
+    const cIdx = Number(cd.chunkIndex ?? cd.id.replace('pg07_CHUNK_', '')) ?? idx;
+    if (cIdx >= activeChunkCount) return;
+    if (Array.isArray(cd.records)) {
+      cd.records.forEach((raw, rIdx) => {
+        workers.push(normalizePriorityWorker(raw, workers.length + rIdx));
+      });
+    }
+  });
+
+  return {
+    initialized: true,
+    workers,
+    priorityGroups: Array.isArray(metaDoc?.priorityGroups)
+      ? metaDoc.priorityGroups.map((g) => String(g).trim()).filter(Boolean)
+      : undefined,
+    diagnosisCatalog: Array.isArray(metaDoc?.diagnosisCatalog)
+      ? metaDoc.diagnosisCatalog.map((d) => String(d).trim()).filter(Boolean)
+      : undefined,
+    chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+  };
+}
+
+export function buildPriorityGroupsCloudBatchOps(
+  nextWorkers: PriorityWorkerRecord[],
+  prevChunkCount: number,
+  updatedBy: string,
+  priorityGroups: string[],
+  diagnosisCatalog: string[]
+): { ops: CloudBatchOp[]; newChunkCount: number } {
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const newChunkCount =
+    nextWorkers.length === 0 ? 0 : Math.ceil(nextWorkers.length / PG07_CHUNK_SIZE);
+
+  for (let i = 0; i < newChunkCount; i++) {
+    const slice = nextWorkers.slice(i * PG07_CHUNK_SIZE, (i + 1) * PG07_CHUNK_SIZE);
+    ops.push({
+      type: 'set',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `pg07_CHUNK_${i}`,
+      data: {
+        chunkIndex: i,
+        records: slice,
+        count: slice.length,
+        updatedAt: now,
+        updatedBy,
+      },
+    });
+  }
+
+  for (let j = newChunkCount; j < prevChunkCount; j++) {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `pg07_CHUNK_${j}`,
+    });
+  }
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: PG07_META_DOC_ID,
+    data: {
+      initialized: true,
+      chunkCount: newChunkCount,
+      total: nextWorkers.length,
+      priorityGroups,
+      diagnosisCatalog,
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return { ops, newChunkCount };
+}
+
+// =========================================================================
+// PENDIENTES (ProgresoHub)
+// =========================================================================
+const VALID_PEND_COLORS: readonly PendColor[] = [
+  'blue',
+  'emerald',
+  'indigo',
+  'amber',
+  'rose',
+  'purple',
+  'cyan',
+];
+const VALID_PEND_PRIOS: readonly PendPriority[] = ['Baja', 'Media', 'Alta', 'Crítica'];
+
+export function normalizePendActivity(raw: unknown, idx: number): PendActivity {
+  const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<PendActivity>;
+  const prio = VALID_PEND_PRIOS.includes(a.priority as PendPriority)
+    ? (a.priority as PendPriority)
+    : 'Media';
+  return {
+    id: String(a.id || `act_${Date.now()}_${idx}`),
+    title: String(a.title || 'Actividad'),
+    desc: String(a.desc || ''),
+    progress: Math.max(0, Math.min(100, Number(a.progress) || 0)),
+    dueDate: String(a.dueDate || ''),
+    priority: prio,
+  };
+}
+
+export function normalizePendSubsection(raw: unknown, idx: number): PendSubsection {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<PendSubsection>;
+  return {
+    id: String(s.id || `sub_${Date.now()}_${idx}`),
+    name: String(s.name || 'Subsección'),
+    collapsed: Boolean(s.collapsed),
+    activities: Array.isArray(s.activities)
+      ? s.activities.map((a, i) => normalizePendActivity(a, i))
+      : [],
+  };
+}
+
+export function normalizePendSection(raw: unknown, idx: number): PendSection {
+  const sec = (raw && typeof raw === 'object' ? raw : {}) as Partial<PendSection>;
+  const color = VALID_PEND_COLORS.includes(sec.color as PendColor)
+    ? (sec.color as PendColor)
+    : 'blue';
+  return {
+    id: String(sec.id || `sec_${Date.now()}_${idx}`),
+    name: String(sec.name || 'Sección'),
+    color,
+    icon: String(sec.icon || 'folder-kanban'),
+    collapsed: Boolean(sec.collapsed),
+    subsections: Array.isArray(sec.subsections)
+      ? sec.subsections.map((sb, i) => normalizePendSubsection(sb, i))
+      : [],
+  };
+}
+
+export function normalizePendQuickNote(raw: unknown, idx: number): PendQuickNote {
+  const n = (raw && typeof raw === 'object' ? raw : {}) as Partial<PendQuickNote>;
+  return {
+    id: String(n.id || `note_${Date.now()}_${idx}`),
+    text: String(n.text || ''),
+    alarmDate: String(n.alarmDate || ''),
+    urgent: Boolean(n.urgent),
+    done: Boolean(n.done),
+    createdAt: String(n.createdAt || new Date().toISOString()),
+  };
+}
+
+export function buildDefaultPendSections(): PendSection[] {
+  const now = new Date();
+  const formatOffset = (hours: number) => {
+    const d = new Date(now.getTime() + hours * 3600000);
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  };
+
+  return [
+    {
+      id: 'sec_sso_ops',
+      name: 'Operaciones y Seguridad SSO',
+      color: 'blue',
+      icon: 'shield-check',
+      collapsed: false,
+      subsections: [
+        {
+          id: 'sub_sso_insp',
+          name: 'Inspecciones y Cumplimiento Normativo',
+          collapsed: false,
+          activities: [
+            {
+              id: 'act_sso_1',
+              title: 'Auditoría interna de protocolos operativos',
+              desc: 'Revisar listas de verificación y firmas de conformidad.',
+              progress: 100,
+              dueDate: formatOffset(-48),
+              priority: 'Alta',
+            },
+            {
+              id: 'act_sso_2',
+              title: 'Actualización de matriz de riesgos por puesto',
+              desc: 'Incorporar controles preventivos en áreas críticas.',
+              progress: 65,
+              dueDate: formatOffset(14),
+              priority: 'Crítica',
+            },
+          ],
+        },
+        {
+          id: 'sub_sso_cap',
+          name: 'Capacitación y Brigadas',
+          collapsed: false,
+          activities: [
+            {
+              id: 'act_sso_3',
+              title: 'Taller de respuesta ante emergencias',
+              desc: 'Simulacro práctico con brigadas.',
+              progress: 30,
+              dueDate: formatOffset(72),
+              priority: 'Media',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'sec_salud_ocup',
+      name: 'Vigilancia de la Salud Ocupacional',
+      color: 'emerald',
+      icon: 'heart-pulse',
+      collapsed: false,
+      subsections: [
+        {
+          id: 'sub_salud_seg',
+          name: 'Seguimiento Médico e Inmunizaciones',
+          collapsed: false,
+          activities: [
+            {
+              id: 'act_salud_1',
+              title: 'Consolidar atenciones mensuales MD-19 y stock vacunas',
+              desc: 'Cruce con registro diario y próximos pedidos.',
+              progress: 50,
+              dueDate: formatOffset(36),
+              priority: 'Alta',
+            },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
+export function loadInitialPendSections(): PendSection[] {
+  try {
+    const saved = localStorage.getItem(PEND_STORAGE_KEY);
+    if (saved !== null) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item, i) => normalizePendSection(item, i));
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return buildDefaultPendSections();
+}
+
+export function savePendSectionsToLocal(sections: PendSection[]): void {
+  try {
+    localStorage.setItem(PEND_STORAGE_KEY, JSON.stringify(sections));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadInitialPendNotes(): PendQuickNote[] {
+  try {
+    const saved = localStorage.getItem(PEND_NOTES_STORAGE_KEY);
+    if (saved !== null) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item, i) => normalizePendQuickNote(item, i));
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return [
+    {
+      id: 'note_init_1',
+      text: 'Confirmar cierre de reportes semanales SSO antes de las 16:00',
+      alarmDate: '',
+      urgent: true,
+      done: false,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+}
+
+export function savePendNotesToLocal(notes: PendQuickNote[]): void {
+  try {
+    localStorage.setItem(PEND_NOTES_STORAGE_KEY, JSON.stringify(notes));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function parsePendFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  sectionsInitialized: boolean;
+  sections: PendSection[];
+  notesInitialized: boolean;
+  notes: PendQuickNote[];
+} {
+  const dataDoc = docs.find((d) => d.id === PEND_DATA_DOC_ID);
+  const notesDoc = docs.find((d) => d.id === PEND_NOTES_DOC_ID);
+
+  return {
+    sectionsInitialized: Boolean(dataDoc && dataDoc.initialized),
+    sections: Array.isArray(dataDoc?.sections)
+      ? dataDoc.sections.map((s, i) => normalizePendSection(s, i))
+      : [],
+    notesInitialized: Boolean(notesDoc && notesDoc.initialized),
+    notes: Array.isArray(notesDoc?.quickNotes)
+      ? notesDoc.quickNotes.map((n, i) => normalizePendQuickNote(n, i))
+      : [],
+  };
+}
+
+export function buildPendSectionsCloudOp(
+  sections: PendSection[],
+  updatedBy: string
+): CloudBatchOp {
+  return {
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: PEND_DATA_DOC_ID,
+    data: {
+      initialized: true,
+      sections,
+      updatedAt: new Date().toISOString(),
+      updatedBy,
+    },
+  };
+}
+
+export function buildPendNotesCloudOp(
+  quickNotes: PendQuickNote[],
+  updatedBy: string
+): CloudBatchOp {
+  return {
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: PEND_NOTES_DOC_ID,
+    data: {
+      initialized: true,
+      quickNotes,
+      updatedAt: new Date().toISOString(),
+      updatedBy,
+    },
+  };
+}
+
+// =========================================================================
+// EMPRESAS Y ÁREAS OPERATIVAS COMPARTIDAS (Independientes por empresa)
+// =========================================================================
+export const DEFAULT_COMPANIES: CompanyAreasItem[] = [
+  { id: 'PECSAMBIENTE', name: 'PECSAMBIENTE', areas: [...MD19_AREAS] },
+  { id: 'PECSAGRO', name: 'PECSAGRO', areas: [...MD19_AREAS] },
+];
+
+export function normalizeCompanyName(raw: unknown): string {
+  const clean = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  if (!clean) return '';
+  if (clean === 'PECKSAMBIENTE' || clean === 'PECKSAMBIENTE S.A.' || clean === 'PECSAMBIENTE S.A.') {
+    return 'PECSAMBIENTE';
+  }
+  return clean;
+}
+
+export function normalizeOperationalAreaName(raw: unknown): string {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+export function normalizeOperationalAreasList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...MD19_AREAS];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item) => {
+    const clean = normalizeOperationalAreaName(item);
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    result.push(clean);
+  });
+  return result.length > 0 ? result : [...MD19_AREAS];
+}
+
+export function normalizeCompanyAreasList(
+  rawCompanies: unknown,
+  legacyAreas?: string[]
+): CompanyAreasItem[] {
+  const seedAreas =
+    legacyAreas && legacyAreas.length > 0 ? normalizeOperationalAreasList(legacyAreas) : [...MD19_AREAS];
+
+  if (!Array.isArray(rawCompanies) || rawCompanies.length === 0) {
+    return [
+      { id: 'PECSAMBIENTE', name: 'PECSAMBIENTE', areas: [...seedAreas] },
+      { id: 'PECSAGRO', name: 'PECSAGRO', areas: [...MD19_AREAS] },
+    ];
+  }
+
+  const result: CompanyAreasItem[] = [];
+  const seen = new Set<string>();
+  rawCompanies.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const rec = item as { id?: unknown; name?: unknown; areas?: unknown };
+    const cleanName = normalizeCompanyName(rec.name || rec.id);
+    if (!cleanName || cleanName === 'RETIRADOS' || seen.has(cleanName)) return;
+    seen.add(cleanName);
+    result.push({
+      id: cleanName,
+      name: cleanName,
+      areas: normalizeOperationalAreasList(rec.areas),
+    });
+  });
+
+  if (!seen.has('PECSAMBIENTE')) {
+    result.unshift({ id: 'PECSAMBIENTE', name: 'PECSAMBIENTE', areas: [...seedAreas] });
+  }
+  if (!seen.has('PECSAGRO')) {
+    result.push({ id: 'PECSAGRO', name: 'PECSAGRO', areas: [...MD19_AREAS] });
+  }
+  return result;
+}
+
+export function flattenCompanyAreas(companies: CompanyAreasItem[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  companies.forEach((c) => {
+    c.areas.forEach((area) => {
+      const clean = normalizeOperationalAreaName(area);
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      result.push(clean);
+    });
+  });
+  return result.length > 0 ? result : [...MD19_AREAS];
+}
+
+export function loadInitialOperationalAreas(): string[] {
+  try {
+    const saved = localStorage.getItem(AREAS_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return normalizeOperationalAreasList(parsed);
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return [...MD19_AREAS];
+}
+
+export function saveOperationalAreasToLocal(areas: string[]): void {
+  try {
+    localStorage.setItem(AREAS_STORAGE_KEY, JSON.stringify(areas));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadInitialCompanyAreas(): CompanyAreasItem[] {
+  try {
+    const saved = localStorage.getItem(COMPANIES_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return normalizeCompanyAreasList(parsed);
+      }
+    }
+  } catch {
+    // fallback
+  }
+  const legacyAreas = loadInitialOperationalAreas();
+  return normalizeCompanyAreasList(null, legacyAreas);
+}
+
+export function saveCompanyAreasToLocal(companies: CompanyAreasItem[]): void {
+  try {
+    localStorage.setItem(COMPANIES_STORAGE_KEY, JSON.stringify(companies));
+    saveOperationalAreasToLocal(flattenCompanyAreas(companies));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function parseAreasFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  areas: string[];
+  companies: CompanyAreasItem[];
+} {
+  const areaDoc = docs.find((d) => d.id === AREAS_DATA_DOC_ID);
+  if (!areaDoc || !areaDoc.initialized) {
+    return { initialized: false, areas: [], companies: [] };
+  }
+  const legacyAreas = Array.isArray(areaDoc.areas)
+    ? normalizeOperationalAreasList(areaDoc.areas)
+    : [...MD19_AREAS];
+  const companies = Array.isArray(areaDoc.companies)
+    ? normalizeCompanyAreasList(areaDoc.companies, legacyAreas)
+    : normalizeCompanyAreasList(null, legacyAreas);
+
+  return {
+    initialized: true,
+    areas: flattenCompanyAreas(companies),
+    companies,
+  };
+}
+
+export function buildAreasCloudOp(
+  companiesOrAreas: CompanyAreasItem[] | string[],
+  updatedBy: string
+): CloudBatchOp {
+  const isCompanies =
+    Array.isArray(companiesOrAreas) &&
+    companiesOrAreas.length > 0 &&
+    typeof companiesOrAreas[0] === 'object';
+  const normalizedCompanies = isCompanies
+    ? normalizeCompanyAreasList(companiesOrAreas)
+    : normalizeCompanyAreasList(null, companiesOrAreas as string[]);
+  const flatAreas = flattenCompanyAreas(normalizedCompanies);
+
+  return {
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: AREAS_DATA_DOC_ID,
+    data: {
+      initialized: true,
+      areas: flatAreas,
+      companies: normalizedCompanies,
+      updatedAt: new Date().toISOString(),
+      updatedBy,
+    },
+  };
+}
+
+

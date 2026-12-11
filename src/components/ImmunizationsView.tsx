@@ -11,10 +11,23 @@ import { X } from 'lucide-react';
 import {
   getWorkAreaLabel,
   MONTHS,
+  normalizeCedulaInput,
+  type OpenWorkerTarget,
+  type VaccineCatalogItem,
+  type VaccineDoseConfig,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
-import { normalizeVaccineWorker } from '../utils/clinicalCloudSync';
+import {
+  normalizeCompanyName,
+  normalizeVaccineWorker,
+} from '../utils/clinicalCloudSync';
+import {
+  cloneDefaultVaccineScheme,
+  DEFAULT_VACCINE_SCHEME,
+  getWorkerVaccineDoses,
+  setWorkerVaccineDoses,
+} from '../utils/vaccineScheme';
 import { AutocompleteInput } from './AutocompleteInput';
 import {
   loadFieldHistory,
@@ -29,35 +42,6 @@ export type { VaccineWorkerRecord };
 
 const TEMPLATE_B64_KEY = 'pecs_ssa_dm16_template_b64_v2';
 const TEMPLATE_META_KEY = 'pecs_ssa_dm16_template_meta_v2';
-
-const LABELS = {
-  fa: ['Dosis Única', 'Refuerzo (10 años)'],
-  tif: ['Dosis Única', 'Refuerzo (3 años)'],
-  hep: [
-    '1ra Dosis',
-    '2da Dosis (+1 mes)',
-    '3ra Dosis (+6 meses)',
-    'Refuerzo 1 (5 años)',
-    'Refuerzo 2 (5 años)',
-    'Refuerzo 3 (5 años)',
-  ],
-  tet: [
-    '1ra Dosis',
-    '2da Dosis (+1 mes)',
-    '3ra Dosis (+6 meses)',
-    '4ta Dosis (+1 año)',
-    '5ta Dosis (+1 año)',
-    'Refuerzo 1 (10 años)',
-    'Refuerzo 2 (10 años)',
-  ],
-} as const;
-
-const VAC_ORDER_NAMES = [
-  'Hepatitis A y B',
-  'Tétanos / Difteria',
-  'Tifoidea',
-  'Fiebre Amarilla',
-] as const;
 
 interface TemplateSheetMeta {
   startRow1Based: number;
@@ -96,9 +80,15 @@ interface OverdueVaccineItem {
 interface ImmunizationsViewProps {
   workers: VaccineWorkerRecord[];
   sharedWorkers: WorkerProfile[];
+  operationalAreas: string[];
+  registeredCompanies?: string[];
+  vaccineScheme?: VaccineCatalogItem[];
+  openWorkerTarget?: OpenWorkerTarget | null;
+  onClearWorkerTarget?: () => void;
   canEdit: boolean;
   isDark: boolean;
   onSaveWorkers: (nextWorkers: VaccineWorkerRecord[]) => Promise<void> | void;
+  onSaveVaccineScheme?: (nextScheme: VaccineCatalogItem[]) => Promise<void> | void;
   onSyncWorkerProfile?: (worker: WorkerProfile) => Promise<void>;
   onBatchSyncWorkers?: (workers: WorkerProfile[]) => Promise<void>;
   onRequestConfirm: (
@@ -266,13 +256,14 @@ interface WorkerFormState {
   cargo: string;
   area: string;
   fechaRetiro: string;
-  hep: string[];
-  tet: string[];
-  tif: string[];
-  fa: string[];
+  dosesByVac: Record<string, string[]>;
 }
 
-function createEmptyWorkerForm(): WorkerFormState {
+function createEmptyWorkerForm(scheme: VaccineCatalogItem[]): WorkerFormState {
+  const dosesByVac: Record<string, string[]> = {};
+  scheme.forEach((vac) => {
+    dosesByVac[vac.key] = vac.doses.map(() => '');
+  });
   return {
     id: '',
     empresa: 'PECSAMBIENTE',
@@ -281,24 +272,73 @@ function createEmptyWorkerForm(): WorkerFormState {
     cargo: '',
     area: '',
     fechaRetiro: '',
-    hep: ['', '', '', '', '', ''],
-    tet: ['', '', '', '', '', '', ''],
-    tif: ['', ''],
-    fa: ['', ''],
+    dosesByVac,
   };
+}
+
+function buildFormStateFromWorker(
+  w: VaccineWorkerRecord,
+  scheme: VaccineCatalogItem[]
+): WorkerFormState {
+  const dosesByVac: Record<string, string[]> = {};
+  scheme.forEach((vac) => {
+    dosesByVac[vac.key] = getWorkerVaccineDoses(w, vac);
+  });
+  return {
+    id: w.id,
+    empresa: w.empresa,
+    nombre: w.nombre,
+    cedula: w.cedula,
+    cargo: w.cargo,
+    area: w.area,
+    fechaRetiro: w.fechaRetiro || '',
+    dosesByVac,
+  };
+}
+
+function addOffsetToDate(
+  base: Date,
+  amount: number,
+  unit: VaccineDoseConfig['offsetUnit']
+): Date {
+  if (!amount || amount <= 0) return new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  if (unit === 'days') return addDays(base, amount);
+  if (unit === 'years') return addYears(base, amount);
+  return addMonths(base, amount);
 }
 
 export function ImmunizationsView({
   workers,
   sharedWorkers,
+  operationalAreas,
+  registeredCompanies = ['PECSAMBIENTE', 'PECSAGRO'],
+  vaccineScheme,
+  openWorkerTarget,
+  onClearWorkerTarget,
   canEdit,
   isDark,
   onSaveWorkers,
+  onSaveVaccineScheme,
   onSyncWorkerProfile,
   onBatchSyncWorkers,
   onRequestConfirm,
   onNotify,
 }: ImmunizationsViewProps) {
+  const activeScheme = useMemo(
+    () => (vaccineScheme && vaccineScheme.length > 0 ? vaccineScheme : DEFAULT_VACCINE_SCHEME),
+    [vaccineScheme]
+  );
+
+  const alertVaccines = useMemo(() => {
+    const flagged = activeScheme.filter((v) => v.includeInAlerts);
+    return flagged.length > 0 ? flagged : activeScheme;
+  }, [activeScheme]);
+
+  const directoryVaccines = useMemo(
+    () => activeScheme.filter((v) => v.includeInAlerts || !v.isBuiltIn),
+    [activeScheme]
+  );
+
   const [templateWorkbookBase64, setTemplateWorkbookBase64] = useState<string | null>(() =>
     loadInitialTemplate()
   );
@@ -308,7 +348,10 @@ export function ImmunizationsView({
 
   const [windowDays, setWindowDays] = useState<number>(30);
   const [companyFilter, setCompanyFilter] = useState<string>('ACTIVOS');
-  const [activeSubTab, setActiveSubTab] = useState<'pedido' | 'vencidas' | 'directorio'>('pedido');
+  const [activeSubTab, setActiveSubTab] = useState<
+    'pedido' | 'vencidas' | 'directorio' | 'esquema'
+  >('pedido');
+  const lastHandledTargetKeyRef = useRef<number | null>(null);
 
   // Filtros de sub-pestañas
   const [orderSearch, setOrderSearch] = useState('');
@@ -325,9 +368,28 @@ export function ImmunizationsView({
 
   const [copyFeedbackVisible, setCopyFeedbackVisible] = useState(false);
 
+  // Estado editable del esquema y catálogo de vacunas
+  const [schemeDraft, setSchemeDraft] = useState<VaccineCatalogItem[]>(() =>
+    activeScheme.map((v) => ({ ...v, doses: v.doses.map((d) => ({ ...d })) }))
+  );
+  const [schemeDirty, setSchemeDirty] = useState(false);
+  const [newVacName, setNewVacName] = useState('');
+  const [newVacShortName, setNewVacShortName] = useState('');
+  const [newVacDosesCount, setNewVacDosesCount] = useState(2);
+  const [newVacIncludeInAlerts, setNewVacIncludeInAlerts] = useState(true);
+
+  useEffect(() => {
+    setSchemeDraft(
+      activeScheme.map((v) => ({ ...v, doses: v.doses.map((d) => ({ ...d })) }))
+    );
+    setSchemeDirty(false);
+  }, [activeScheme]);
+
   // Modal ficha trabajador
   const [modalOpen, setModalOpen] = useState(false);
-  const [formState, setFormState] = useState<WorkerFormState>(() => createEmptyWorkerForm());
+  const [formState, setFormState] = useState<WorkerFormState>(() =>
+    createEmptyWorkerForm(activeScheme)
+  );
   const [editingWorkerSnapshot, setEditingWorkerSnapshot] =
     useState<VaccineWorkerRecord | null>(null);
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
@@ -368,14 +430,28 @@ export function ImmunizationsView({
     };
   }, []);
 
-  // Lista de áreas activas
+  // Lista de áreas activas + Áreas Operativas compartidas
   const activeAreas = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(operationalAreas);
     workers.forEach((w) => {
-      if (w.activo && w.area) set.add(w.area);
+      if (w.activo && w.area) set.add(w.area.toUpperCase());
     });
     return Array.from(set).sort();
-  }, [workers]);
+  }, [workers, operationalAreas]);
+
+  const companyFilterOptions = useMemo(() => {
+    const set = new Set<string>(registeredCompanies);
+    workers.forEach((w) => {
+      if (w.empresa && w.empresa !== 'RETIRADOS') set.add(w.empresa.toUpperCase());
+      if (w.empresaOrigen && w.empresaOrigen !== 'RETIRADOS') {
+        set.add(w.empresaOrigen.toUpperCase());
+      }
+    });
+    sharedWorkers.forEach((sw) => {
+      if (sw.company) set.add(sw.company.toUpperCase());
+    });
+    return Array.from(set);
+  }, [registeredCompanies, workers, sharedWorkers]);
 
   // Motor principal de evaluación clínica
   const analysis = useMemo(() => {
@@ -385,34 +461,25 @@ export function ImmunizationsView({
     const retiredCount = workers.filter((w) => !w.activo || w.empresa === 'RETIRADOS').length;
     const activeWorkers = workers.filter((w) => {
       if (!w.activo || w.empresa === 'RETIRADOS') return false;
-      if (companyFilter === 'PECSAMBIENTE') return w.empresa === 'PECSAMBIENTE';
-      if (companyFilter === 'PECSAGRO') return w.empresa === 'PECSAGRO';
+      if (companyFilter !== 'ACTIVOS') {
+        return (w.empresa || '').toUpperCase() === companyFilter.toUpperCase();
+      }
       return true;
     });
 
     const upcomingItems: UpcomingVaccineItem[] = [];
     const overdueItems: OverdueVaccineItem[] = [];
-    const totalEvaluatedSlots = activeWorkers.length * 4;
+    const totalEvaluatedSlots = activeWorkers.length * Math.max(1, alertVaccines.length);
     let compliantSlots = 0;
 
-    const vacTypes: Array<{
-      key: 'hep' | 'tet' | 'tif' | 'fa';
-      name: string;
-      labels: readonly string[];
-    }> = [
-      { key: 'hep', name: 'Hepatitis A y B', labels: LABELS.hep },
-      { key: 'tet', name: 'Tétanos / Difteria', labels: LABELS.tet },
-      { key: 'tif', name: 'Tifoidea', labels: LABELS.tif },
-      { key: 'fa', name: 'Fiebre Amarilla', labels: LABELS.fa },
-    ];
-
     activeWorkers.forEach((w) => {
-      vacTypes.forEach((vt) => {
-        const arr = w[vt.key] || [];
+      alertVaccines.forEach((vac) => {
+        const arr = getWorkerVaccineDoses(w, vac);
         const parsed = arr.map((v) => parseSmartDate(v));
         const hasAnyEntry = arr.some((v) => v && String(v).trim() !== '');
 
         if (!hasAnyEntry) {
+          const firstDoseLabel = vac.doses[0]?.label || '1ra Dosis';
           overdueItems.push({
             workerId: w.id,
             tipo: 'SIN_INICIAR',
@@ -424,8 +491,8 @@ export function ImmunizationsView({
             cedula: w.cedula,
             cargo: w.cargo,
             area: w.area,
-            vacuna: vt.name,
-            dosis: `${vt.labels[0]} (Iniciar esquema)`,
+            vacuna: vac.name,
+            dosis: `${firstDoseLabel} (Iniciar esquema)`,
           });
           return;
         }
@@ -437,6 +504,7 @@ export function ImmunizationsView({
           if (!d) continue;
 
           const diffDays = Math.round((d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+          const doseLabel = vac.doses[i]?.label || `Dosis ${i + 1}`;
           if (d >= today && d <= windowEnd) {
             upcomingItems.push({
               workerId: w.id,
@@ -448,8 +516,8 @@ export function ImmunizationsView({
               cedula: w.cedula,
               cargo: w.cargo,
               area: w.area,
-              vacuna: vt.name,
-              dosis: vt.labels[i] || '',
+              vacuna: vac.name,
+              dosis: doseLabel,
             });
             workerHasIssueInThisVac = true;
           } else if (d < today && i > 0) {
@@ -466,8 +534,8 @@ export function ImmunizationsView({
                 cedula: w.cedula,
                 cargo: w.cargo,
                 area: w.area,
-                vacuna: vt.name,
-                dosis: vt.labels[i] || '',
+                vacuna: vac.name,
+                dosis: doseLabel,
               });
               workerHasIssueInThisVac = true;
             }
@@ -494,12 +562,10 @@ export function ImmunizationsView({
     const compliancePct =
       totalEvaluatedSlots > 0 ? Math.round((compliantSlots / totalEvaluatedSlots) * 100) : 0;
 
-    const countsByVac: Record<string, number> = {
-      'Hepatitis A y B': upcomingItems.filter((x) => x.vacuna === 'Hepatitis A y B').length,
-      'Tétanos / Difteria': upcomingItems.filter((x) => x.vacuna === 'Tétanos / Difteria').length,
-      Tifoidea: upcomingItems.filter((x) => x.vacuna === 'Tifoidea').length,
-      'Fiebre Amarilla': upcomingItems.filter((x) => x.vacuna === 'Fiebre Amarilla').length,
-    };
+    const countsByVac: Record<string, number> = {};
+    alertVaccines.forEach((v) => {
+      countsByVac[v.name] = upcomingItems.filter((x) => x.vacuna === v.name).length;
+    });
 
     return {
       retiredCount,
@@ -511,7 +577,7 @@ export function ImmunizationsView({
       compliancePct,
       countsByVac,
     };
-  }, [workers, windowDays, companyFilter]);
+  }, [workers, windowDays, companyFilter, alertVaccines]);
 
   const filteredOrderItems = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -579,8 +645,9 @@ export function ImmunizationsView({
 
     if (vaccineCanvasRef.current) {
       if (vaccineChartRef.current) vaccineChartRef.current.destroy();
-      const proxData = VAC_ORDER_NAMES.map((v) => analysis.countsByVac[v] || 0);
-      const vencData = VAC_ORDER_NAMES.map(
+      const chartNames = alertVaccines.map((v) => v.name);
+      const proxData = chartNames.map((v) => analysis.countsByVac[v] || 0);
+      const vencData = chartNames.map(
         (v) =>
           analysis.overdueItems.filter((x) => x.vacuna === v && x.tipo === 'VENCIDA').length
       );
@@ -588,7 +655,7 @@ export function ImmunizationsView({
       vaccineChartRef.current = new Chart(vaccineCanvasRef.current, {
         type: 'bar',
         data: {
-          labels: [...VAC_ORDER_NAMES],
+          labels: alertVaccines.map((v) => v.shortName || v.name),
           datasets: [
             {
               label: 'Próximas (Ventana Pedido)',
@@ -684,11 +751,14 @@ export function ImmunizationsView({
         },
       });
     }
-  }, [analysis, isDark]);
+  }, [analysis, isDark, alertVaccines]);
 
   // Sugerencias autocompletables para modal
   const sharedWorkersMap = useMemo(() => {
-    const map = new Map<string, { cedula: string; cargo: string; area: string }>();
+    const map = new Map<
+      string,
+      { cedula: string; cargo: string; area: string; empresa: string }
+    >();
     sharedWorkers.forEach((w) => {
       const key = (w.workerName || '').trim().toUpperCase();
       if (!key) return;
@@ -696,6 +766,7 @@ export function ImmunizationsView({
         cedula: (w.workerId || '').trim(),
         cargo: (w.workerRole || '').trim().toUpperCase(),
         area: getWorkAreaLabel(w).toUpperCase(),
+        empresa: (w.company || 'PECSAMBIENTE').trim().toUpperCase(),
       });
     });
     workers.forEach((w) => {
@@ -706,6 +777,10 @@ export function ImmunizationsView({
         cedula: w.cedula || prev?.cedula || '',
         cargo: w.cargo || prev?.cargo || '',
         area: w.area || prev?.area || '',
+        empresa:
+          prev?.empresa ||
+          (w.empresa !== 'RETIRADOS' ? w.empresa : w.empresaOrigen) ||
+          'PECSAMBIENTE',
       });
     });
     return map;
@@ -738,26 +813,32 @@ export function ImmunizationsView({
       onNotify('Todos los trabajadores del Directorio ya están en Inmunizaciones.', 'info');
       return;
     }
-    const added: VaccineWorkerRecord[] = missingSharedWorkers.map((sw, idx) => ({
-      id: `W-${Date.now()}-${idx}`,
-      empresa: 'PECSAMBIENTE',
-      empresaOrigen: 'PECSAMBIENTE',
-      activo: true,
-      fechaRetiro: '',
-      nombre: (sw.workerName || '').trim().toUpperCase(),
-      cedula: (sw.workerId || '').trim(),
-      cargo: (sw.workerRole || '').trim().toUpperCase(),
-      area: getWorkAreaLabel(sw).toUpperCase(),
-      estadoDoc: 'EN ESQUEMA',
-      fa: ['', ''],
-      tif: ['', ''],
-      hep: ['', '', '', '', '', ''],
-      tet: ['', '', '', '', '', '', ''],
-      cov: ['', '', '', ''],
-      inf: '',
-      sar: '',
-      extraCols: {},
-    }));
+    const todayIso = formatDateISO(getTodayLocal());
+    const added: VaccineWorkerRecord[] = missingSharedWorkers.map((sw, idx) => {
+      const isRet = sw.estado === 'Retirado';
+      const fRet = isRet ? sw.fechaRetiro || todayIso : '';
+      const swComp = (sw.company || 'PECSAMBIENTE').trim().toUpperCase();
+      return {
+        id: `W-${Date.now()}-${idx}`,
+        empresa: isRet ? 'RETIRADOS' : swComp,
+        empresaOrigen: swComp,
+        activo: !isRet,
+        fechaRetiro: fRet,
+        nombre: (sw.workerName || '').trim().toUpperCase(),
+        cedula: (sw.workerId || '').trim(),
+        cargo: (sw.workerRole || '').trim().toUpperCase(),
+        area: getWorkAreaLabel(sw).toUpperCase(),
+        estadoDoc: isRet ? `RETIRADO (${fRet})` : 'EN ESQUEMA',
+        fa: ['', ''],
+        tif: ['', ''],
+        hep: ['', '', '', '', '', ''],
+        tet: ['', '', '', '', '', '', ''],
+        cov: ['', '', '', ''],
+        inf: '',
+        sar: '',
+        extraCols: {},
+      };
+    });
     persistWorkers([...added, ...workers]);
     onNotify(
       `${added.length} trabajador(es) vinculados desde el Directorio General.`,
@@ -778,18 +859,19 @@ export function ImmunizationsView({
   const areaSuggestions = useMemo(
     () =>
       mergeUniquePhrases(
+        operationalAreas,
         fieldHistory['imm.area'] || [],
         workers.map((w) => w.area),
         sharedWorkers.map((w) => getWorkAreaLabel(w))
       ),
-    [fieldHistory, workers, sharedWorkers]
+    [operationalAreas, fieldHistory, workers, sharedWorkers]
   );
 
-  // Mover trabajador entre activos y retirados
+  // Mover trabajador entre activos y retirados (sincroniza bidireccionalmente con Directorio)
   const handleMoveWorkerToRetired = (w: VaccineWorkerRecord) => {
     onRequestConfirm(
       'Pasar trabajador a RETIRADOS',
-      `¿Pasar a "${w.nombre}" a la hoja RETIRADOS? Dejará de contar en alertas activas y al exportar Excel aparecerá en la pestaña RETIRADOS.`,
+      `¿Pasar a "${w.nombre}" a RETIRADOS? Se actualizará automáticamente en el Directorio de Trabajadores y dejará de contar en alertas activas.`,
       () => {
         const fRet = formatDateISO(getTodayLocal());
         const next = workers.map((x) =>
@@ -805,7 +887,19 @@ export function ImmunizationsView({
             : x
         );
         persistWorkers(next);
-        onNotify(`${w.nombre} fue trasladado a RETIRADOS.`, 'info');
+        if (onSyncWorkerProfile && (w.cedula || w.nombre)) {
+          void onSyncWorkerProfile({
+            workerId: (w.cedula || '').trim(),
+            workerName: (w.nombre || '').trim().toUpperCase(),
+            workerAge: '',
+            workerRole: w.cargo || '',
+            workArea: w.area || '',
+            estado: 'Retirado',
+            fechaRetiro: fRet,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        onNotify(`${w.nombre} fue trasladado a RETIRADOS y actualizado en el Directorio.`, 'info');
       },
       'Pasar a Retirados'
     );
@@ -815,7 +909,7 @@ export function ImmunizationsView({
     const dest = targetCompany || w.empresaOrigen || 'PECSAMBIENTE';
     onRequestConfirm(
       'Reactivar trabajador',
-      `¿Reactivar a "${w.nombre}" en ${dest}?`,
+      `¿Reactivar a "${w.nombre}" en ${dest}? Se actualizará a Activo en el Directorio de Trabajadores.`,
       () => {
         const next = workers.map((x) =>
           x.id === w.id
@@ -830,7 +924,19 @@ export function ImmunizationsView({
             : x
         );
         persistWorkers(next);
-        onNotify(`${w.nombre} reactivado en ${dest}.`, 'success');
+        if (onSyncWorkerProfile && (w.cedula || w.nombre)) {
+          void onSyncWorkerProfile({
+            workerId: (w.cedula || '').trim(),
+            workerName: (w.nombre || '').trim().toUpperCase(),
+            workerAge: '',
+            workerRole: w.cargo || '',
+            workArea: w.area || '',
+            estado: 'Activo',
+            fechaRetiro: '',
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        onNotify(`${w.nombre} reactivado en ${dest} y actualizado en el Directorio.`, 'success');
       },
       'Reactivar'
     );
@@ -890,7 +996,7 @@ export function ImmunizationsView({
       'Apellidos y Nombres',
       'Cédula',
       'Área',
-      'Biológico',
+      'Vacuna',
       'Dosis Pendiente',
     ].join('\t');
     const rows = analysis.overdueItems.map((it) =>
@@ -941,15 +1047,15 @@ export function ImmunizationsView({
       16
     );
 
-    const summaryRows: Array<[string, number]> = VAC_ORDER_NAMES.map((v) => [
-      v,
-      list.filter((x) => x.vacuna === v).length,
+    const summaryRows: Array<[string, number]> = alertVaccines.map((v) => [
+      v.name,
+      list.filter((x) => x.vacuna === v.name).length,
     ]);
     summaryRows.push(['TOTAL DOSIS A SOLICITAR', list.length]);
 
     autoTable(doc, {
       startY: 26,
-      head: [['Biológico Requerido', 'Cantidad de Dosis']],
+      head: [['Vacuna Requerida', 'Cantidad de Dosis']],
       body: summaryRows,
       theme: 'grid',
       tableWidth: 110,
@@ -971,7 +1077,7 @@ export function ImmunizationsView({
           'Cédula',
           'Cargo',
           'Área',
-          'Biológico',
+          'Vacuna',
           'Dosis',
         ],
       ],
@@ -1227,7 +1333,16 @@ export function ImmunizationsView({
       const XLSX = await import('xlsx');
       const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
       const imported: VaccineWorkerRecord[] = [];
-      const targetSheets = ['PECSAMBIENTE', 'PECSAGRO', 'RETIRADOS'] as const;
+      const targetSheets = Array.from(
+        new Set([
+          'PECSAMBIENTE',
+          'PECSAGRO',
+          'RETIRADOS',
+          ...companyFilterOptions
+            .map((c) => normalizeCompanyName(c))
+            .filter(Boolean),
+        ])
+      );
       const detectedMeta: Record<string, TemplateSheetMeta> = {};
 
       targetSheets.forEach((sname) => {
@@ -1299,7 +1414,7 @@ export function ImmunizationsView({
             activo: !isRetiredSheet,
             fechaRetiro: '',
             nombre: rawName.replace(/\s+/g, ' ').toUpperCase(),
-            cedula: String(row[2 + off] || '').trim(),
+            cedula: normalizeCedulaInput(row[2 + off] || ''),
             cargo: String(row[3 + off] || '')
               .replace(/\s+/g, ' ')
               .trim()
@@ -1345,13 +1460,19 @@ export function ImmunizationsView({
         persistWorkers(imported);
         if (onBatchSyncWorkers) {
           const sharedPayload: WorkerProfile[] = imported
-            .filter((w) => w.activo && w.cedula && w.nombre)
+            .filter((w) => w.cedula && w.nombre)
             .map((w) => ({
-              workerId: w.cedula,
+              workerId: normalizeCedulaInput(w.cedula),
               workerName: w.nombre,
+              company:
+                w.activo && w.empresa !== 'RETIRADOS'
+                  ? normalizeCompanyName(w.empresa)
+                  : normalizeCompanyName(w.empresaOrigen) || undefined,
               workerAge: '',
               workerRole: w.cargo,
               workArea: w.area,
+              estado: w.activo ? 'Activo' : 'Retirado',
+              fechaRetiro: w.fechaRetiro || '',
               updatedAt: new Date().toISOString(),
             }));
           if (sharedPayload.length > 0) {
@@ -1446,32 +1567,37 @@ export function ImmunizationsView({
     );
   };
 
-  // Modal apertura / edición
-  const openNewWorkerModal = () => {
-    setEditingWorkerSnapshot(null);
-    setFormState(createEmptyWorkerForm());
-    setModalOpen(true);
-  };
-
+  // Modal apertura / edición (solo personal existente o alimentado desde Directorio de Trabajadores)
   const openEditWorkerModal = (workerId: string) => {
     const w = workers.find((x) => x.id === workerId);
     if (!w) return;
     setEditingWorkerSnapshot(w);
-    setFormState({
-      id: w.id,
-      empresa: w.empresa,
-      nombre: w.nombre,
-      cedula: w.cedula,
-      cargo: w.cargo,
-      area: w.area,
-      fechaRetiro: w.fechaRetiro || '',
-      hep: [0, 1, 2, 3, 4, 5].map((i) => w.hep[i] || ''),
-      tet: [0, 1, 2, 3, 4, 5, 6].map((i) => w.tet[i] || ''),
-      tif: [0, 1].map((i) => w.tif[i] || ''),
-      fa: [0, 1].map((i) => w.fa[i] || ''),
-    });
+    setFormState(buildFormStateFromWorker(w, activeScheme));
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!openWorkerTarget || openWorkerTarget.tab !== 'immunizations') return;
+    if (lastHandledTargetKeyRef.current === openWorkerTarget.key) return;
+
+    const cleanCedula = (openWorkerTarget.cedula || '').trim();
+    const cleanName = (openWorkerTarget.workerName || '').trim().toUpperCase();
+    const matched = workers.find(
+      (w) =>
+        (openWorkerTarget.workerId && w.id === openWorkerTarget.workerId) ||
+        (cleanCedula && (w.cedula || '').trim() === cleanCedula) ||
+        (cleanName && (w.nombre || '').trim().toUpperCase() === cleanName)
+    );
+
+    lastHandledTargetKeyRef.current = openWorkerTarget.key;
+    if (matched) {
+      setActiveSubTab('directorio');
+      setEditingWorkerSnapshot(matched);
+      setFormState(buildFormStateFromWorker(matched, activeScheme));
+      setModalOpen(true);
+    }
+    onClearWorkerTarget?.();
+  }, [openWorkerTarget, workers, onClearWorkerTarget, activeScheme]);
 
   const handleModalNameChange = (val: string) => {
     const key = val.trim().toUpperCase();
@@ -1483,6 +1609,7 @@ export function ImmunizationsView({
         cedula: p.cedula || match.cedula,
         cargo: p.cargo || match.cargo,
         area: p.area || match.area,
+        empresa: match.empresa || p.empresa,
       }));
     } else {
       setFormState((p) => ({ ...p, nombre: val }));
@@ -1491,51 +1618,142 @@ export function ImmunizationsView({
 
   const handleAutoCalculateProtocolDates = () => {
     setFormState((prev) => {
-      const nextFa = [...prev.fa];
-      const fa0 = parseSmartDate(nextFa[0]);
-      if (fa0 && !nextFa[1]) nextFa[1] = formatDateISO(addYears(fa0, 10));
-
-      const nextTif = [...prev.tif];
-      const tif0 = parseSmartDate(nextTif[0]);
-      if (tif0 && !nextTif[1]) nextTif[1] = formatDateISO(addYears(tif0, 3));
-
-      const nextHep = [...prev.hep];
-      const h0 = parseSmartDate(nextHep[0]);
-      if (h0 && !nextHep[1]) nextHep[1] = formatDateISO(addMonths(h0, 1));
-      const h1 = parseSmartDate(nextHep[1]);
-      if (h1 && !nextHep[2]) nextHep[2] = formatDateISO(addMonths(h1, 5));
-      const h2 = parseSmartDate(nextHep[2]);
-      if (h2 && !nextHep[3]) nextHep[3] = formatDateISO(addYears(h2, 5));
-      const h3 = parseSmartDate(nextHep[3]);
-      if (h3 && !nextHep[4]) nextHep[4] = formatDateISO(addYears(h3, 5));
-      const h4 = parseSmartDate(nextHep[4]);
-      if (h4 && !nextHep[5]) nextHep[5] = formatDateISO(addYears(h4, 5));
-
-      const nextTet = [...prev.tet];
-      const t0 = parseSmartDate(nextTet[0]);
-      if (t0 && !nextTet[1]) nextTet[1] = formatDateISO(addMonths(t0, 1));
-      const t1 = parseSmartDate(nextTet[1]);
-      if (t1 && !nextTet[2]) nextTet[2] = formatDateISO(addMonths(t1, 5));
-      const t2 = parseSmartDate(nextTet[2]);
-      if (t2 && !nextTet[3]) nextTet[3] = formatDateISO(addYears(t2, 1));
-      const t3 = parseSmartDate(nextTet[3]);
-      if (t3 && !nextTet[4]) nextTet[4] = formatDateISO(addYears(t3, 1));
-      const t4 = parseSmartDate(nextTet[4]);
-      if (t4 && !nextTet[5]) nextTet[5] = formatDateISO(addYears(t4, 10));
-      const t5 = parseSmartDate(nextTet[5]);
-      if (t5 && !nextTet[6]) nextTet[6] = formatDateISO(addYears(t5, 10));
-
-      return { ...prev, fa: nextFa, tif: nextTif, hep: nextHep, tet: nextTet };
+      const nextByVac: Record<string, string[]> = { ...prev.dosesByVac };
+      activeScheme.forEach((vac) => {
+        const arr = [...(nextByVac[vac.key] || vac.doses.map(() => ''))];
+        for (let i = 1; i < vac.doses.length; i++) {
+          if (arr[i] && arr[i].trim() !== '') continue;
+          const prevDate = parseSmartDate(arr[i - 1]);
+          if (prevDate) {
+            const cfg = vac.doses[i];
+            arr[i] = formatDateISO(addOffsetToDate(prevDate, cfg.offsetAmount, cfg.offsetUnit));
+          } else if (vac.doses[i]?.fixedDate) {
+            arr[i] = vac.doses[i].fixedDate || '';
+          }
+        }
+        nextByVac[vac.key] = arr;
+      });
+      return { ...prev, dosesByVac: nextByVac };
     });
-    onNotify('Fechas futuras calculadas según esquema PECS-SSA-DM-16.', 'info');
+    onNotify('Fechas futuras calculadas según el esquema de vacunación configurado.', 'info');
+  };
+
+  const handleApplySchemeFixedDates = () => {
+    let appliedCount = 0;
+    setFormState((prev) => {
+      const nextByVac: Record<string, string[]> = { ...prev.dosesByVac };
+      activeScheme.forEach((vac) => {
+        const arr = [...(nextByVac[vac.key] || vac.doses.map(() => ''))];
+        vac.doses.forEach((cfg, idx) => {
+          if (cfg.fixedDate && (!arr[idx] || arr[idx].trim() === '')) {
+            arr[idx] = cfg.fixedDate;
+            appliedCount++;
+          }
+        });
+        nextByVac[vac.key] = arr;
+      });
+      return { ...prev, dosesByVac: nextByVac };
+    });
+    onNotify(
+      appliedCount > 0
+        ? `Se aplicaron ${appliedCount} fecha(s) programada(s) desde el esquema de vacunación.`
+        : 'No había dosis vacías con fecha fija configurada en el esquema.',
+      appliedCount > 0 ? 'success' : 'info'
+    );
+  };
+
+  // Manejadores del Catálogo y Esquema de Vacunación
+  const handleAddCustomVaccine = () => {
+    const cleanName = newVacName.trim();
+    if (!cleanName) {
+      onNotify('Ingresa el nombre de la nueva vacuna.', 'error');
+      return;
+    }
+    const slug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 18);
+    const key = `vac_${slug || 'custom'}_${Date.now().toString(36).slice(-4)}`;
+    const count = Math.max(1, Math.min(8, newVacDosesCount || 1));
+    const doses: VaccineDoseConfig[] = Array.from({ length: count }, (_, idx) => ({
+      label: idx === 0 ? '1ra Dosis' : idx === count - 1 && count > 2 ? 'Refuerzo' : `Dosis ${idx + 1}`,
+      offsetAmount: idx === 0 ? 0 : idx === 1 ? 1 : 6,
+      offsetUnit: idx === 0 ? 'days' : 'months',
+      fixedDate: '',
+    }));
+
+    const newItem: VaccineCatalogItem = {
+      key,
+      name: cleanName,
+      shortName: newVacShortName.trim() || cleanName.slice(0, 16),
+      isBuiltIn: false,
+      includeInAlerts: newVacIncludeInAlerts,
+      doses,
+    };
+    setSchemeDraft((prev) => [...prev, newItem]);
+    setSchemeDirty(true);
+    setNewVacName('');
+    setNewVacShortName('');
+    setNewVacDosesCount(2);
+    onNotify(`Vacuna "${cleanName}" añadida al borrador. Pulsa Guardar Esquema para aplicarla.`, 'info');
+  };
+
+  const handleSaveSchemeDraft = async () => {
+    const sanitized = schemeDraft.map((v) => ({
+      ...v,
+      name: v.name.trim() || 'Vacuna',
+      shortName: v.shortName.trim() || v.name.trim() || 'Vacuna',
+      doses: (v.doses.length > 0 ? v.doses : [{ label: '1ra Dosis', offsetAmount: 0, offsetUnit: 'days' as const, fixedDate: '' }]).map(
+        (d, idx) => ({
+          ...d,
+          label: d.label.trim() || `Dosis ${idx + 1}`,
+          offsetAmount: Math.max(0, Number(d.offsetAmount) || 0),
+        })
+      ),
+    }));
+    await onSaveVaccineScheme?.(sanitized);
+    setSchemeDirty(false);
+    onNotify('Esquema y catálogo de vacunas guardados y sincronizados.', 'success');
+  };
+
+  const handleRestoreDefaultScheme = () => {
+    onRequestConfirm(
+      'Restaurar esquema de vacunación base',
+      '¿Restaurar las 7 vacunas e intervalos originales PECS-SSA-DM-16? Las vacunas personalizadas creadas por ti se quitarán del catálogo.',
+      () => {
+        const defaults = cloneDefaultVaccineScheme();
+        setSchemeDraft(defaults);
+        setSchemeDirty(false);
+        void onSaveVaccineScheme?.(defaults);
+        onNotify('Esquema de vacunación restaurado a valores base.', 'info');
+      },
+      'Restaurar Esquema'
+    );
   };
 
   const handleSaveWorkerForm = (e: FormEvent) => {
     e.preventDefault();
     const cleanName = formState.nombre.trim().toUpperCase();
+    const cleanCed = formState.cedula.trim();
     if (!cleanName) {
       onNotify('Debe ingresar apellidos y nombres.', 'error');
       return;
+    }
+
+    if (!formState.id) {
+      const existsInDir = sharedWorkers.some(
+        (sw) =>
+          (cleanCed && (sw.workerId || '').trim() === cleanCed) ||
+          (sw.workerName || '').trim().toUpperCase() === cleanName
+      );
+      if (!existsInDir) {
+        onNotify(
+          'Solo se pueden agregar trabajadores registrados en el Directorio de Trabajadores.',
+          'error'
+        );
+        return;
+      }
     }
 
     const emp = formState.empresa;
@@ -1550,39 +1768,47 @@ export function ImmunizationsView({
     const cleanCargo = formState.cargo.trim().toUpperCase();
     const cleanArea = formState.area.trim().toUpperCase();
 
-    const payload: VaccineWorkerRecord = {
+    let payload: VaccineWorkerRecord = {
       id: formState.id || `W-${Date.now()}`,
       empresa: emp,
       empresaOrigen: origen,
       activo: !isRetired,
       fechaRetiro: fRet,
       nombre: cleanName,
-      cedula: formState.cedula.trim(),
+      cedula: cleanCed,
       cargo: cleanCargo,
       area: cleanArea,
       estadoDoc: isRetired ? `RETIRADO (${fRet})` : 'EN ESQUEMA',
-      hep: formState.hep.map((v) => v.trim()),
-      tet: formState.tet.map((v) => v.trim()),
-      tif: formState.tif.map((v) => v.trim()),
-      fa: formState.fa.map((v) => v.trim()),
-      cov: editingWorkerSnapshot ? editingWorkerSnapshot.cov || ['', '', '', ''] : ['', '', '', ''],
-      inf: editingWorkerSnapshot ? editingWorkerSnapshot.inf || '' : '',
-      sar: editingWorkerSnapshot ? editingWorkerSnapshot.sar || '' : '',
+      hep: editingWorkerSnapshot?.hep || ['', '', '', '', '', ''],
+      tet: editingWorkerSnapshot?.tet || ['', '', '', '', '', '', ''],
+      tif: editingWorkerSnapshot?.tif || ['', ''],
+      fa: editingWorkerSnapshot?.fa || ['', ''],
+      cov: editingWorkerSnapshot?.cov || ['', '', '', ''],
+      inf: editingWorkerSnapshot?.inf || '',
+      sar: editingWorkerSnapshot?.sar || '',
+      customVaccines: editingWorkerSnapshot?.customVaccines ? { ...editingWorkerSnapshot.customVaccines } : {},
       extraCols: editingWorkerSnapshot ? editingWorkerSnapshot.extraCols || {} : {},
     };
+
+    activeScheme.forEach((vac) => {
+      payload = setWorkerVaccineDoses(payload, vac.key, formState.dosesByVac[vac.key] || []);
+    });
 
     const next = formState.id
       ? workers.map((x) => (x.id === formState.id ? payload : x))
       : [payload, ...workers];
 
     persistWorkers(next);
-    if (onSyncWorkerProfile && payload.cedula) {
+    if (onSyncWorkerProfile && (payload.cedula || cleanName)) {
       void onSyncWorkerProfile({
         workerId: payload.cedula,
         workerName: cleanName,
         workerAge: '',
         workerRole: cleanCargo,
         workArea: cleanArea,
+        company: origen,
+        estado: isRetired ? 'Retirado' : 'Activo',
+        fechaRetiro: fRet,
         updatedAt: new Date().toISOString(),
       });
     }
@@ -1670,9 +1896,14 @@ export function ImmunizationsView({
                 {templateWorkbookBase64 && (
                   <span
                     className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 font-semibold"
-                    title="Plantilla original de Excel guardada para preservar estilos y estructura"
+                    title="Plantilla original de Excel guardada localmente para preservar estilos y estructura"
                   >
-                    📑 Plantilla Original Activa
+                    📑 Plantilla Original Activa (
+                    {(() => {
+                      const kb = Math.round((templateWorkbookBase64.length * 0.75) / 1024);
+                      return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb} KB`;
+                    })()}
+                    )
                   </span>
                 )}
               </div>
@@ -1704,22 +1935,14 @@ export function ImmunizationsView({
                   className="hidden"
                 />
 
-                <button
-                  type="button"
-                  onClick={openNewWorkerModal}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                >
-                  <span>+ Trabajador / Dosis</span>
-                </button>
-
                 {missingSharedWorkers.length > 0 && (
                   <button
                     type="button"
                     onClick={handleImportFromSharedDirectory}
                     className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
-                    title="Vincular trabajadores del Directorio General / Certificados que aún no están en Inmunizaciones"
+                    title="Alimentar Inmunizaciones desde el Directorio de Trabajadores"
                   >
-                    <span>🔗 Traer Base ({missingSharedWorkers.length})</span>
+                    <span>🔗 Alimentar desde Directorio ({missingSharedWorkers.length})</span>
                   </button>
                 )}
               </>
@@ -1781,28 +2004,20 @@ export function ImmunizationsView({
           <span className="text-lg">🔔</span>
           <div className="text-xs">
             <span className="font-bold text-amber-600 dark:text-amber-400">
-              Alerta de Pedido de Biológicos:{' '}
+              Alerta de Pedido de Vacunas:{' '}
             </span>
             <span className="text-slate-700 dark:text-slate-200">
               En los próximos <strong>{windowDays} días</strong> debes solicitar{' '}
               <strong>{analysis.upcomingItems.length} dosis</strong> para{' '}
               <strong>{analysis.uniqueUpcomingWorkers} trabajadores</strong>:{' '}
-              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                {analysis.countsByVac['Hepatitis A y B']} Hepatitis A/B
-              </span>
-              ,{' '}
-              <span className="font-semibold text-blue-600 dark:text-blue-400">
-                {analysis.countsByVac['Tétanos / Difteria']} Tétanos/Difteria
-              </span>
-              ,{' '}
-              <span className="font-semibold text-amber-600 dark:text-amber-400">
-                {analysis.countsByVac['Tifoidea']} Tifoidea
-              </span>{' '}
-              y{' '}
-              <span className="font-semibold text-purple-600 dark:text-purple-400">
-                {analysis.countsByVac['Fiebre Amarilla']} Fiebre Amarilla
-              </span>
-              .
+              {alertVaccines.map((v, idx) => (
+                <span key={v.key}>
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    {analysis.countsByVac[v.name] || 0} {v.shortName || v.name}
+                  </span>
+                  {idx < alertVaccines.length - 1 ? ', ' : '.'}
+                </span>
+              ))}
             </span>
           </div>
         </div>
@@ -1823,108 +2038,15 @@ export function ImmunizationsView({
             onChange={(e) => setCompanyFilter(e.target.value)}
             className="text-xs rounded-lg px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
           >
-            <option value="ACTIVOS">Todos Activos (PECSAMBIENTE + PECSAGRO)</option>
-            <option value="PECSAMBIENTE">Solo PECSAMBIENTE</option>
-            <option value="PECSAGRO">Solo PECSAGRO</option>
+            <option value="ACTIVOS">Todas las Empresas (Activos)</option>
+            {companyFilterOptions.map((c) => (
+              <option key={c} value={c}>
+                Solo {c}
+              </option>
+            ))}
           </select>
         </div>
       </div>
-
-      {/* 4 KPIs SUPERIORES */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Trabajadores Activos
-            </span>
-            <span className="text-base">👷</span>
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">
-              {analysis.activeWorkers.length}
-            </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {analysis.retiredCount} retirados excluidos
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-amber-600 dark:text-amber-400">
-              Dosis a Pedir (Ventana)
-            </span>
-            <span className="text-base">📦</span>
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-amber-600 dark:text-amber-400">
-              {analysis.upcomingItems.length}
-            </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              en {analysis.uniqueUpcomingWorkers} trabajadores
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-rose-500/40 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-rose-600 dark:text-rose-400">
-              Dosis Vencidas / Sin 1ra
-            </span>
-            <span className="text-base">⚠️</span>
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-rose-600 dark:text-rose-400">
-              {analysis.overdueItems.length}
-            </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {analysis.uniqueOverdueWorkers} trabajadores con pendientes
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-emerald-500/40 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              Cumplimiento Vigente
-            </span>
-            <span className="text-base">🛡️</span>
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {analysis.compliancePct}%
-            </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              4 biológicos clave
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* GRÁFICOS INTERACTIVOS */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Demanda por Biológico (Próxima Ventana vs Vencidas)
-            </h3>
-          </div>
-          <div className="h-56">
-            <canvas ref={vaccineCanvasRef} />
-          </div>
-        </div>
-
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Distribución por Área / Frente Operativo (Top 10 Áreas)
-            </h3>
-          </div>
-          <div className="h-56">
-            <canvas ref={areaCanvasRef} />
-          </div>
-        </div>
-      </section>
 
       {/* NAVEGACIÓN DE PESTAÑAS */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
@@ -1938,7 +2060,7 @@ export function ImmunizationsView({
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
-            <span>📋 Pedido de Biológicos (Próximas)</span>
+            <span>📋 Pedido de Vacunas (Próximas)</span>
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold">
               {analysis.upcomingItems.length}
             </span>
@@ -1973,9 +2095,24 @@ export function ImmunizationsView({
               {workers.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('esquema')}
+            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
+              activeSubTab === 'esquema'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <span>💉 Esquema y Vacunas</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold">
+              {activeScheme.length}
+            </span>
+          </button>
         </div>
 
-        {/* TAB 1: PEDIDO DE BIOLÓGICOS */}
+        {/* TAB 1: PEDIDO DE VACUNAS */}
         {activeSubTab === 'pedido' && (
           <div className="p-3 space-y-3">
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
@@ -1983,13 +2120,14 @@ export function ImmunizationsView({
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase text-[10px]">
                     <tr>
-                      <th className="px-3 py-2">Biológico (Enfoque SSO)</th>
+                      <th className="px-3 py-2">Vacuna (Enfoque SSO)</th>
                       <th className="px-3 py-2 text-center">Dosis a Pedir</th>
                       <th className="px-3 py-2">Desglose por Tipo de Dosis</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {VAC_ORDER_NAMES.map((vac) => {
+                    {alertVaccines.map((vacObj) => {
+                      const vac = vacObj.name;
                       const items = analysis.upcomingItems.filter((x) => x.vacuna === vac);
                       const count = items.length;
                       const doseBreakdown: Record<string, number> = {};
@@ -2001,7 +2139,7 @@ export function ImmunizationsView({
                           .map(([k, v]) => `${v} × ${k}`)
                           .join(' · ') || 'Sin dosis programadas en esta ventana';
                       return (
-                        <tr key={vac} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <tr key={vacObj.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="px-3 py-2 font-semibold">{vac}</td>
                           <td className="px-3 py-2 text-center">
                             <span
@@ -2021,7 +2159,7 @@ export function ImmunizationsView({
                       );
                     })}
                     <tr className="bg-slate-100/80 dark:bg-slate-800/60 font-bold">
-                      <td className="px-3 py-2">TOTAL BIOLÓGICOS A SOLICITAR</td>
+                      <td className="px-3 py-2">TOTAL VACUNAS A SOLICITAR</td>
                       <td className="px-3 py-2 text-center text-emerald-600 dark:text-emerald-400 text-sm">
                         {analysis.upcomingItems.length}
                       </td>
@@ -2079,10 +2217,10 @@ export function ImmunizationsView({
                 onChange={(e) => setOrderVacFilter(e.target.value)}
                 className="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
               >
-                <option value="ALL">Todas las vacunas (4)</option>
-                {VAC_ORDER_NAMES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
+                <option value="ALL">Todas las vacunas ({alertVaccines.length})</option>
+                {alertVaccines.map((v) => (
+                  <option key={v.key} value={v.name}>
+                    {v.name}
                   </option>
                 ))}
               </select>
@@ -2219,9 +2357,9 @@ export function ImmunizationsView({
                   className="text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
                 >
                   <option value="ALL">Todas las vacunas</option>
-                  {VAC_ORDER_NAMES.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
+                  {alertVaccines.map((v) => (
+                    <option key={v.key} value={v.name}>
+                      {v.name}
                     </option>
                   ))}
                 </select>
@@ -2245,7 +2383,7 @@ export function ImmunizationsView({
                     <th className="px-2.5 py-2">Apellidos y Nombres</th>
                     <th className="px-2.5 py-2">Cédula</th>
                     <th className="px-2.5 py-2">Área</th>
-                    <th className="px-2.5 py-2">Biológico</th>
+                    <th className="px-2.5 py-2">Vacuna</th>
                     <th className="px-2.5 py-2">Dosis Pendiente</th>
                     <th className="px-2.5 py-2 text-center">Registrar</th>
                   </tr>
@@ -2341,19 +2479,33 @@ export function ImmunizationsView({
                     <th className="px-2.5 py-2">Apellidos y Nombres</th>
                     <th className="px-2.5 py-2">Cédula</th>
                     <th className="px-2.5 py-2">Cargo / Área</th>
-                    <th className="px-2.5 py-2 text-center">F. Amarilla</th>
-                    <th className="px-2.5 py-2 text-center">Tifoidea</th>
-                    <th className="px-2.5 py-2 text-center">Hepatitis A/B</th>
-                    <th className="px-2.5 py-2 text-center">Tétanos/Dift.</th>
+                    {directoryVaccines.map((vac) => (
+                      <th key={vac.key} className="px-2.5 py-2 text-center whitespace-nowrap">
+                        {vac.shortName || vac.name}
+                      </th>
+                    ))}
                     <th className="px-2.5 py-2 text-center">Gestión / Estado</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredDirectoryWorkers.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-3 py-8 text-center text-slate-500">
-                        No hay trabajadores en la matriz. Carga un Excel PECS-SSA-DM-16 o agrega
-                        un trabajador manualmente.
+                      <td
+                        colSpan={5 + directoryVaccines.length}
+                        className="px-3 py-8 text-center text-slate-500 space-y-2"
+                      >
+                        <div>
+                          No hay trabajadores en Inmunizaciones. Los trabajadores nuevos solo se agregan desde el Directorio de Trabajadores; usa &laquo;Alimentar desde Directorio&raquo; para vincularlos aquí.
+                        </div>
+                        {canEdit && missingSharedWorkers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleImportFromSharedDirectory}
+                            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
+                          >
+                            <span>🔗 Alimentar desde Directorio ({missingSharedWorkers.length})</span>
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -2385,10 +2537,11 @@ export function ImmunizationsView({
                             <div>{w.cargo}</div>
                             <div className="text-slate-400">{w.area}</div>
                           </td>
-                          <td className="px-2.5 py-2 text-center">{renderVacBadge(w.fa)}</td>
-                          <td className="px-2.5 py-2 text-center">{renderVacBadge(w.tif)}</td>
-                          <td className="px-2.5 py-2 text-center">{renderVacBadge(w.hep)}</td>
-                          <td className="px-2.5 py-2 text-center">{renderVacBadge(w.tet)}</td>
+                          {directoryVaccines.map((vac) => (
+                            <td key={vac.key} className="px-2.5 py-2 text-center">
+                              {renderVacBadge(getWorkerVaccineDoses(w, vac))}
+                            </td>
+                          ))}
                           <td className="px-2.5 py-2 text-center">
                             {canEdit ? (
                               <div className="inline-flex items-center gap-1">
@@ -2432,6 +2585,455 @@ export function ImmunizationsView({
             </div>
           </div>
         )}
+
+        {/* TAB 4: ESQUEMA Y CATÁLOGO DE VACUNAS */}
+        {activeSubTab === 'esquema' && (
+          <div className="p-3.5 space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Configuración de Vacunas y Esquema de Dosis
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Agrega nuevas vacunas, configura sus dosis, intervalos de autocálculo y fechas programadas fijas para todo el esquema.
+                </p>
+              </div>
+              {canEdit && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaultScheme}
+                    className="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold transition"
+                  >
+                    🔄 Restaurar Esquema Base
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveSchemeDraft()}
+                    className={`cursor-pointer px-3.5 py-1.5 rounded-lg font-bold text-white shadow-sm transition ${
+                      schemeDirty
+                        ? 'bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/40'
+                        : 'bg-emerald-600 hover:bg-emerald-500'
+                    }`}
+                  >
+                    💾 {schemeDirty ? 'Guardar Cambios del Esquema*' : 'Guardar Esquema'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Formulario para agregar nueva vacuna */}
+            {canEdit && (
+              <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  ➕ Agregar Nueva Vacuna al Esquema
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-4">
+                    <label className="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">
+                      Nombre de la Vacuna *
+                    </label>
+                    <input
+                      type="text"
+                      value={newVacName}
+                      onChange={(e) => setNewVacName(e.target.value)}
+                      placeholder="Ej. Antirrábica, Meningococo, Varicela..."
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">
+                      Etiqueta Corta (Tabla)
+                    </label>
+                    <input
+                      type="text"
+                      value={newVacShortName}
+                      onChange={(e) => setNewVacShortName(e.target.value)}
+                      placeholder="Opcional"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">
+                      N° Dosis
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={newVacDosesCount}
+                      onChange={(e) => setNewVacDosesCount(parseInt(e.target.value, 10) || 1)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newVacIncludeInAlerts}
+                        onChange={(e) => setNewVacIncludeInAlerts(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600"
+                      />
+                      <span>En alertas/pedidos</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAddCustomVaccine}
+                      className="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shrink-0 transition"
+                    >
+                      + Agregar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tarjetas de vacunas y dosis */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {schemeDraft.map((vac, vIdx) => (
+                <div
+                  key={vac.key}
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                      <input
+                        type="text"
+                        disabled={!canEdit}
+                        value={vac.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSchemeDraft((prev) =>
+                            prev.map((item, i) => (i === vIdx ? { ...item, name: val } : item))
+                          );
+                          setSchemeDirty(true);
+                        }}
+                        className="font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs min-w-[160px] flex-1"
+                      />
+                      <input
+                        type="text"
+                        disabled={!canEdit}
+                        value={vac.shortName}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSchemeDraft((prev) =>
+                            prev.map((item, i) => (i === vIdx ? { ...item, shortName: val } : item))
+                          );
+                          setSchemeDirty(true);
+                        }}
+                        title="Nombre corto para columnas"
+                        className="text-[11px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 w-28"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={vac.includeInAlerts}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSchemeDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === vIdx ? { ...item, includeInAlerts: checked } : item
+                              )
+                            );
+                            setSchemeDirty(true);
+                          }}
+                          className="rounded border-slate-300 text-emerald-600"
+                        />
+                        <span>Alertas</span>
+                      </label>
+                      {!vac.isBuiltIn ? (
+                        canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSchemeDraft((prev) => prev.filter((_, i) => i !== vIdx));
+                              setSchemeDirty(true);
+                            }}
+                            className="cursor-pointer px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[10px] font-bold transition"
+                          >
+                            Quitar
+                          </button>
+                        )
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-400 font-semibold">
+                          Base
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {vac.doses.map((dose, dIdx) => (
+                      <div
+                        key={`${vac.key}-dose-${dIdx}`}
+                        className="grid grid-cols-12 gap-1.5 items-center bg-white dark:bg-slate-900 p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800"
+                      >
+                        <div className="col-span-4">
+                          <input
+                            type="text"
+                            disabled={!canEdit}
+                            value={dose.label}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSchemeDraft((prev) =>
+                                prev.map((item, i) =>
+                                  i === vIdx
+                                    ? {
+                                        ...item,
+                                        doses: item.doses.map((d, j) =>
+                                          j === dIdx ? { ...d, label: val } : d
+                                        ),
+                                      }
+                                    : item
+                                )
+                              );
+                              setSchemeDirty(true);
+                            }}
+                            placeholder={`Dosis ${dIdx + 1}`}
+                            className="w-full px-2 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                          />
+                        </div>
+                        <div className="col-span-3 flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={!canEdit || dIdx === 0}
+                            value={dIdx === 0 ? 0 : dose.offsetAmount}
+                            onChange={(e) => {
+                              const num = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              setSchemeDraft((prev) =>
+                                prev.map((item, i) =>
+                                  i === vIdx
+                                    ? {
+                                        ...item,
+                                        doses: item.doses.map((d, j) =>
+                                          j === dIdx ? { ...d, offsetAmount: num } : d
+                                        ),
+                                      }
+                                    : item
+                                )
+                              );
+                              setSchemeDirty(true);
+                            }}
+                            title="Intervalo desde dosis anterior"
+                            className="w-12 px-1.5 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 disabled:opacity-50"
+                          />
+                          <select
+                            disabled={!canEdit || dIdx === 0}
+                            value={dose.offsetUnit}
+                            onChange={(e) => {
+                              const unit = e.target.value as VaccineDoseConfig['offsetUnit'];
+                              setSchemeDraft((prev) =>
+                                prev.map((item, i) =>
+                                  i === vIdx
+                                    ? {
+                                        ...item,
+                                        doses: item.doses.map((d, j) =>
+                                          j === dIdx ? { ...d, offsetUnit: unit } : d
+                                        ),
+                                      }
+                                    : item
+                                )
+                              );
+                              setSchemeDirty(true);
+                            }}
+                            className="flex-1 min-w-0 px-1 py-1 text-[10px] rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 disabled:opacity-50"
+                          >
+                            <option value="days">días</option>
+                            <option value="months">meses</option>
+                            <option value="years">años</option>
+                          </select>
+                        </div>
+                        <div className="col-span-4 flex items-center gap-1">
+                          <input
+                            type="date"
+                            disabled={!canEdit}
+                            value={dose.fixedDate || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSchemeDraft((prev) =>
+                                prev.map((item, i) =>
+                                  i === vIdx
+                                    ? {
+                                        ...item,
+                                        doses: item.doses.map((d, j) =>
+                                          j === dIdx ? { ...d, fixedDate: val } : d
+                                        ),
+                                      }
+                                    : item
+                                )
+                              );
+                              setSchemeDirty(true);
+                            }}
+                            title="Fecha programada fija en el esquema (opcional)"
+                            className="w-full px-1.5 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                          />
+                        </div>
+                        <div className="col-span-1 text-right">
+                          {canEdit && vac.doses.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSchemeDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === vIdx
+                                      ? { ...item, doses: item.doses.filter((_, j) => j !== dIdx) }
+                                      : item
+                                  )
+                                );
+                                setSchemeDirty(true);
+                              }}
+                              title="Quitar dosis"
+                              className="cursor-pointer text-rose-500 hover:text-rose-700 font-bold text-xs px-1"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {canEdit && (
+                    <div className="flex justify-end pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSchemeDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === vIdx
+                                ? {
+                                    ...item,
+                                    doses: [
+                                      ...item.doses,
+                                      {
+                                        label: `Dosis ${item.doses.length + 1}`,
+                                        offsetAmount: 1,
+                                        offsetUnit: 'years',
+                                        fixedDate: '',
+                                      },
+                                    ],
+                                  }
+                                : item
+                            )
+                          );
+                          setSchemeDirty(true);
+                        }}
+                        className="cursor-pointer px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
+                      >
+                        + Agregar Dosis
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ESTADÍSTICAS AL FINAL: 4 KPIs + GRÁFICOS INTERACTIVOS */}
+      <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Estadísticas de Inmunizaciones
+        </div>
+
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Trabajadores Activos
+              </span>
+              <span className="text-base">👷</span>
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">
+                {analysis.activeWorkers.length}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {analysis.retiredCount} retirados excluidos
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-amber-500/40 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                Dosis a Pedir (Ventana)
+              </span>
+              <span className="text-base">📦</span>
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-amber-600 dark:text-amber-400">
+                {analysis.upcomingItems.length}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                en {analysis.uniqueUpcomingWorkers} trabajadores
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-rose-500/40 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                Dosis Vencidas / Sin 1ra
+              </span>
+              <span className="text-base">⚠️</span>
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-rose-600 dark:text-rose-400">
+                {analysis.overdueItems.length}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {analysis.uniqueOverdueWorkers} trabajadores con pendientes
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-emerald-500/40 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Cumplimiento Vigente
+              </span>
+              <span className="text-base">🛡️</span>
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+                {analysis.compliancePct}%
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {alertVaccines.length} vacunas clave
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Demanda por Vacuna (Próxima Ventana vs Vencidas)
+              </h3>
+            </div>
+            <div className="h-56">
+              <canvas ref={vaccineCanvasRef} />
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-sm">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Distribución por Área / Frente Operativo (Top 10 Áreas)
+              </h3>
+            </div>
+            <div className="h-56">
+              <canvas ref={areaCanvasRef} />
+            </div>
+          </div>
+        </section>
       </div>
 
       {/* MODAL DE EDICIÓN / REGISTRO DE VACUNAS */}
@@ -2441,13 +3043,10 @@ export function ImmunizationsView({
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  {formState.id
-                    ? `Ficha de Vacunación: ${formState.nombre}`
-                    : 'Registrar Nuevo Trabajador en Matriz de Vacunación'}
+                  Ficha de Vacunación: {formState.nombre}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Al ingresar una dosis aplicada, puedes autocalcular las fechas de dosis
-                  subsecuentes según protocolo PECS-SSA-DM-16.
+                  El estado Activo/Retirado se sincroniza con el Directorio de Trabajadores. Puedes autocalcular las dosis según protocolo PECS-SSA-DM-16.
                 </p>
               </div>
               <button
@@ -2481,8 +3080,11 @@ export function ImmunizationsView({
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
                   >
-                    <option value="PECSAMBIENTE">PECSAMBIENTE (Activo)</option>
-                    <option value="PECSAGRO">PECSAGRO (Activo)</option>
+                    {companyFilterOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c} (Activo)
+                      </option>
+                    ))}
                     <option value="RETIRADOS">RETIRADOS (Inactivo)</option>
                   </select>
                 </div>
@@ -2574,7 +3176,7 @@ export function ImmunizationsView({
                   </div>
                 )}
 
-                <div className="lg:col-span-2 flex items-end">
+                <div className="lg:col-span-3 flex flex-wrap items-end gap-2">
                   <button
                     type="button"
                     onClick={handleAutoCalculateProtocolDates}
@@ -2582,141 +3184,78 @@ export function ImmunizationsView({
                   >
                     ⚡ Autocalcular fechas futuras
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleApplySchemeFixedDates}
+                    className="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 font-semibold transition"
+                  >
+                    📅 Aplicar fechas del esquema
+                  </button>
                 </div>
               </div>
 
-              {/* BLOQUES DE VACUNAS */}
+              {/* BLOQUES DINÁMICOS DE VACUNAS SEGÚN ESQUEMA */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {/* HEPATITIS A Y B */}
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
-                  <div className="font-bold text-emerald-600 dark:text-emerald-400">
-                    1. Hepatitis A y B (1ra, +1m, +6m, Refuerzos 5 años)
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      '1ra Dosis',
-                      '2da (+1 mes)',
-                      '3ra (+6 meses)',
-                      'Ref. 1 (5 años)',
-                      'Ref. 2 (5 años)',
-                      'Ref. 3 (5 años)',
-                    ].map((lbl, i) => (
-                      <div key={lbl}>
-                        <label className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {lbl}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.hep[i]}
-                          onChange={(e) =>
-                            setFormState((p) => {
-                              const next = [...p.hep];
-                              next[i] = e.target.value;
-                              return { ...p, hep: next };
-                            })
-                          }
-                          placeholder="YYYY-MM-DD"
-                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
-                        />
+                {activeScheme.map((vac, vIdx) => {
+                  const arr = formState.dosesByVac[vac.key] || vac.doses.map(() => '');
+                  const gridColsClass =
+                    vac.doses.length <= 2
+                      ? 'grid-cols-2'
+                      : vac.doses.length <= 4
+                        ? 'grid-cols-2 sm:grid-cols-3'
+                        : 'grid-cols-2 sm:grid-cols-3';
+                  return (
+                    <div
+                      key={vac.key}
+                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          {vIdx + 1}. {vac.name}
+                        </span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                            vac.includeInAlerts
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {vac.includeInAlerts ? 'Con alertas' : 'Registro'}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* TÉTANOS / DIFTERIA */}
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
-                  <div className="font-bold text-blue-600 dark:text-blue-400">
-                    2. Tétanos / Difteria (5 dosis + Refuerzos 10 años)
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[
-                      '1ra Dosis',
-                      '2da (+1m)',
-                      '3ra (+6m)',
-                      '4ta (+1a)',
-                      '5ta (+1a)',
-                      'Ref. 1 (10a)',
-                      'Ref. 2 (10a)',
-                    ].map((lbl, i) => (
-                      <div key={lbl} className={i === 6 ? 'col-span-2' : ''}>
-                        <label className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {lbl}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.tet[i]}
-                          onChange={(e) =>
-                            setFormState((p) => {
-                              const next = [...p.tet];
-                              next[i] = e.target.value;
-                              return { ...p, tet: next };
-                            })
-                          }
-                          placeholder="YYYY-MM-DD"
-                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
-                        />
+                      <div className={`grid ${gridColsClass} gap-2`}>
+                        {vac.doses.map((doseCfg, dIdx) => (
+                          <div key={`${vac.key}-${dIdx}`}>
+                            <label className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                              {doseCfg.label}
+                              {doseCfg.fixedDate ? ` (Esq: ${doseCfg.fixedDate})` : ''}
+                            </label>
+                            <input
+                              type="text"
+                              value={arr[dIdx] || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormState((p) => {
+                                  const curr = [
+                                    ...(p.dosesByVac[vac.key] || vac.doses.map(() => '')),
+                                  ];
+                                  while (curr.length <= dIdx) curr.push('');
+                                  curr[dIdx] = val;
+                                  return {
+                                    ...p,
+                                    dosesByVac: { ...p.dosesByVac, [vac.key]: curr },
+                                  };
+                                });
+                              }}
+                              placeholder={doseCfg.fixedDate || 'YYYY-MM-DD'}
+                              className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                            />
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* TIFOIDEA */}
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
-                  <div className="font-bold text-amber-600 dark:text-amber-400">
-                    3. Fiebre Tifoidea (Dosis Única + Refuerzo 3 años)
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {['Dosis Única', 'Refuerzo (3 años)'].map((lbl, i) => (
-                      <div key={lbl}>
-                        <label className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {lbl}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.tif[i]}
-                          onChange={(e) =>
-                            setFormState((p) => {
-                              const next = [...p.tif];
-                              next[i] = e.target.value;
-                              return { ...p, tif: next };
-                            })
-                          }
-                          placeholder="YYYY-MM-DD"
-                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* FIEBRE AMARILLA */}
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
-                  <div className="font-bold text-purple-600 dark:text-purple-400">
-                    4. Fiebre Amarilla (Dosis Única + Refuerzo 10 años)
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {['Dosis Única', 'Refuerzo (10 años)'].map((lbl, i) => (
-                      <div key={lbl}>
-                        <label className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {lbl}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.fa[i]}
-                          onChange={(e) =>
-                            setFormState((p) => {
-                              const next = [...p.fa];
-                              next[i] = e.target.value;
-                              return { ...p, fa: next };
-                            })
-                          }
-                          placeholder="YYYY-MM-DD"
-                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">

@@ -15,6 +15,7 @@ import {
 interface LoginScreenProps {
   isLoadingSession?: boolean;
   externalError?: string | null;
+  externalInfo?: string | null;
   onSignInEmail: (email: string, password: string) => Promise<string | null>;
   onRegisterFirstAdmin: (
     fullName: string,
@@ -30,6 +31,7 @@ interface LoginScreenProps {
 export function LoginScreen({
   isLoadingSession = false,
   externalError = null,
+  externalInfo = null,
   onSignInEmail,
   onRegisterFirstAdmin,
   onSignInGoogle,
@@ -45,6 +47,7 @@ export function LoginScreen({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const displayedError = errorMsg || externalError;
+  const displayedInfo = infoMsg || externalInfo;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -231,9 +234,9 @@ export function LoginScreen({
                 </div>
               )}
 
-              {infoMsg && (
+              {displayedInfo && (
                 <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3.5 py-2.5">
-                  {infoMsg}
+                  {displayedInfo}
                 </div>
               )}
 

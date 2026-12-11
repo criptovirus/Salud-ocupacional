@@ -28,9 +28,21 @@ export type AppTab =
   | 'certificate-form'
   | 'morbidity'
   | 'immunizations'
+  | 'priority-groups'
+  | 'pending-tasks'
   | 'workers'
+  | 'clinical-history'
+  | 'operational-areas'
   | 'records'
   | 'users';
+
+export interface OpenWorkerTarget {
+  key: number;
+  tab: 'immunizations' | 'priority-groups';
+  workerId?: string;
+  cedula?: string;
+  workerName?: string;
+}
 
 export type RiskType = 'electrico' | 'alturas' | 'confinados';
 
@@ -91,6 +103,31 @@ export function calculateAgeFromBirthDate(birthDate?: string): string {
   return age >= 0 && age <= 120 ? String(age) : '';
 }
 
+export interface CompanyAreasItem {
+  id: string;
+  name: string;
+  areas: string[];
+}
+
+export function normalizeCedulaInput(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  let str = String(raw).trim();
+  if (!str) return '';
+  // Remover sufijo decimal típico de Excel (.0)
+  if (/^\d+\.0+$/.test(str)) {
+    str = str.replace(/\.0+$/, '');
+  }
+  const compact = str.replace(/[\s-]+/g, '');
+  // Restaurar cero inicial en cédulas ecuatorianas de 10 dígitos leídas como número en Excel
+  if (/^\d{9}$/.test(compact)) {
+    return compact.padStart(10, '0');
+  }
+  if (/^\d{10}$/.test(compact)) {
+    return compact;
+  }
+  return str;
+}
+
 export interface WorkerProfile {
   workerId: string;
   workerName: string;
@@ -99,10 +136,98 @@ export interface WorkerProfile {
   bloodType?: string;
   workerRole: string;
   workArea?: string;
+  company?: string;
   workerMedications?: string;
+  allergies?: string;
+  phone?: string;
   sexo?: 'M' | 'F' | '';
   areaIdx?: number | null;
+  estado?: 'Activo' | 'Retirado';
+  fechaRetiro?: string;
+  fechaInicio?: string;
   updatedAt: string;
+}
+
+export type PriorityLevel = 'Alto' | 'Moderado' | 'Control periódico';
+
+export interface PriorityEvolution {
+  id: string;
+  fecha: string;
+  motivo: string;
+  evolucion: string;
+  ta: string;
+  fc: number | '';
+  fr: number | '';
+  sato2: number | '';
+  peso: number | '';
+  diagnostico: string;
+  diagnosticos?: string[];
+  tratamiento: string;
+  diasIncapacidad: number;
+  proximaCita?: string;
+}
+
+export interface PriorityWorkerRecord {
+  id: string;
+  nombre: string;
+  cedula: string;
+  fechaNac: string;
+  edad: number | '';
+  cargo: string;
+  area: string;
+  fechaInicio: string;
+  peso: number | '';
+  talla: number | '';
+  imc: string;
+  pa: string;
+  sangre: string;
+  estado: 'Activo' | 'Retirado';
+  fechaRetiro: string;
+  grupos: string[];
+  prioridad: PriorityLevel;
+  antPersonales: string;
+  antFamiliares: string;
+  medicacion: string;
+  proximaCita: string;
+  proximaCitaNota: string;
+  evoluciones: PriorityEvolution[];
+}
+
+export type PendPriority = 'Baja' | 'Media' | 'Alta' | 'Crítica';
+export type PendColor = 'blue' | 'emerald' | 'indigo' | 'amber' | 'rose' | 'purple' | 'cyan';
+
+export interface PendActivity {
+  id: string;
+  title: string;
+  desc: string;
+  progress: number;
+  dueDate: string;
+  priority: PendPriority;
+}
+
+export interface PendSubsection {
+  id: string;
+  name: string;
+  collapsed: boolean;
+  activities: PendActivity[];
+}
+
+export interface PendSection {
+  id: string;
+  name: string;
+  color: PendColor;
+  icon: string;
+  collapsed: boolean;
+  subsections: PendSubsection[];
+}
+
+export interface PendQuickNote {
+  id: string;
+  text: string;
+  alarmDate: string;
+  urgent: boolean;
+  done: boolean;
+  createdAt: string;
 }
 
 export interface VitalSigns {
@@ -251,6 +376,7 @@ export interface Md19Record {
   fecha: string;
   hora: string;
   areaIdx: number;
+  area?: string;
   nombre: string;
   cargo: string;
   edad: number | '';
@@ -263,6 +389,22 @@ export interface Md19Record {
   acc: number[];
   med: string;
   pat: number[];
+}
+
+export interface VaccineDoseConfig {
+  label: string;
+  offsetAmount: number;
+  offsetUnit: 'days' | 'months' | 'years';
+  fixedDate?: string;
+}
+
+export interface VaccineCatalogItem {
+  key: string;
+  name: string;
+  shortName: string;
+  isBuiltIn: boolean;
+  includeInAlerts: boolean;
+  doses: VaccineDoseConfig[];
 }
 
 export interface VaccineWorkerRecord {
@@ -283,6 +425,7 @@ export interface VaccineWorkerRecord {
   cov: string[];
   inf: string;
   sar: string;
+  customVaccines?: Record<string, string[]>;
   extraCols?: Record<string, unknown>;
 }
 
@@ -388,7 +531,10 @@ export const EXCEL_COLUMNS: ExcelColumnDef[] = [
 
 export const WORK_AREAS = EXCEL_COLUMNS.filter((c) => c.group === 'area');
 
-export function findWorkAreaByLabel(raw?: string | null): {
+export function findWorkAreaByLabel(
+  raw?: string | null,
+  customAreas?: readonly string[]
+): {
   idx: number | null;
   label: string;
 } {
@@ -398,6 +544,7 @@ export function findWorkAreaByLabel(raw?: string | null): {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+
   const matched = WORK_AREAS.find((a) => {
     const aNorm = a.label
       .toLowerCase()
@@ -405,9 +552,24 @@ export function findWorkAreaByLabel(raw?: string | null): {
       .replace(/[\u0300-\u036f]/g, '');
     return aNorm === norm || aNorm.includes(norm) || norm.includes(aNorm);
   });
-  return matched
-    ? { idx: matched.idx, label: matched.label }
-    : { idx: null, label: clean.toUpperCase() };
+  if (matched) {
+    return { idx: matched.idx, label: matched.label };
+  }
+
+  if (customAreas && customAreas.length > 0) {
+    const matchedCustom = customAreas.find((a) => {
+      const aNorm = a
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return aNorm === norm;
+    });
+    if (matchedCustom) {
+      return { idx: null, label: matchedCustom.toUpperCase() };
+    }
+  }
+
+  return { idx: null, label: clean.toUpperCase() };
 }
 
 export function getWorkAreaLabel(w: {

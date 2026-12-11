@@ -1,0 +1,2028 @@
+<!DOCTYPE html>
+<html lang="es" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProgresoHub | Gestión Jerárquica y Recordatorios</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'] }
+        }
+      }
+    };
+  </script>
+
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- SheetJS (Excel Export) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <style>
+    /* Estilos de impresión / PDF ejecutivo */
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #0f172a !important; }
+      .print-break-inside { break-inside: avoid; }
+      .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; }
+      .border { border-color: #cbd5e1 !important; }
+      details { display: block !important; }
+    }
+
+    /* Personalización de range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      outline: none;
+    }
+    .dark input[type="range"] {
+      background: #334155;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #2563eb;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Animación particular de burbuja lateral en borde derecho */
+    @keyframes bubbleFloatPulse {
+      0%, 100% {
+        transform: translateY(0px) scale(1);
+      }
+      50% {
+        transform: translateY(-6px) scale(1.03);
+      }
+    }
+
+    @keyframes alarmRingPulse {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
+      }
+      50% {
+        box-shadow: 0 0 0 12px rgba(225, 29, 72, 0);
+      }
+    }
+
+    .bubble-float-anim {
+      animation: bubbleFloatPulse 3.2s ease-in-out infinite;
+    }
+
+    .bubble-float-anim:hover {
+      animation-play-state: paused;
+    }
+
+    .bubble-alarm-ring {
+      animation: alarmRingPulse 1.6s ease-in-out infinite;
+    }
+
+    /* Arrastre vertical táctil/ratón de la burbuja */
+    #quick-notes-bubble-btn {
+      touch-action: none;
+      cursor: grab;
+      user-select: none;
+    }
+
+    #quick-notes-bubble-btn:active {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
+
+  <!-- BARRA SUPERIOR / HEADER -->
+  <header class="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+
+      <!-- Logo y Progreso Global -->
+      <div class="flex items-center gap-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+            <i data-lucide="layers" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h1 class="font-bold text-base sm:text-lg leading-tight tracking-tight">ProgresoHub</h1>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">Control Jerárquico y Alertas</p>
+          </div>
+        </div>
+
+        <!-- Píldora de Avance Global -->
+        <div class="hidden md:flex items-center gap-3 pl-4 border-l border-slate-200 dark:border-slate-800">
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Avance Global:</span>
+          <div class="w-32 h-2.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div id="header-global-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <span id="header-global-pct" class="text-xs font-bold text-blue-600 dark:text-blue-400">0%</span>
+        </div>
+      </div>
+
+      <!-- Controles de Acción Rápida -->
+      <div class="flex items-center gap-1.5 sm:gap-2 no-print">
+        <!-- Botón Notificaciones de Escritorio -->
+        <button id="btn-enable-notif" onclick="requestNotificationPermission()" title="Activar alertas de escritorio y sonido"
+          class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition flex items-center gap-1.5 text-xs font-medium">
+          <i data-lucide="volume-2" class="w-4 h-4"></i>
+          <span class="hidden lg:inline" id="notif-btn-text">Alertas Activas</span>
+        </button>
+
+        <!-- Campana Centro de Alertas -->
+        <div class="relative">
+          <button onclick="toggleAlertCenter()" title="Centro de Recordatorios"
+            class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition relative">
+            <i data-lucide="bell" class="w-4 h-4"></i>
+            <span id="alert-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+          </button>
+
+          <!-- Dropdown Centro de Alertas -->
+          <div id="alert-dropdown" class="hidden absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/50">
+              <span class="font-semibold text-sm flex items-center gap-2">
+                <i data-lucide="alarm-clock" class="w-4 h-4 text-rose-500"></i> Recordatorios y Vencimientos
+              </span>
+              <button onclick="toggleAlertCenter()" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <div id="alert-list" class="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 p-2 text-sm">
+              <!-- Se llena dinámicamente -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Exportar / Importar Menú -->
+        <div class="relative">
+          <button onclick="toggleExportMenu()" title="Exportar e Importar"
+            class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition flex items-center gap-1.5 text-xs font-medium">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">Datos</span>
+          </button>
+
+          <div id="export-dropdown" class="hidden absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1.5 text-sm">
+            <button onclick="exportExcel()" class="w-full px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400 font-medium">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Exportar Excel (.xlsx)
+            </button>
+            <button onclick="window.print()" class="w-full px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-rose-600 dark:text-rose-400 font-medium">
+              <i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Guardar PDF
+            </button>
+            <div class="my-1 border-t border-slate-200 dark:border-slate-800"></div>
+            <button onclick="exportJSON()" class="w-full px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5">
+              <i data-lucide="file-json" class="w-4 h-4 text-blue-500"></i> Respaldo JSON
+            </button>
+            <label class="w-full px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4 text-amber-500"></i> Restaurar JSON
+              <input type="file" accept=".json" onchange="importJSON(event)" class="hidden" />
+            </label>
+            <div class="my-1 border-t border-slate-200 dark:border-slate-800"></div>
+            <button onclick="loadDemoData()" class="w-full px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-slate-600 dark:text-slate-300">
+              <i data-lucide="sparkles" class="w-4 h-4 text-purple-500"></i> Cargar Datos Demo
+            </button>
+            <button onclick="clearAllData()" class="w-full px-4 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 text-rose-600">
+              <i data-lucide="trash-2" class="w-4 h-4"></i> Vaciar Todo
+            </button>
+          </div>
+        </div>
+
+        <!-- Toggle Tema Claro / Oscuro -->
+        <button onclick="toggleTheme()" title="Cambiar tema"
+          class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+          <i data-lucide="moon" id="theme-icon" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Botón Nueva Sección -->
+        <button onclick="openSectionModal()"
+          class="ml-1 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition flex items-center gap-1.5">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>Nueva Sección</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- BANNER DE ALERTA URGENTE (Si hay vencidas o próximas) -->
+    <div id="urgent-banner" class="hidden rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/90 dark:bg-rose-950/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+      <div class="flex items-start sm:items-center gap-3">
+        <div class="p-2 rounded-lg bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-400 shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p id="urgent-banner-title" class="text-sm font-bold text-rose-800 dark:text-rose-200">Atención requerida en actividades</p>
+          <p id="urgent-banner-desc" class="text-xs text-rose-700 dark:text-rose-300 mt-0.5"></p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="setFilter('overdue')" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">
+          Ver Vencidas
+        </button>
+        <button onclick="setFilter('upcoming')" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold transition">
+          Próximas 24h
+        </button>
+      </div>
+    </div>
+
+    <!-- TARJETAS KPI -->
+    <section class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
+          <span class="text-xs font-medium">Progreso General</span>
+          <i data-lucide="trending-up" class="w-4 h-4 text-blue-500"></i>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <span id="kpi-global" class="text-2xl font-extrabold text-slate-900 dark:text-white">0%</span>
+          <span id="kpi-sections-count" class="text-xs text-slate-400">0 secciones</span>
+        </div>
+        <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full mt-2.5 overflow-hidden">
+          <div id="kpi-global-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
+          <span class="text-xs font-medium">Total Actividades</span>
+          <i data-lucide="list-todo" class="w-4 h-4 text-indigo-500"></i>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <span id="kpi-total" class="text-2xl font-extrabold text-slate-900 dark:text-white">0</span>
+          <span id="kpi-sub-count" class="text-xs text-slate-400">0 subsecciones</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
+          <span class="text-xs font-medium">Completadas (100%)</span>
+          <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <span id="kpi-completed" class="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">0</span>
+          <span id="kpi-completed-pct" class="text-xs text-slate-400">0% del total</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
+          <span class="text-xs font-medium">En Curso / Pendientes</span>
+          <i data-lucide="clock" class="w-4 h-4 text-amber-500"></i>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <span id="kpi-inprogress" class="text-2xl font-extrabold text-amber-600 dark:text-amber-400">0</span>
+          <span id="kpi-upcoming-mini" class="text-xs text-amber-600/80 dark:text-amber-400/80">0 próx. 24h</span>
+        </div>
+      </div>
+
+      <div class="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
+          <span class="text-xs font-medium">Alertas Vencidas</span>
+          <i data-lucide="alert-circle" class="w-4 h-4 text-rose-500"></i>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <span id="kpi-overdue" class="text-2xl font-extrabold text-rose-600 dark:text-rose-400">0</span>
+          <span class="text-xs text-slate-400">requieren atención</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- GRÁFICOS ANALÍTICOS -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4 print-break-inside">
+      <div class="lg:col-span-2 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <i data-lucide="bar-chart-3" class="w-4 h-4 text-blue-500"></i> Avance Porcentual por Sección
+          </h2>
+          <span class="text-[11px] text-slate-400">Cálculo automático en cascada</span>
+        </div>
+        <div class="h-56 w-full">
+          <canvas id="sectionsChart"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <i data-lucide="pie-chart" class="w-4 h-4 text-indigo-500"></i> Estado de Actividades
+          </h2>
+        </div>
+        <div class="h-56 w-full flex items-center justify-center">
+          <canvas id="statusChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- BARRA DE FILTROS Y BÚSQUEDA -->
+    <section class="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 no-print">
+      <!-- Botones de Filtro -->
+      <div class="flex flex-wrap items-center gap-1.5" id="filter-buttons">
+        <button data-filter="all" onclick="setFilter('all')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-blue-600 text-white">
+          Todas
+        </button>
+        <button data-filter="inprogress" onclick="setFilter('inprogress')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700">
+          En Progreso
+        </button>
+        <button data-filter="pending" onclick="setFilter('pending')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700">
+          Pendientes (0%)
+        </button>
+        <button data-filter="upcoming" onclick="setFilter('upcoming')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700">
+          Próximas 24h
+        </button>
+        <button data-filter="overdue" onclick="setFilter('overdue')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700">
+          Vencidas
+        </button>
+        <button data-filter="completed" onclick="setFilter('completed')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700">
+          Completadas
+        </button>
+      </div>
+
+      <!-- Buscador y Colapsar/Expandir -->
+      <div class="flex items-center gap-2">
+        <div class="relative flex-1 md:w-64">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input type="text" id="search-input" oninput="handleSearch(this.value)" placeholder="Buscar sección, tarea..."
+            class="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <button onclick="toggleAllCollapse(true)" title="Expandir todo" class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="chevrons-down" class="w-4 h-4"></i>
+        </button>
+        <button onclick="toggleAllCollapse(false)" title="Colapsar todo" class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="chevrons-up" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </section>
+
+    <!-- ÁRBOL JERÁRQUICO DE SECCIONES -> SUBSECCIONES -> ACTIVIDADES -->
+    <section id="sections-container" class="space-y-5">
+      <!-- Renderizado dinámico por JS -->
+    </section>
+
+  </main>
+
+  <!-- BURBUJA FLOTANTE ARRASTRABLE (BORDE DERECHO) Y PANEL DESPLEGABLE DE NOTAS RÁPIDAS -->
+  <div id="quick-notes-bubble-wrapper" class="fixed top-1/2 right-4 -translate-y-1/2 z-40 flex items-center gap-3 no-print">
+    <!-- Panel flotante a la izquierda de la burbuja -->
+    <div id="quick-notes-popover"
+      class="hidden w-[calc(100vw-5.5rem)] sm:w-[420px] max-h-[80vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+
+      <!-- Cabecera del panel -->
+      <div class="px-4 py-3 bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200/80 dark:border-amber-900/60 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shadow-sm">
+            <i data-lucide="sticky-note" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">Notas Rápidas y Recordatorios</h2>
+            <p class="text-[10px] text-slate-500 dark:text-slate-400">Alarma opcional con apertura automática y sonido</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="clearCompletedNotes()" class="text-[11px] font-semibold text-slate-500 hover:text-rose-600 transition">
+            Limpiar hechas
+          </button>
+          <button type="button" onclick="toggleQuickNotesPopover(false)" title="Cerrar panel"
+            class="p-1 rounded-lg text-slate-500 hover:bg-amber-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Formulario compacto para crear nota -->
+      <form onsubmit="addQuickNote(event)" class="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/60 dark:bg-slate-900 shrink-0">
+        <input type="text" id="quick-note-input" required placeholder="Escribe un recordatorio rápido..."
+          class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <input type="datetime-local" id="quick-note-alarm" title="Fecha y hora de recordatorio (opcional)"
+            class="flex-1 min-w-[175px] px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          <label class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium cursor-pointer select-none">
+            <input type="checkbox" id="quick-note-urgent" class="rounded text-rose-600 focus:ring-rose-500" />
+            <span class="text-rose-600 dark:text-rose-400 font-semibold">Urgente</span>
+          </label>
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm transition flex items-center gap-1">
+            <i data-lucide="bell-plus" class="w-3.5 h-3.5"></i>
+            <span>Agregar</span>
+          </button>
+        </div>
+      </form>
+
+      <!-- Lista desplazable de notas -->
+      <div id="quick-notes-list" class="p-3.5 space-y-2 overflow-y-auto flex-1">
+        <!-- Se renderiza con renderQuickNotes() -->
+      </div>
+    </div>
+
+    <!-- Botón Burbuja Flotante Arrastrable -->
+    <button type="button" id="quick-notes-bubble-btn" onclick="toggleQuickNotesPopover()"
+      title="Abrir Notas Rápidas (arrastra arriba o abajo)"
+      class="bubble-float-anim relative w-14 h-14 rounded-full bg-amber-500 hover:bg-amber-600 active:scale-95 text-white shadow-xl shadow-amber-500/30 border-2 border-white dark:border-slate-900 flex items-center justify-center transition shrink-0">
+      <i data-lucide="sticky-note" class="w-6 h-6"></i>
+      <span id="quick-notes-badge"
+        class="hidden absolute -top-1 -right-1 min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center shadow">0</span>
+    </button>
+  </div>
+
+  <!-- ==================== MODALES ==================== -->
+
+  <!-- MODAL 1: SECCIÓN PRINCIPAL -->
+  <div id="modal-section" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 id="modal-section-title" class="font-bold text-base">Nueva Sección Principal</h3>
+        <button onclick="closeModal('modal-section')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="saveSection(event)" class="p-5 space-y-4">
+        <input type="hidden" id="sec-id" />
+        <div>
+          <label class="block text-xs font-semibold mb-1">Nombre de la Sección *</label>
+          <input type="text" id="sec-name" required placeholder="Ej. Operaciones, Proyectos, Finanzas..."
+            class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold mb-1">Color Identificador</label>
+            <select id="sec-color" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none">
+              <option value="blue">Azul Ejecutivo</option>
+              <option value="emerald">Verde Esmeralda</option>
+              <option value="indigo">Índigo Profundo</option>
+              <option value="amber">Ámbar / Dorado</option>
+              <option value="rose">Rojo Coral</option>
+              <option value="purple">Púrpura</option>
+              <option value="cyan">Cian Tecnológico</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Ícono</label>
+            <select id="sec-icon" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none">
+              <option value="folder-kanban">Tablero / Proyecto</option>
+              <option value="briefcase">Portafolio / Negocio</option>
+              <option value="shield-check">Seguridad / Control</option>
+              <option value="graduation-cap">Académico / Estudio</option>
+              <option value="wallet">Finanzas / Presupuesto</option>
+              <option value="cpu">Sistemas / Desarrollo</option>
+              <option value="heart-pulse">Salud / Bienestar</option>
+              <option value="target">Objetivos / Metas</option>
+            </select>
+          </div>
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-section')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Cancelar</button>
+          <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white">Guardar Sección</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: SUBSECCIÓN -->
+  <div id="modal-subsection" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 id="modal-sub-title" class="font-bold text-base">Nueva Subsección</h3>
+        <button onclick="closeModal('modal-subsection')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="saveSubsection(event)" class="p-5 space-y-4">
+        <input type="hidden" id="sub-sec-id" />
+        <input type="hidden" id="sub-id" />
+        <div>
+          <label class="block text-xs font-semibold mb-1">Nombre de la Subsección / Fase *</label>
+          <input type="text" id="sub-name" required placeholder="Ej. Fase 1: Diagnóstico, Auditoría Mensual..."
+            class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-subsection')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Cancelar</button>
+          <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white">Guardar Subsección</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: ACTIVIDAD / TAREA -->
+  <div id="modal-activity" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 id="modal-act-title" class="font-bold text-base">Nueva Actividad</h3>
+        <button onclick="closeModal('modal-activity')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="saveActivity(event)" class="p-5 space-y-4">
+        <input type="hidden" id="act-sec-id" />
+        <input type="hidden" id="act-sub-id" />
+        <input type="hidden" id="act-id" />
+
+        <div>
+          <label class="block text-xs font-semibold mb-1">Título de la Actividad *</label>
+          <input type="text" id="act-title" required placeholder="Ej. Entregar informe técnico consolidado"
+            class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold mb-1">Descripción / Notas</label>
+          <textarea id="act-desc" rows="2" placeholder="Detalles opcionales, responsables o entregables..."
+            class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold mb-1">Fecha y Hora Límite (Recordatorio)</label>
+            <input type="datetime-local" id="act-due"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Nivel de Prioridad</label>
+            <select id="act-priority" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none">
+              <option value="Baja">Baja</option>
+              <option value="Media" selected>Media</option>
+              <option value="Alta">Alta</option>
+              <option value="Crítica">Crítica</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Control Porcentual Sincronizado -->
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold">Porcentaje de Avance</label>
+            <div class="flex items-center gap-1">
+              <input type="number" id="act-progress-num" min="0" max="100" value="0"
+                oninput="syncModalProgress(this.value)"
+                class="w-16 px-2 py-1 text-right text-sm font-bold rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900" />
+              <span class="text-xs font-bold">%</span>
+            </div>
+          </div>
+          <input type="range" id="act-progress-range" min="0" max="100" value="0"
+            oninput="syncModalProgress(this.value)" class="w-full" />
+          <div class="flex justify-between gap-1.5 pt-1">
+            <button type="button" onclick="syncModalProgress(0)" class="flex-1 py-1 text-[11px] font-semibold rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100">0%</button>
+            <button type="button" onclick="syncModalProgress(25)" class="flex-1 py-1 text-[11px] font-semibold rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100">25%</button>
+            <button type="button" onclick="syncModalProgress(50)" class="flex-1 py-1 text-[11px] font-semibold rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100">50%</button>
+            <button type="button" onclick="syncModalProgress(75)" class="flex-1 py-1 text-[11px] font-semibold rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100">75%</button>
+            <button type="button" onclick="syncModalProgress(100)" class="flex-1 py-1 text-[11px] font-semibold rounded bg-emerald-600 text-white hover:bg-emerald-700">100%</button>
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-activity')" class="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Cancelar</button>
+          <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white">Guardar Actividad</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== LÓGICA JAVASCRIPT ==================== -->
+  <script>
+    // --- ESTADO GLOBAL Y PERSISTENCIA ---
+    const STORAGE_KEY = 'progresohub_data_v1';
+    const NOTES_STORAGE_KEY = 'progresohub_quick_notes_v1';
+    const BUBBLE_TOP_KEY = 'progresohub_notes_bubble_top_v1';
+    const THEME_KEY = 'progresohub_theme';
+    let appData = [];
+    let quickNotes = [];
+    let quickNotesBubbleTop = null;
+    let bubbleDragState = {
+      isPointerDown: false,
+      hasMoved: false,
+      startY: 0,
+      startTop: 0,
+      suppressNextClick: false
+    };
+    let currentFilter = 'all';
+    let searchQuery = '';
+    let sectionsChartInstance = null;
+    let statusChartInstance = null;
+    let notifiedActivityIds = new Set();
+    let notifiedNoteIds = new Set();
+
+    // Mapas de estilos por color de sección
+    const COLOR_MAP = {
+      blue:    { bg: 'bg-blue-50 dark:bg-blue-950/30', border: 'border-blue-200 dark:border-blue-900', text: 'text-blue-600 dark:text-blue-400', badge: 'bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300', hex: '#2563eb' },
+      emerald: { bg: 'bg-emerald-50 dark:bg-emerald-950/30', border: 'border-emerald-200 dark:border-emerald-900', text: 'text-emerald-600 dark:text-emerald-400', badge: 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300', hex: '#10b981' },
+      indigo:  { bg: 'bg-indigo-50 dark:bg-indigo-950/30', border: 'border-indigo-200 dark:border-indigo-900', text: 'text-indigo-600 dark:text-indigo-400', badge: 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300', hex: '#4f46e5' },
+      amber:   { bg: 'bg-amber-50 dark:bg-amber-950/30', border: 'border-amber-200 dark:border-amber-900', text: 'text-amber-600 dark:text-amber-400', badge: 'bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300', hex: '#f59e0b' },
+      rose:    { bg: 'bg-rose-50 dark:bg-rose-950/30', border: 'border-rose-200 dark:border-rose-900', text: 'text-rose-600 dark:text-rose-400', badge: 'bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300', hex: '#e11d48' },
+      purple:  { bg: 'bg-purple-50 dark:bg-purple-950/30', border: 'border-purple-200 dark:border-purple-900', text: 'text-purple-600 dark:text-purple-400', badge: 'bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300', hex: '#9333ea' },
+      cyan:    { bg: 'bg-cyan-50 dark:bg-cyan-950/30', border: 'border-cyan-200 dark:border-cyan-900', text: 'text-cyan-600 dark:text-cyan-400', badge: 'bg-cyan-100 dark:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300', hex: '#0891b2' }
+    };
+
+    const PRIORITY_BADGES = {
+      'Baja':    'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      'Media':   'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300',
+      'Alta':    'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300',
+      'Crítica': 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300 font-bold'
+    };
+
+    // --- INICIALIZACIÓN ---
+    document.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        try {
+          appData = JSON.parse(saved);
+        } catch (e) {
+          appData = getDefaultDemoData();
+        }
+      } else {
+        appData = getDefaultDemoData();
+        saveToStorage();
+      }
+
+      const savedNotes = localStorage.getItem(NOTES_STORAGE_KEY);
+      if (savedNotes) {
+        try {
+          quickNotes = JSON.parse(savedNotes);
+        } catch (e) {
+          quickNotes = [];
+        }
+      } else {
+        quickNotes = [
+          {
+            id: uid(),
+            text: 'Confirmar cierre de reportes semanales antes de las 16:00',
+            alarmDate: '',
+            urgent: true,
+            done: false,
+            createdAt: new Date().toISOString()
+          },
+          {
+            id: uid(),
+            text: 'Revisar pendientes de subsecciones con avance menor al 50%',
+            alarmDate: '',
+            urgent: false,
+            done: false,
+            createdAt: new Date().toISOString()
+          }
+        ];
+        saveNotesToStorage();
+      }
+
+      renderAll();
+      renderQuickNotes();
+      initDraggableQuickNotesBubble();
+      lucide.createIcons();
+      updateNotificationButtonUI();
+
+      // Revisar recordatorios de actividades y alarmas de notas rápidas
+      checkQuickNoteAlarms(true);
+      setInterval(checkRemindersAndNotify, 60000);
+      setInterval(() => checkQuickNoteAlarms(false), 30000);
+      setTimeout(checkRemindersAndNotify, 2000);
+    });
+
+    function saveToStorage() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+    }
+
+    function saveNotesToStorage() {
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(quickNotes));
+    }
+
+    function uid() {
+      return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 5);
+    }
+
+    // --- ARRASTRE VERTICAL DE LA BURBUJA ---
+    function clampBubbleTop(topPx) {
+      const headerHeight = 76;
+      const bubbleSize = 56;
+      const bottomMargin = 20;
+      const minTop = headerHeight;
+      const maxTop = Math.max(minTop, window.innerHeight - bubbleSize - bottomMargin);
+      return Math.max(minTop, Math.min(maxTop, topPx));
+    }
+
+    function applyBubbleVerticalPosition(topPx) {
+      const wrapper = document.getElementById('quick-notes-bubble-wrapper');
+      if (!wrapper) return;
+      const clamped = clampBubbleTop(topPx);
+      quickNotesBubbleTop = clamped;
+      wrapper.classList.remove('top-1/2', '-translate-y-1/2');
+      wrapper.style.top = `${clamped}px`;
+      wrapper.style.transform = 'none';
+    }
+
+    function initDraggableQuickNotesBubble() {
+      const btn = document.getElementById('quick-notes-bubble-btn');
+      const wrapper = document.getElementById('quick-notes-bubble-wrapper');
+      if (!btn || !wrapper) return;
+
+      const savedTop = localStorage.getItem(BUBBLE_TOP_KEY);
+      if (savedTop !== null && !Number.isNaN(Number(savedTop))) {
+        applyBubbleVerticalPosition(Number(savedTop));
+      }
+
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+        const rect = wrapper.getBoundingClientRect();
+        bubbleDragState = {
+          isPointerDown: true,
+          hasMoved: false,
+          startY: e.clientY,
+          startTop: rect.top,
+          suppressNextClick: false
+        };
+        btn.setPointerCapture(e.pointerId);
+      });
+
+      btn.addEventListener('pointermove', (e) => {
+        if (!bubbleDragState.isPointerDown) return;
+        const deltaY = e.clientY - bubbleDragState.startY;
+        if (Math.abs(deltaY) > 5) {
+          bubbleDragState.hasMoved = true;
+        }
+        if (bubbleDragState.hasMoved) {
+          applyBubbleVerticalPosition(bubbleDragState.startTop + deltaY);
+        }
+      });
+
+      const finishDrag = (e) => {
+        if (!bubbleDragState.isPointerDown) return;
+        bubbleDragState.isPointerDown = false;
+        if (btn.hasPointerCapture(e.pointerId)) {
+          btn.releasePointerCapture(e.pointerId);
+        }
+        if (bubbleDragState.hasMoved) {
+          bubbleDragState.suppressNextClick = true;
+          if (quickNotesBubbleTop !== null) {
+            localStorage.setItem(BUBBLE_TOP_KEY, String(Math.round(quickNotesBubbleTop)));
+          }
+          setTimeout(() => {
+            bubbleDragState.suppressNextClick = false;
+          }, 60);
+        }
+      };
+
+      btn.addEventListener('pointerup', finishDrag);
+      btn.addEventListener('pointercancel', finishDrag);
+
+      window.addEventListener('resize', () => {
+        if (quickNotesBubbleTop !== null) {
+          applyBubbleVerticalPosition(quickNotesBubbleTop);
+        }
+      });
+    }
+
+    // --- DATOS DE EJEMPLO PRECARGADOS ---
+    function getDefaultDemoData() {
+      const now = new Date();
+      const formatOffset = (hours) => {
+        const d = new Date(now.getTime() + hours * 3600000);
+        d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+        return d.toISOString().slice(0, 16);
+      };
+
+      return [
+        {
+          id: uid(),
+          name: 'Operaciones y Seguridad',
+          color: 'blue',
+          icon: 'shield-check',
+          collapsed: false,
+          subsections: [
+            {
+              id: uid(),
+              name: 'Inspecciones y Cumplimiento Normativo',
+              collapsed: false,
+              activities: [
+                { id: uid(), title: 'Auditoría interna de protocolos operativos', desc: 'Revisar listas de verificación y firmas de conformidad.', progress: 100, dueDate: formatOffset(-48), priority: 'Alta' },
+                { id: uid(), title: 'Actualización de matriz de riesgos por puesto', desc: 'Incorporar controles preventivos en áreas críticas.', progress: 65, dueDate: formatOffset(14), priority: 'Crítica' }
+              ]
+            },
+            {
+              id: uid(),
+              name: 'Capacitación del Personal',
+              collapsed: false,
+              activities: [
+                { id: uid(), title: 'Taller de respuesta ante emergencias', desc: 'Simulacro práctico con brigadas.', progress: 30, dueDate: formatOffset(72), priority: 'Media' }
+              ]
+            }
+          ]
+        },
+        {
+          id: uid(),
+          name: 'Desarrollo y Proyectos Digitales',
+          color: 'indigo',
+          icon: 'cpu',
+          collapsed: false,
+          subsections: [
+            {
+              id: uid(),
+              name: 'Automatización de Reportes',
+              collapsed: false,
+              activities: [
+                { id: uid(), title: 'Integrar exportación Excel y PDF ejecutivo', desc: 'Validar formato de columnas y saltos de página.', progress: 85, dueDate: formatOffset(5), priority: 'Alta' },
+                { id: uid(), title: 'Pruebas de respaldo JSON multi-dispositivo', desc: 'Verificar integridad al importar datos.', progress: 0, dueDate: formatOffset(-6), priority: 'Crítica' }
+              ]
+            }
+          ]
+        },
+        {
+          id: uid(),
+          name: 'Gestión Financiera y Administrativa',
+          color: 'emerald',
+          icon: 'wallet',
+          collapsed: false,
+          subsections: [
+            {
+              id: uid(),
+              name: 'Cierre Mensual',
+              collapsed: false,
+              activities: [
+                { id: uid(), title: 'Conciliación de facturas y gastos operativos', desc: 'Cruzar comprobantes electrónicos con presupuesto.', progress: 50, dueDate: formatOffset(36), priority: 'Media' },
+                { id: uid(), title: 'Proyección de flujo de caja próximo trimestre', desc: 'Incluir reservas para mantenimiento.', progress: 0, dueDate: formatOffset(120), priority: 'Baja' }
+              ]
+            }
+          ]
+        }
+      ];
+    }
+
+    // --- CÁLCULOS EN CASCADA Y ESTADOS ---
+    function getSubProgress(sub) {
+      if (!sub.activities || sub.activities.length === 0) return 0;
+      const sum = sub.activities.reduce((acc, a) => acc + Number(a.progress || 0), 0);
+      return Math.round(sum / sub.activities.length);
+    }
+
+    function getSecProgress(sec) {
+      if (!sec.subsections || sec.subsections.length === 0) return 0;
+      const activeSubs = sec.subsections.filter(s => s.activities && s.activities.length > 0);
+      if (activeSubs.length === 0) return 0;
+      const sum = activeSubs.reduce((acc, s) => acc + getSubProgress(s), 0);
+      return Math.round(sum / activeSubs.length);
+    }
+
+    function getGlobalProgress() {
+      const activeSecs = appData.filter(sec => sec.subsections && sec.subsections.some(s => s.activities && s.activities.length > 0));
+      if (activeSecs.length === 0) return 0;
+      const sum = activeSecs.reduce((acc, sec) => acc + getSecProgress(sec), 0);
+      return Math.round(sum / activeSecs.length);
+    }
+
+    function getActivityStatusInfo(act) {
+      const pct = Number(act.progress || 0);
+      const now = new Date();
+      let isOverdue = false;
+      let isUpcoming = false;
+      let timeLabel = 'Sin fecha límite';
+
+      if (act.dueDate) {
+        const due = new Date(act.dueDate);
+        const diffMs = due - now;
+        const diffHours = diffMs / 3600000;
+
+        const dateFormatted = due.toLocaleString('es-ES', {
+          day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+
+        if (pct < 100 && diffMs < 0) {
+          isOverdue = true;
+          const hrsAgo = Math.abs(Math.round(diffHours));
+          timeLabel = hrsAgo < 24 ? `Venció hace ${hrsAgo}h (${dateFormatted})` : `Vencida (${dateFormatted})`;
+        } else if (pct < 100 && diffHours <= 24) {
+          isUpcoming = true;
+          const hrsLeft = Math.max(1, Math.round(diffHours));
+          timeLabel = `Vence en ${hrsLeft}h (${dateFormatted})`;
+        } else {
+          timeLabel = dateFormatted;
+        }
+      }
+
+      let state = 'pending';
+      let stateText = 'Pendiente';
+      if (pct >= 100) {
+        state = 'completed';
+        stateText = 'Completada';
+      } else if (isOverdue) {
+        state = 'overdue';
+        stateText = 'Vencida';
+      } else if (pct > 0) {
+        state = 'inprogress';
+        stateText = 'En Progreso';
+      }
+
+      return { pct, isOverdue, isUpcoming, state, stateText, timeLabel };
+    }
+
+    function getProgressBarColor(pct) {
+      if (pct < 30) return 'bg-rose-500';
+      if (pct < 80) return 'bg-amber-500';
+      return 'bg-emerald-500';
+    }
+
+    function getProgressTextColor(pct) {
+      if (pct < 30) return 'text-rose-600 dark:text-rose-400';
+      if (pct < 80) return 'text-amber-600 dark:text-amber-400';
+      return 'text-emerald-600 dark:text-emerald-400';
+    }
+
+    // --- RENDERIZADO GENERAL ---
+    function renderAll() {
+      updateKPIsAndAlerts();
+      renderHierarchy();
+      renderCharts();
+      lucide.createIcons();
+    }
+
+    function updateKPIsAndAlerts() {
+      const globalPct = getGlobalProgress();
+      let totalSecs = appData.length;
+      let totalSubs = 0;
+      let totalActs = 0;
+      let completedCount = 0;
+      let inProgressOrPendingCount = 0;
+      let overdueList = [];
+      let upcomingList = [];
+
+      appData.forEach(sec => {
+        totalSubs += sec.subsections.length;
+        sec.subsections.forEach(sub => {
+          sub.activities.forEach(act => {
+            totalActs++;
+            const info = getActivityStatusInfo(act);
+            if (info.pct >= 100) {
+              completedCount++;
+            } else {
+              inProgressOrPendingCount++;
+              if (info.isOverdue) overdueList.push({ sec, sub, act, info });
+              else if (info.isUpcoming) upcomingList.push({ sec, sub, act, info });
+            }
+          });
+        });
+      });
+
+      document.getElementById('header-global-bar').style.width = globalPct + '%';
+      document.getElementById('header-global-bar').className = `h-full transition-all duration-300 ${getProgressBarColor(globalPct)}`;
+      document.getElementById('header-global-pct').textContent = globalPct + '%';
+
+      document.getElementById('kpi-global').textContent = globalPct + '%';
+      document.getElementById('kpi-global-bar').style.width = globalPct + '%';
+      document.getElementById('kpi-global-bar').className = `h-full transition-all duration-300 ${getProgressBarColor(globalPct)}`;
+      document.getElementById('kpi-sections-count').textContent = `${totalSecs} ${totalSecs === 1 ? 'sección' : 'secciones'}`;
+
+      document.getElementById('kpi-total').textContent = totalActs;
+      document.getElementById('kpi-sub-count').textContent = `${totalSubs} subsecciones`;
+
+      document.getElementById('kpi-completed').textContent = completedCount;
+      const compRatio = totalActs > 0 ? Math.round((completedCount / totalActs) * 100) : 0;
+      document.getElementById('kpi-completed-pct').textContent = `${compRatio}% del total`;
+
+      document.getElementById('kpi-inprogress').textContent = inProgressOrPendingCount;
+      document.getElementById('kpi-upcoming-mini').textContent = `${upcomingList.length} próx. 24h`;
+
+      document.getElementById('kpi-overdue').textContent = overdueList.length;
+
+      const totalAlerts = overdueList.length + upcomingList.length;
+      const badge = document.getElementById('alert-badge');
+      if (totalAlerts > 0) {
+        badge.textContent = totalAlerts;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      const alertListEl = document.getElementById('alert-list');
+      if (totalAlerts === 0) {
+        alertListEl.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">No tienes actividades vencidas ni próximas a vencer en 24h.</div>`;
+      } else {
+        let html = '';
+        overdueList.forEach(item => {
+          html += `
+            <div class="p-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-start gap-2.5">
+              <span class="w-2 h-2 rounded-full bg-rose-600 mt-1.5 shrink-0"></span>
+              <div class="flex-1 min-w-0">
+                <p class="text-xs font-bold text-rose-600 dark:text-rose-400 truncate">${escapeHtml(item.act.title)}</p>
+                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(item.sec.name)} › ${escapeHtml(item.sub.name)}</p>
+                <p class="text-[10px] font-medium text-rose-500 mt-0.5">${item.info.timeLabel} • Avance: ${item.act.progress}%</p>
+              </div>
+            </div>`;
+        });
+        upcomingList.forEach(item => {
+          html += `
+            <div class="p-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-start gap-2.5">
+              <span class="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0"></span>
+              <div class="flex-1 min-w-0">
+                <p class="text-xs font-bold text-amber-600 dark:text-amber-400 truncate">${escapeHtml(item.act.title)}</p>
+                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(item.sec.name)} › ${escapeHtml(item.sub.name)}</p>
+                <p class="text-[10px] font-medium text-amber-600 mt-0.5">${item.info.timeLabel} • Avance: ${item.act.progress}%</p>
+              </div>
+            </div>`;
+        });
+        alertListEl.innerHTML = html;
+      }
+
+      const banner = document.getElementById('urgent-banner');
+      if (overdueList.length > 0 || upcomingList.length > 0) {
+        banner.classList.remove('hidden');
+        document.getElementById('urgent-banner-title').textContent =
+          overdueList.length > 0
+            ? `Tienes ${overdueList.length} ${overdueList.length === 1 ? 'actividad vencida' : 'actividades vencidas'} sin completar al 100%`
+            : `Tienes ${upcomingList.length} ${upcomingList.length === 1 ? 'actividad próxima' : 'actividades próximas'} a vencer en menos de 24 horas`;
+        document.getElementById('urgent-banner-desc').textContent =
+          `Vencidas: ${overdueList.length} | Próximas (<24h): ${upcomingList.length}. Actualiza su porcentaje al 100% o reprograma la fecha límite.`;
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    function matchesFilterAndSearch(sec, sub, act) {
+      const info = getActivityStatusInfo(act);
+      if (currentFilter === 'completed' && info.pct < 100) return false;
+      if (currentFilter === 'inprogress' && (info.pct === 0 || info.pct >= 100)) return false;
+      if (currentFilter === 'pending' && info.pct !== 0) return false;
+      if (currentFilter === 'overdue' && !info.isOverdue) return false;
+      if (currentFilter === 'upcoming' && !info.isUpcoming) return false;
+
+      if (searchQuery.trim() !== '') {
+        const q = searchQuery.toLowerCase();
+        const text = `${sec.name} ${sub.name} ${act.title} ${act.desc || ''}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    }
+
+    function renderHierarchy() {
+      const container = document.getElementById('sections-container');
+      if (appData.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-12 text-center space-y-3">
+            <div class="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 mx-auto flex items-center justify-center">
+              <i data-lucide="folder-plus" class="w-6 h-6"></i>
+            </div>
+            <h3 class="font-bold text-base">Tu tablero está vacío</h3>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Comienza creando una Sección Principal (ej. Operaciones, Proyectos, Finanzas) y organiza tus subsecciones y actividades con seguimiento porcentual.</p>
+            <div class="pt-2 flex justify-center gap-2">
+              <button onclick="openSectionModal()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                + Crear Primera Sección
+              </button>
+              <button onclick="loadDemoData()" class="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold">
+                Cargar Datos de Ejemplo
+              </button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      let html = '';
+      let visibleSectionsCount = 0;
+
+      appData.forEach((sec, secIdx) => {
+        const secPct = getSecProgress(sec);
+        const c = COLOR_MAP[sec.color] || COLOR_MAP.blue;
+        const isFiltering = currentFilter !== 'all' || searchQuery.trim() !== '';
+
+        let renderedSubsections = '';
+        let sectionHasMatchingActs = false;
+
+        sec.subsections.forEach((sub) => {
+          const subPct = getSubProgress(sub);
+          const filteredActs = sub.activities.filter(act => matchesFilterAndSearch(sec, sub, act));
+
+          if (isFiltering && filteredActs.length === 0) return;
+          if (filteredActs.length > 0) sectionHasMatchingActs = true;
+
+          let actsHtml = '';
+          if (filteredActs.length === 0) {
+            actsHtml = `<div class="text-xs text-slate-400 italic py-3 px-4 text-center">No hay actividades en esta subsección. Haz clic en "+ Actividad" para agregar una.</div>`;
+          } else {
+            filteredActs.forEach(act => {
+              const info = getActivityStatusInfo(act);
+              const barColor = getProgressBarColor(info.pct);
+              const pctTextColor = getProgressTextColor(info.pct);
+              const prioClass = PRIORITY_BADGES[act.priority] || PRIORITY_BADGES['Media'];
+
+              let rowBorder = 'border-slate-200/80 dark:border-slate-800';
+              if (info.isOverdue) rowBorder = 'border-rose-300 dark:border-rose-900/80 bg-rose-50/30 dark:bg-rose-950/10';
+              else if (info.isUpcoming) rowBorder = 'border-amber-300 dark:border-amber-900/80 bg-amber-50/30 dark:bg-amber-950/10';
+
+              actsHtml += `
+                <div class="p-3.5 rounded-xl border ${rowBorder} bg-white dark:bg-slate-900/90 hover:shadow-sm transition flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 print-break-inside">
+                  <div class="flex-1 min-w-0 space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sm font-bold ${info.pct >= 100 ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'}">
+                        ${escapeHtml(act.title)}
+                      </span>
+                      <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${prioClass}">${act.priority}</span>
+                      ${info.isOverdue ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white flex items-center gap-1"><i data-lucide="alert-circle" class="w-3 h-3"></i> Vencida</span>` : ''}
+                      ${info.isUpcoming ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500 text-white flex items-center gap-1"><i data-lucide="clock" class="w-3 h-3"></i> Próxima</span>` : ''}
+                      ${info.pct >= 100 ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">Completada</span>` : ''}
+                    </div>
+                    ${act.desc ? `<p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(act.desc)}</p>` : ''}
+                    <div class="flex items-center gap-3 text-[11px] ${info.isOverdue ? 'text-rose-600 dark:text-rose-400 font-semibold' : info.isUpcoming ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-slate-400'}">
+                      <span class="flex items-center gap-1"><i data-lucide="calendar-clock" class="w-3.5 h-3.5"></i> ${info.timeLabel}</span>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-col sm:flex-row sm:items-center gap-3 lg:w-[360px] shrink-0">
+                    <div class="flex-1 space-y-1">
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="text-[11px] text-slate-400 font-medium">Avance</span>
+                        <span class="font-extrabold ${pctTextColor}">${info.pct}%</span>
+                      </div>
+                      <input type="range" min="0" max="100" value="${info.pct}"
+                        oninput="updateActivityProgress('${sec.id}', '${sub.id}', '${act.id}', this.value)"
+                        class="w-full no-print" />
+                      <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full ${barColor} transition-all duration-200" style="width: ${info.pct}%"></div>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center justify-end gap-1 no-print">
+                      <button onclick="updateActivityProgress('${sec.id}', '${sub.id}', '${act.id}', 100)" title="Marcar 100% completada"
+                        class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-600 transition">
+                        <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                      </button>
+                      <button onclick="openActivityModal('${sec.id}', '${sub.id}', '${act.id}')" title="Editar actividad"
+                        class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+                        <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                      </button>
+                      <button onclick="deleteActivity('${sec.id}', '${sub.id}', '${act.id}')" title="Eliminar actividad"
+                        class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 transition">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>`;
+            });
+          }
+
+          renderedSubsections += `
+            <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 overflow-hidden print-break-inside">
+              <div class="px-4 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <button onclick="toggleSubCollapse('${sec.id}', '${sub.id}')" class="text-slate-500 hover:text-slate-800 dark:hover:text-white no-print">
+                    <i data-lucide="${sub.collapsed ? 'chevron-right' : 'chevron-down'}" class="w-4 h-4"></i>
+                  </button>
+                  <span class="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(sub.name)}</span>
+                  <span class="text-[11px] text-slate-400">(${sub.activities.length})</span>
+                </div>
+
+                <div class="flex items-center gap-3">
+                  <div class="flex items-center gap-2">
+                    <div class="w-20 sm:w-28 h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                      <div class="h-full ${getProgressBarColor(subPct)} transition-all duration-300" style="width: ${subPct}%"></div>
+                    </div>
+                    <span class="text-xs font-extrabold ${getProgressTextColor(subPct)} w-9 text-right">${subPct}%</span>
+                  </div>
+
+                  <div class="flex items-center gap-1 no-print">
+                    <button onclick="openActivityModal('${sec.id}', '${sub.id}')"
+                      class="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-blue-600 dark:text-blue-400 text-[11px] font-semibold flex items-center gap-1 transition">
+                      <i data-lucide="plus" class="w-3 h-3"></i> Actividad
+                    </button>
+                    <button onclick="openSubsectionModal('${sec.id}', '${sub.id}')" title="Editar subsección"
+                      class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500">
+                      <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button onclick="deleteSubsection('${sec.id}', '${sub.id}')" title="Eliminar subsección"
+                      class="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-500">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="${sub.collapsed && !isFiltering ? 'hidden' : 'p-3 space-y-2.5'}">
+                ${actsHtml}
+              </div>
+            </div>`;
+        });
+
+        if (isFiltering && !sectionHasMatchingActs) return;
+        visibleSectionsCount++;
+
+        html += `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border ${c.border} shadow-sm overflow-hidden">
+            <div class="px-4 sm:px-5 py-3.5 ${c.bg} border-b ${c.border} flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <button onclick="toggleSecCollapse('${sec.id}')" class="p-1 rounded-lg hover:bg-white/60 dark:hover:bg-slate-800/60 ${c.text} no-print">
+                  <i data-lucide="${sec.collapsed ? 'chevron-right' : 'chevron-down'}" class="w-5 h-5"></i>
+                </button>
+                <div class="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 shadow-sm flex items-center justify-center ${c.text} shrink-0">
+                  <i data-lucide="${sec.icon || 'folder-kanban'}" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">${escapeHtml(sec.name)}</h3>
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">${sec.subsections.length} ${sec.subsections.length === 1 ? 'subsección' : 'subsecciones'}</p>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+                <div class="flex items-center gap-2.5 bg-white/80 dark:bg-slate-900/80 px-3 py-1.5 rounded-xl border border-slate-200/60 dark:border-slate-800">
+                  <span class="text-[11px] font-semibold text-slate-500 hidden sm:inline">Avance Sección:</span>
+                  <div class="w-24 sm:w-32 h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                    <div class="h-full ${getProgressBarColor(secPct)} transition-all duration-300" style="width: ${secPct}%"></div>
+                  </div>
+                  <span class="text-xs sm:text-sm font-extrabold ${getProgressTextColor(secPct)}">${secPct}%</span>
+                </div>
+
+                <div class="flex items-center gap-1 no-print">
+                  <button onclick="openSubsectionModal('${sec.id}')"
+                    class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold flex items-center gap-1 shadow-sm transition">
+                    <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
+                    <span>+ Subsección</span>
+                  </button>
+                  <button onclick="moveSection(${secIdx}, -1)" title="Subir sección" ${secIdx === 0 ? 'disabled' : ''}
+                    class="p-1.5 rounded-lg hover:bg-white/70 dark:hover:bg-slate-800 text-slate-500 disabled:opacity-30">
+                    <i data-lucide="arrow-up" class="w-4 h-4"></i>
+                  </button>
+                  <button onclick="moveSection(${secIdx}, 1)" title="Bajar sección" ${secIdx === appData.length - 1 ? 'disabled' : ''}
+                    class="p-1.5 rounded-lg hover:bg-white/70 dark:hover:bg-slate-800 text-slate-500 disabled:opacity-30">
+                    <i data-lucide="arrow-down" class="w-4 h-4"></i>
+                  </button>
+                  <button onclick="openSectionModal('${sec.id}')" title="Editar sección"
+                    class="p-1.5 rounded-lg hover:bg-white/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300">
+                    <i data-lucide="pencil" class="w-4 h-4"></i>
+                  </button>
+                  <button onclick="deleteSection('${sec.id}')" title="Eliminar sección"
+                    class="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="${sec.collapsed && !isFiltering ? 'hidden' : 'p-4 sm:p-5 space-y-4'}">
+              ${renderedSubsections || `<div class="text-center py-6 text-xs text-slate-400">Esta sección aún no tiene subsecciones. Haz clic en <strong>+ Subsección</strong> para estructurar tus actividades.</div>`}
+            </div>
+          </div>`;
+      });
+
+      if (visibleSectionsCount === 0) {
+        container.innerHTML = `
+          <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center">
+            <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">No se encontraron actividades con los filtros actuales.</p>
+            <button onclick="setFilter('all'); document.getElementById('search-input').value=''; handleSearch('');" class="mt-2 text-xs text-blue-600 font-semibold hover:underline">
+              Restablecer filtros
+            </button>
+          </div>`;
+      } else {
+        container.innerHTML = html;
+      }
+    }
+
+    // --- BURBUJA Y NOTAS RÁPIDAS CON ALARMA OPCIONAL ---
+    function toggleQuickNotesPopover(forceState = null) {
+      if (forceState === null && bubbleDragState.suppressNextClick) {
+        bubbleDragState.suppressNextClick = false;
+        return;
+      }
+      const popover = document.getElementById('quick-notes-popover');
+      if (!popover) return;
+      const shouldOpen = forceState !== null ? forceState : popover.classList.contains('hidden');
+      if (shouldOpen) {
+        popover.classList.remove('hidden');
+        lucide.createIcons();
+        setTimeout(() => document.getElementById('quick-note-input')?.focus(), 50);
+      } else {
+        popover.classList.add('hidden');
+      }
+    }
+
+    function updateQuickNotesBadge() {
+      const badge = document.getElementById('quick-notes-badge');
+      const bubbleBtn = document.getElementById('quick-notes-bubble-btn');
+      if (!badge || !bubbleBtn) return;
+
+      const activeNotes = quickNotes.filter(n => !n.done);
+      const triggeredAlarms = activeNotes.filter(n => getQuickNoteAlarmInfo(n).isTriggered);
+
+      if (activeNotes.length > 0) {
+        badge.textContent = activeNotes.length;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      if (triggeredAlarms.length > 0) {
+        bubbleBtn.classList.add('bubble-alarm-ring');
+      } else {
+        bubbleBtn.classList.remove('bubble-alarm-ring');
+      }
+    }
+
+    function getQuickNoteAlarmInfo(note) {
+      if (!note.alarmDate) {
+        return { hasAlarm: false, isTriggered: false, isUpcoming: false, label: '' };
+      }
+      const target = new Date(note.alarmDate);
+      if (Number.isNaN(target.getTime())) {
+        return { hasAlarm: false, isTriggered: false, isUpcoming: false, label: '' };
+      }
+      const now = new Date();
+      const diffMs = target - now;
+      const diffMins = diffMs / 60000;
+      const formatted = target.toLocaleString('es-ES', {
+        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+      });
+
+      if (note.done) {
+        return { hasAlarm: true, isTriggered: false, isUpcoming: false, label: formatted };
+      }
+      if (diffMs <= 0) {
+        return { hasAlarm: true, isTriggered: true, isUpcoming: false, label: `Hora alcanzada (${formatted})` };
+      }
+      if (diffMins <= 30) {
+        return { hasAlarm: true, isTriggered: false, isUpcoming: true, label: `En ${Math.max(1, Math.round(diffMins))} min (${formatted})` };
+      }
+      return { hasAlarm: true, isTriggered: false, isUpcoming: false, label: formatted };
+    }
+
+    function addQuickNote(e) {
+      e.preventDefault();
+      const input = document.getElementById('quick-note-input');
+      const alarmInput = document.getElementById('quick-note-alarm');
+      const urgentCheck = document.getElementById('quick-note-urgent');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const newNote = {
+        id: uid(),
+        text,
+        alarmDate: alarmInput.value || '',
+        urgent: urgentCheck.checked,
+        done: false,
+        createdAt: new Date().toISOString()
+      };
+
+      quickNotes.unshift(newNote);
+      input.value = '';
+      alarmInput.value = '';
+      urgentCheck.checked = false;
+      saveNotesToStorage();
+      renderQuickNotes();
+      checkQuickNoteAlarms(false);
+      lucide.createIcons();
+    }
+
+    function toggleQuickNoteDone(noteId) {
+      const note = quickNotes.find(n => n.id === noteId);
+      if (!note) return;
+      note.done = !note.done;
+      if (note.done) {
+        notifiedNoteIds.delete(note.id);
+      }
+      saveNotesToStorage();
+      renderQuickNotes();
+      lucide.createIcons();
+    }
+
+    function deleteQuickNote(noteId) {
+      quickNotes = quickNotes.filter(n => n.id !== noteId);
+      notifiedNoteIds.delete(noteId);
+      saveNotesToStorage();
+      renderQuickNotes();
+      lucide.createIcons();
+    }
+
+    function clearCompletedNotes() {
+      const doneIds = new Set(quickNotes.filter(n => n.done).map(n => n.id));
+      doneIds.forEach(id => notifiedNoteIds.delete(id));
+      quickNotes = quickNotes.filter(n => !n.done);
+      saveNotesToStorage();
+      renderQuickNotes();
+      lucide.createIcons();
+    }
+
+    function triggerNoteVisualAlert(noteId) {
+      setTimeout(() => {
+        const card = document.getElementById(`quick-note-${noteId}`);
+        if (!card) return;
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        card.classList.add('ring-2', 'ring-rose-500', 'animate-pulse');
+        setTimeout(() => {
+          card.classList.remove('animate-pulse');
+        }, 4500);
+      }, 120);
+    }
+
+    function checkQuickNoteAlarms(silentOnInit = false) {
+      let triggeredAny = false;
+      let shouldOpenBubble = false;
+
+      quickNotes.forEach(note => {
+        if (note.done || !note.alarmDate) return;
+        const info = getQuickNoteAlarmInfo(note);
+        if (info.isTriggered) {
+          if (!notifiedNoteIds.has(note.id)) {
+            notifiedNoteIds.add(note.id);
+            triggeredAny = true;
+            if (!silentOnInit) {
+              shouldOpenBubble = true;
+            }
+            if (!silentOnInit && 'Notification' in window && Notification.permission === 'granted') {
+              new Notification('Recordatorio de Nota Rápida', {
+                body: `${note.text} (${info.label})`
+              });
+            }
+          }
+        }
+      });
+
+      if (shouldOpenBubble) {
+        toggleQuickNotesPopover(true);
+      }
+
+      quickNotes.forEach(note => {
+        if (!note.done && note.alarmDate && getQuickNoteAlarmInfo(note).isTriggered) {
+          triggerNoteVisualAlert(note.id);
+        }
+      });
+
+      if (triggeredAny && !silentOnInit) {
+        playSoftChime();
+      }
+    }
+
+    function renderQuickNotes() {
+      const container = document.getElementById('quick-notes-list');
+      if (!container) return;
+
+      if (quickNotes.length === 0) {
+        container.innerHTML = `<div class="text-center py-5 text-xs text-slate-400">No hay notas rápidas registradas.</div>`;
+        updateQuickNotesBadge();
+        return;
+      }
+
+      container.innerHTML = quickNotes.map(note => {
+        const alarm = getQuickNoteAlarmInfo(note);
+        let cardStyle = 'bg-amber-50/60 dark:bg-amber-950/15 border-amber-200/80 dark:border-amber-900/50';
+
+        if (note.done) {
+          cardStyle = 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-70';
+        } else if (alarm.isTriggered) {
+          cardStyle = 'bg-rose-100/90 dark:bg-rose-950/50 border-rose-400 dark:border-rose-700 ring-2 ring-rose-500/60';
+        } else if (alarm.isUpcoming || note.urgent) {
+          cardStyle = 'bg-rose-50/70 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/70';
+        }
+
+        const alarmBadge = alarm.hasAlarm
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+              note.done
+                ? 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                : alarm.isTriggered
+                  ? 'bg-rose-600 text-white'
+                  : alarm.isUpcoming
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300'
+            }"><i data-lucide="alarm-clock" class="w-3 h-3"></i> ${alarm.label}</span>`
+          : '';
+
+        return `
+          <div id="quick-note-${note.id}" class="p-3 rounded-xl border ${cardStyle} flex items-start justify-between gap-2.5 transition">
+            <button onclick="toggleQuickNoteDone('${note.id}')" class="mt-0.5 text-slate-500 hover:text-emerald-600 shrink-0" title="Marcar completada">
+              <i data-lucide="${note.done ? 'check-square' : 'square'}" class="w-4 h-4 ${note.done ? 'text-emerald-600' : ''}"></i>
+            </button>
+            <div class="flex-1 min-w-0 space-y-1">
+              <p class="text-xs leading-relaxed break-words ${note.done ? 'line-through text-slate-400' : 'text-slate-700 dark:text-slate-200 font-medium'}">${escapeHtml(note.text)}</p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${alarmBadge}
+                ${note.urgent && !note.done ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">Urgente</span>` : ''}
+              </div>
+            </div>
+            <button onclick="deleteQuickNote('${note.id}')" class="text-slate-400 hover:text-rose-600 shrink-0" title="Eliminar nota">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>`;
+      }).join('');
+
+      updateQuickNotesBadge();
+    }
+
+    // --- GRÁFICOS CHART.JS ---
+    function renderCharts() {
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#94a3b8' : '#475569';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.1)' : 'rgba(15, 23, 42, 0.06)';
+
+      const secLabels = appData.map(s => s.name);
+      const secValues = appData.map(s => getSecProgress(s));
+      const secColors = appData.map(s => (COLOR_MAP[s.color] || COLOR_MAP.blue).hex);
+
+      const ctxBar = document.getElementById('sectionsChart').getContext('2d');
+      if (sectionsChartInstance) sectionsChartInstance.destroy();
+      sectionsChartInstance = new Chart(ctxBar, {
+        type: 'bar',
+        data: {
+          labels: secLabels.length ? secLabels : ['Sin secciones'],
+          datasets: [{
+            label: '% de Avance',
+            data: secValues.length ? secValues : [0],
+            backgroundColor: secColors.length ? secColors : ['#cbd5e1'],
+            borderRadius: 6,
+            barThickness: 22
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: ctx => ` Avance: ${ctx.raw}%` } }
+          },
+          scales: {
+            x: { min: 0, max: 100, ticks: { color: textColor, callback: v => v + '%' }, grid: { color: gridColor } },
+            y: { ticks: { color: textColor, font: { weight: '600', size: 11 } }, grid: { display: false } }
+          }
+        }
+      });
+
+      let cCompleted = 0, cInProgress = 0, cPending = 0, cOverdue = 0;
+      appData.forEach(sec => sec.subsections.forEach(sub => sub.activities.forEach(act => {
+        const info = getActivityStatusInfo(act);
+        if (info.state === 'completed') cCompleted++;
+        else if (info.state === 'overdue') cOverdue++;
+        else if (info.state === 'inprogress') cInProgress++;
+        else cPending++;
+      })));
+
+      const ctxDoughnut = document.getElementById('statusChart').getContext('2d');
+      if (statusChartInstance) statusChartInstance.destroy();
+      statusChartInstance = new Chart(ctxDoughnut, {
+        type: 'doughnut',
+        data: {
+          labels: ['Completadas', 'En Progreso', 'Pendientes', 'Vencidas'],
+          datasets: [{
+            data: [cCompleted, cInProgress, cPending, cOverdue],
+            backgroundColor: ['#10b981', '#3b82f6', '#94a3b8', '#e11d48'],
+            borderWidth: 0,
+            hoverOffset: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '68%',
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { color: textColor, boxWidth: 10, padding: 12, font: { size: 11 } }
+            }
+          }
+        }
+      });
+    }
+
+    // --- OPERACIONES CRUD: SECCIONES ---
+    function openSectionModal(secId = null) {
+      document.getElementById('sec-id').value = secId || '';
+      if (secId) {
+        const sec = appData.find(s => s.id === secId);
+        document.getElementById('modal-section-title').textContent = 'Editar Sección';
+        document.getElementById('sec-name').value = sec.name;
+        document.getElementById('sec-color').value = sec.color;
+        document.getElementById('sec-icon').value = sec.icon;
+      } else {
+        document.getElementById('modal-section-title').textContent = 'Nueva Sección Principal';
+        document.getElementById('sec-name').value = '';
+        document.getElementById('sec-color').value = 'blue';
+        document.getElementById('sec-icon').value = 'folder-kanban';
+      }
+      document.getElementById('modal-section').classList.remove('hidden');
+      setTimeout(() => document.getElementById('sec-name').focus(), 50);
+    }
+
+    function saveSection(e) {
+      e.preventDefault();
+      const id = document.getElementById('sec-id').value;
+      const name = document.getElementById('sec-name').value.trim();
+      const color = document.getElementById('sec-color').value;
+      const icon = document.getElementById('sec-icon').value;
+
+      if (id) {
+        const sec = appData.find(s => s.id === id);
+        if (sec) { sec.name = name; sec.color = color; sec.icon = icon; }
+      } else {
+        appData.push({ id: uid(), name, color, icon, collapsed: false, subsections: [] });
+      }
+      saveToStorage();
+      closeModal('modal-section');
+      renderAll();
+    }
+
+    function deleteSection(secId) {
+      if (!confirm('¿Eliminar esta sección y todas sus subsecciones y actividades?')) return;
+      appData = appData.filter(s => s.id !== secId);
+      saveToStorage();
+      renderAll();
+    }
+
+    function moveSection(index, direction) {
+      const target = index + direction;
+      if (target < 0 || target >= appData.length) return;
+      const temp = appData[index];
+      appData[index] = appData[target];
+      appData[target] = temp;
+      saveToStorage();
+      renderAll();
+    }
+
+    // --- OPERACIONES CRUD: SUBSECCIONES ---
+    function openSubsectionModal(secId, subId = null) {
+      document.getElementById('sub-sec-id').value = secId;
+      document.getElementById('sub-id').value = subId || '';
+      if (subId) {
+        const sec = appData.find(s => s.id === secId);
+        const sub = sec.subsections.find(sb => sb.id === subId);
+        document.getElementById('modal-sub-title').textContent = 'Editar Subsección';
+        document.getElementById('sub-name').value = sub.name;
+      } else {
+        document.getElementById('modal-sub-title').textContent = 'Nueva Subsección';
+        document.getElementById('sub-name').value = '';
+      }
+      document.getElementById('modal-subsection').classList.remove('hidden');
+      setTimeout(() => document.getElementById('sub-name').focus(), 50);
+    }
+
+    function saveSubsection(e) {
+      e.preventDefault();
+      const secId = document.getElementById('sub-sec-id').value;
+      const subId = document.getElementById('sub-id').value;
+      const name = document.getElementById('sub-name').value.trim();
+      const sec = appData.find(s => s.id === secId);
+      if (!sec) return;
+
+      if (subId) {
+        const sub = sec.subsections.find(sb => sb.id === subId);
+        if (sub) sub.name = name;
+      } else {
+        sec.collapsed = false;
+        sec.subsections.push({ id: uid(), name, collapsed: false, activities: [] });
+      }
+      saveToStorage();
+      closeModal('modal-subsection');
+      renderAll();
+    }
+
+    function deleteSubsection(secId, subId) {
+      if (!confirm('¿Eliminar esta subsección y sus actividades?')) return;
+      const sec = appData.find(s => s.id === secId);
+      if (sec) {
+        sec.subsections = sec.subsections.filter(sb => sb.id !== subId);
+        saveToStorage();
+        renderAll();
+      }
+    }
+
+    // --- OPERACIONES CRUD: ACTIVIDADES ---
+    function openActivityModal(secId, subId, actId = null) {
+      document.getElementById('act-sec-id').value = secId;
+      document.getElementById('act-sub-id').value = subId;
+      document.getElementById('act-id').value = actId || '';
+
+      if (actId) {
+        const sec = appData.find(s => s.id === secId);
+        const sub = sec.subsections.find(sb => sb.id === subId);
+        const act = sub.activities.find(a => a.id === actId);
+        document.getElementById('modal-act-title').textContent = 'Editar Actividad';
+        document.getElementById('act-title').value = act.title;
+        document.getElementById('act-desc').value = act.desc || '';
+        document.getElementById('act-due').value = act.dueDate || '';
+        document.getElementById('act-priority').value = act.priority || 'Media';
+        syncModalProgress(act.progress || 0);
+      } else {
+        document.getElementById('modal-act-title').textContent = 'Nueva Actividad';
+        document.getElementById('act-title').value = '';
+        document.getElementById('act-desc').value = '';
+        const tomorrow = new Date(Date.now() + 86400000);
+        tomorrow.setHours(17, 0, 0, 0);
+        tomorrow.setMinutes(tomorrow.getMinutes() - tomorrow.getTimezoneOffset());
+        document.getElementById('act-due').value = tomorrow.toISOString().slice(0, 16);
+        document.getElementById('act-priority').value = 'Media';
+        syncModalProgress(0);
+      }
+      document.getElementById('modal-activity').classList.remove('hidden');
+      setTimeout(() => document.getElementById('act-title').focus(), 50);
+    }
+
+    function syncModalProgress(val) {
+      const clamped = Math.max(0, Math.min(100, Number(val) || 0));
+      document.getElementById('act-progress-num').value = clamped;
+      document.getElementById('act-progress-range').value = clamped;
+    }
+
+    function saveActivity(e) {
+      e.preventDefault();
+      const secId = document.getElementById('act-sec-id').value;
+      const subId = document.getElementById('act-sub-id').value;
+      const actId = document.getElementById('act-id').value;
+
+      const payload = {
+        title: document.getElementById('act-title').value.trim(),
+        desc: document.getElementById('act-desc').value.trim(),
+        dueDate: document.getElementById('act-due').value,
+        priority: document.getElementById('act-priority').value,
+        progress: Math.max(0, Math.min(100, Number(document.getElementById('act-progress-num').value) || 0))
+      };
+
+      const sec = appData.find(s => s.id === secId);
+      const sub = sec?.subsections.find(sb => sb.id === subId);
+      if (!sub) return;
+
+      if (actId) {
+        const act = sub.activities.find(a => a.id === actId);
+        if (act) Object.assign(act, payload);
+      } else {
+        sub.collapsed = false;
+        sub.activities.push({ id: uid(), ...payload });
+      }
+
+      saveToStorage();
+      closeModal('modal-activity');
+      renderAll();
+    }
+
+    function updateActivityProgress(secId, subId, actId, newVal) {
+      const sec = appData.find(s => s.id === secId);
+      const sub = sec?.subsections.find(sb => sb.id === subId);
+      const act = sub?.activities.find(a => a.id === actId);
+      if (!act) return;
+
+      act.progress = Math.max(0, Math.min(100, Number(newVal) || 0));
+      saveToStorage();
+      renderAll();
+    }
+
+    function deleteActivity(secId, subId, actId) {
+      if (!confirm('¿Eliminar esta actividad?')) return;
+      const sec = appData.find(s => s.id === secId);
+      const sub = sec?.subsections.find(sb => sb.id === subId);
+      if (sub) {
+        sub.activities = sub.activities.filter(a => a.id !== actId);
+        saveToStorage();
+        renderAll();
+      }
+    }
+
+    // --- COLAPSAR / EXPANDIR / FILTROS ---
+    function toggleSecCollapse(secId) {
+      const sec = appData.find(s => s.id === secId);
+      if (sec) { sec.collapsed = !sec.collapsed; saveToStorage(); renderHierarchy(); lucide.createIcons(); }
+    }
+
+    function toggleSubCollapse(secId, subId) {
+      const sec = appData.find(s => s.id === secId);
+      const sub = sec?.subsections.find(sb => sb.id === subId);
+      if (sub) { sub.collapsed = !sub.collapsed; saveToStorage(); renderHierarchy(); lucide.createIcons(); }
+    }
+
+    function toggleAllCollapse(expand) {
+      appData.forEach(sec => {
+        sec.collapsed = !expand;
+        sec.subsections.forEach(sub => sub.collapsed = !expand);
+      });
+      saveToStorage();
+      renderHierarchy();
+      lucide.createIcons();
+    }
+
+    function setFilter(filter) {
+      currentFilter = filter;
+      document.querySelectorAll('.filter-btn').forEach(btn => {
+        if (btn.dataset.filter === filter) {
+          btn.className = 'filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-blue-600 text-white';
+        } else {
+          btn.className = 'filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
+        }
+      });
+      renderHierarchy();
+      lucide.createIcons();
+    }
+
+    function handleSearch(val) {
+      searchQuery = val;
+      renderHierarchy();
+      lucide.createIcons();
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    // --- DROPDOWNS Y TEMA ---
+    function toggleAlertCenter() {
+      document.getElementById('export-dropdown').classList.add('hidden');
+      document.getElementById('alert-dropdown').classList.toggle('hidden');
+    }
+
+    function toggleExportMenu() {
+      document.getElementById('alert-dropdown').classList.add('hidden');
+      document.getElementById('export-dropdown').classList.toggle('hidden');
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#alert-dropdown') && !e.target.closest('button[onclick="toggleAlertCenter()"]')) {
+        document.getElementById('alert-dropdown').classList.add('hidden');
+      }
+      if (!e.target.closest('#export-dropdown') && !e.target.closest('button[onclick="toggleExportMenu()"]')) {
+        document.getElementById('export-dropdown').classList.add('hidden');
+      }
+      if (!e.target.closest('#quick-notes-bubble-wrapper')) {
+        document.getElementById('quick-notes-popover')?.classList.add('hidden');
+      }
+    });
+
+    function initTheme() {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+        document.getElementById('theme-icon').setAttribute('data-lucide', 'sun');
+      }
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      const isDark = html.classList.toggle('dark');
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+      document.getElementById('theme-icon').setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+      renderCharts();
+      lucide.createIcons();
+    }
+
+    // --- NOTIFICACIONES DE ESCRITORIO Y SONIDO (WEB AUDIO API) ---
+    function requestNotificationPermission() {
+      playSoftChime();
+      if (!('Notification' in window)) {
+        alert('Tu navegador no soporta notificaciones de escritorio, pero las alertas visuales y sonoras están activas.');
+        return;
+      }
+      Notification.requestPermission().then(() => {
+        updateNotificationButtonUI();
+        checkRemindersAndNotify(true);
+        checkQuickNoteAlarms(false);
+      });
+    }
+
+    function updateNotificationButtonUI() {
+      const btnText = document.getElementById('notif-btn-text');
+      if ('Notification' in window && Notification.permission === 'granted') {
+        btnText.textContent = 'Notificaciones ON';
+      } else {
+        btnText.textContent = 'Activar Alertas';
+      }
+    }
+
+    function playSoftChime() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+      } catch (e) {}
+    }
+
+    function checkRemindersAndNotify(force = false) {
+      let urgentItems = [];
+      appData.forEach(sec => sec.subsections.forEach(sub => sub.activities.forEach(act => {
+        const info = getActivityStatusInfo(act);
+        if ((info.isOverdue || info.isUpcoming) && (force || !notifiedActivityIds.has(act.id))) {
+          urgentItems.push({ sec, sub, act, info });
+          notifiedActivityIds.add(act.id);
+        }
+      })));
+
+      if (urgentItems.length > 0 && 'Notification' in window && Notification.permission === 'granted') {
+        playSoftChime();
+        const first = urgentItems[0];
+        new Notification(`ProgresoHub: ${urgentItems.length} recordatorio(s)`, {
+          body: `${first.act.title} (${first.act.progress}%) - ${first.info.timeLabel}`
+        });
+      }
+    }
+
+    // --- EXPORTACIÓN EXCEL, JSON Y GESTIÓN DE DATOS ---
+    function exportExcel() {
+      const rows = [];
+      appData.forEach(sec => {
+        const secPct = getSecProgress(sec);
+        sec.subsections.forEach(sub => {
+          const subPct = getSubProgress(sub);
+          sub.activities.forEach(act => {
+            const info = getActivityStatusInfo(act);
+            rows.push({
+              'Sección': sec.name,
+              '% Sección': secPct + '%',
+              'Subsección': sub.name,
+              '% Subsección': subPct + '%',
+              'Actividad': act.title,
+              'Descripción': act.desc || '',
+              'Prioridad': act.priority,
+              'Fecha Límite': act.dueDate ? new Date(act.dueDate).toLocaleString('es-ES') : 'Sin fecha',
+              '% Actividad': info.pct + '%',
+              'Estado': info.stateText
+            });
+          });
+        });
+      });
+
+      if (rows.length === 0) {
+        alert('No hay actividades registradas para exportar.');
+        return;
+      }
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Actividades');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `Reporte_Actividades_${dateStr}.xlsx`);
+      toggleExportMenu();
+    }
+
+    function exportJSON() {
+      const backupPayload = {
+        sections: appData,
+        quickNotes: quickNotes
+      };
+      const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Respaldo_ProgresoHub_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toggleExportMenu();
+    }
+
+    function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed)) {
+            appData = parsed;
+          } else if (parsed && Array.isArray(parsed.sections)) {
+            appData = parsed.sections;
+            quickNotes = Array.isArray(parsed.quickNotes) ? parsed.quickNotes : [];
+            saveNotesToStorage();
+          } else {
+            throw new Error('Formato inválido');
+          }
+          saveToStorage();
+          renderAll();
+          renderQuickNotes();
+          lucide.createIcons();
+          alert('Respaldo restaurado correctamente.');
+        } catch (err) {
+          alert('Error al leer el archivo JSON. Verifica que sea un respaldo válido.');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+      toggleExportMenu();
+    }
+
+    function loadDemoData() {
+      if (appData.length > 0 && !confirm('Esto reemplazará tus datos actuales con datos de ejemplo. ¿Continuar?')) return;
+      appData = getDefaultDemoData();
+      saveToStorage();
+      renderAll();
+      toggleExportMenu();
+    }
+
+    function clearAllData() {
+      if (!confirm('¿Estás seguro de vaciar todas las secciones y actividades? Esta acción no se puede deshacer.')) return;
+      appData = [];
+      saveToStorage();
+      renderAll();
+      toggleExportMenu();
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+  </script>
+</body>
+</html>

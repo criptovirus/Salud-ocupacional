@@ -19,6 +19,7 @@ interface UsersManagementViewProps {
     email: string;
     password: string;
     role: UserRole;
+    existingUid?: string;
   }) => Promise<boolean>;
   onOpenEditUser: (user: UserAccount) => void;
   onSendPasswordReset: (email: string) => Promise<void>;
@@ -36,6 +37,8 @@ export function UsersManagementView({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [existingUid, setExistingUid] = useState('');
+  const [linkByUid, setLinkByUid] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState<UserRole>('sso');
   const [submitting, setSubmitting] = useState(false);
@@ -49,11 +52,13 @@ export function UsersManagementView({
         email: email.trim().toLowerCase(),
         password,
         role,
+        existingUid: linkByUid ? existingUid.trim() : undefined,
       });
       if (ok) {
         setFullName('');
         setEmail('');
         setPassword('');
+        setExistingUid('');
       }
     } finally {
       setSubmitting(false);
@@ -105,34 +110,51 @@ export function UsersManagementView({
           />
         </div>
 
-        <div>
-          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Contraseña Inicial (mín. 6) *
-          </label>
-          <div className="relative">
+        {linkByUid ? (
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              UID de Firebase Auth *
+            </label>
             <input
-              type={showPassword ? 'text' : 'password'}
+              type="text"
               required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mín. 6 caracteres"
-              className="w-full pl-3 pr-9 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
+              minLength={10}
+              value={existingUid}
+              onChange={(e) => setExistingUid(e.target.value)}
+              placeholder="Ej. aBcDeFgHiJkLmNoP..."
+              className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-              aria-label="Mostrar u ocultar contraseña"
-            >
-              {showPassword ? (
-                <EyeOff className="w-4 h-4" />
-              ) : (
-                <Eye className="w-4 h-4" />
-              )}
-            </button>
           </div>
-        </div>
+        ) : (
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Contraseña Inicial (mín. 6) *
+            </label>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mín. 6 caracteres"
+                className="w-full pl-3 pr-9 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-label="Mostrar u ocultar contraseña"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -151,7 +173,16 @@ export function UsersManagementView({
           </select>
         </div>
 
-        <div className="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
+        <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setLinkByUid((prev) => !prev)}
+            className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+          >
+            {linkByUid
+              ? '← Volver a registro normal con contraseña'
+              : '¿La cuenta ya existe en Firebase Auth? Vincular por UID'}
+          </button>
           <button
             type="submit"
             disabled={submitting}
@@ -159,7 +190,11 @@ export function UsersManagementView({
           >
             <CheckCircle className="w-4 h-4" />
             <span>
-              {submitting ? 'Registrando en Firebase...' : 'Registrar Usuario'}
+              {submitting
+                ? 'Guardando en Firebase...'
+                : linkByUid
+                  ? 'Vincular Usuario por UID'
+                  : 'Registrar Usuario'}
             </span>
           </button>
         </div>
@@ -196,12 +231,22 @@ export function UsersManagementView({
                   {u.roleLabel || ROLE_LABELS[u.role]}
                 </td>
                 <td className="py-3 px-4 text-xs">
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>
-                      {u.uid ? 'Cifrada (Firebase Auth)' : 'Registro heredado'}
+                  {u.uid && (!u.id || u.id === u.uid) ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold"
+                      title={`UID: ${u.uid}`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Vinculado (Firebase Auth)</span>
                     </span>
-                  </span>
+                  ) : (
+                    <span
+                      className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold"
+                      title="El ID del documento en Firestore no coincide con el UID de Firebase Auth"
+                    >
+                      <span>ID sin vincular — re-vincular por UID</span>
+                    </span>
+                  )}
                 </td>
                 <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                   <button

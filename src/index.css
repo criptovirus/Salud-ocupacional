@@ -47,3 +47,166 @@ canvas.sig-pad {
 .custom-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(71, 85, 105, 0.7);
 }
+
+/* Transición radial circular del modo claro/oscuro (Grupos Prioritarios) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.theme-dir-expand::view-transition-old(root) {
+  z-index: 1;
+}
+
+html.theme-dir-expand::view-transition-new(root) {
+  z-index: 9999;
+  animation: themeRevealCircle 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+html.theme-dir-collapse::view-transition-old(root) {
+  z-index: 9999;
+  animation: themeCollapseCircle 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+html.theme-dir-collapse::view-transition-new(root) {
+  z-index: 1;
+}
+
+@keyframes themeRevealCircle {
+  from {
+    clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+  to {
+    clip-path: circle(var(--theme-r, 150vmax) at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+}
+
+@keyframes themeCollapseCircle {
+  from {
+    clip-path: circle(var(--theme-r, 150vmax) at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+  to {
+    clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
+/* Estilos de range slider y burbuja de notas (Pendientes) */
+input[type="range"].pend-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  outline: none;
+}
+
+.dark input[type="range"].pend-range {
+  background: #334155;
+}
+
+input[type="range"].pend-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  cursor: pointer;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].pend-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+@keyframes bubbleFloatPulse {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.03);
+  }
+}
+
+@keyframes alarmRingPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(225, 29, 72, 0);
+  }
+}
+
+.bubble-float-anim {
+  animation: bubbleFloatPulse 3.2s ease-in-out infinite;
+}
+
+.bubble-float-anim:hover {
+  animation-play-state: paused;
+}
+
+.bubble-alarm-ring {
+  animation: alarmRingPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes welcomeOverlayInOut {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes welcomeCardRise {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+.welcome-transition-overlay {
+  animation: welcomeOverlayInOut 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.welcome-transition-card {
+  animation: welcomeCardRise 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

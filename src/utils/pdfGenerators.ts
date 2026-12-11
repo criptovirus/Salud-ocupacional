@@ -1,9 +1,18 @@
 import type jsPDF from 'jspdf';
 import {
+  calculateAgeFromBirthDate,
+  getWorkAreaLabel,
+  MD19_AREAS,
   MONTHS,
+  normalizeBirthDateToISO,
   type CertificateRecord,
+  type Md19Record,
   type MorbidityRecord,
+  type PriorityWorkerRecord,
   type RiskType,
+  type VaccineCatalogItem,
+  type VaccineWorkerRecord,
+  type WorkerProfile,
 } from '../types/sso';
 import {
   computeStatisticalSummary,
@@ -11,6 +20,7 @@ import {
   getNowHHMM,
   getTodayISO,
 } from './morbidityHelpers';
+import { buildVaccineBreakdown } from './vaccineScheme';
 
 async function loadPdfLibs() {
   const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([
@@ -703,3 +713,318 @@ export async function generateMorbidityStatisticalPdf(
 
   doc.save(`Informe_Estadistico_PECS-SSA-MD-19_${fileTag}.pdf`);
 }
+
+export async function generateWorkerClinicalHistoryPdf(
+  worker: WorkerProfile,
+  data: {
+    certificates: CertificateRecord[];
+    morbidityRecords: Md19Record[];
+    immunizationRecord: VaccineWorkerRecord | null;
+    priorityRecord: PriorityWorkerRecord | null;
+    operationalAreas?: string[];
+    vaccineScheme?: VaccineCatalogItem[];
+  }
+): Promise<void> {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const w = doc.internal.pageSize.getWidth();
+  const m = 14;
+
+  const companyLabel = (worker.company || 'PECSAMBIENTE').toUpperCase();
+  const ageVal = calculateAgeFromBirthDate(worker.birthDate) || worker.workerAge || '—';
+  const birthDisplay = formatDateToDDMMYYYY(normalizeBirthDateToISO(worker.birthDate)) || 'Sin registrar';
+  const ingresoDisplay = formatDateToDDMMYYYY(normalizeBirthDateToISO(worker.fechaInicio)) || 'Sin registrar';
+  const areaLabel = getWorkAreaLabel(worker) || 'Sin área asignada';
+  const sexoLabel =
+    worker.sexo === 'F' ? 'Femenino' : worker.sexo === 'M' ? 'Masculino' : 'Sin especificar';
+
+  // Banner Header
+  doc.setFillColor(11, 37, 69);
+  doc.roundedRect(m, 12, w - m * 2, 23, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(255, 255, 255);
+  doc.text('HISTORIA CLÍNICA OCUPACIONAL E HISTORIAL MÉDICO INDIVIDUAL', m + 5, 20.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text(
+    sanitizePdfText(
+      `Empresa: ${companyLabel}   |   Emisión: ${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`
+    ),
+    m + 5,
+    27
+  );
+  doc.text(
+    sanitizePdfText(`Trabajador: ${worker.workerName}   |   C.I.: ${worker.workerId}`),
+    m + 5,
+    31.5
+  );
+
+  // 1. Datos Maestros del Trabajador
+  let currentY = 41;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('1. Datos Personales y Ficha Ocupacional', m, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: { fontSize: 8.2, cellPadding: 2.2 },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 38 },
+      1: { cellWidth: 53 },
+      2: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 38 },
+      3: { cellWidth: 'auto' },
+    },
+    body: [
+      ['Apellidos y Nombres:', sanitizePdfText(worker.workerName), 'Cédula / ID:', worker.workerId],
+      ['Empresa:', sanitizePdfText(companyLabel), 'Área Operativa:', sanitizePdfText(areaLabel)],
+      ['Cargo:', sanitizePdfText(worker.workerRole || '—'), 'Estado Laboral:', worker.estado === 'Retirado' ? `RETIRADO (${worker.fechaRetiro || ''})` : 'ACTIVO'],
+      ['Fecha Nacimiento:', `${birthDisplay} (${ageVal} años)`, 'Sexo:', sexoLabel],
+      ['Tipo de Sangre:', worker.bloodType || 'Sin registrar', 'Fecha de Ingreso:', ingresoDisplay],
+      ['Alergias Conocidas:', sanitizePdfText(worker.allergies || 'Ninguna reportada'), 'Teléfono / Emerg.:', sanitizePdfText(worker.phone || 'Sin registrar')],
+    ],
+  });
+
+  // 2. Certificados de Alto Riesgo
+  currentY = getLastAutoTableY(doc) + 7;
+  if (currentY > 250) {
+    doc.addPage();
+    currentY = 16;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text(`2. Certificados Médicos de Alto Riesgo (${data.certificates.length})`, m, currentY);
+
+  if (data.certificates.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Sin certificados de alto riesgo emitidos.', m, currentY + 5);
+    currentY += 8;
+  } else {
+    autoTable(doc, {
+      startY: currentY + 2.5,
+      margin: { left: m, right: m },
+      theme: 'grid',
+      headStyles: { fillColor: [11, 37, 69], textColor: 255, fontSize: 8 },
+      bodyStyles: { fontSize: 7.8 },
+      head: [['N° Reg.', 'Emisión', 'Vigencia', 'Riesgos Evaluados', 'Actividad', 'Aptitud']],
+      body: data.certificates.map((c) => [
+        c.regNumber || '—',
+        formatDateToDDMMYYYY(c.issueDate) || c.issueDate,
+        formatDateToDDMMYYYY(c.expiryDate) || c.expiryDate,
+        sanitizePdfText((c.risks || []).map((r) => r.toUpperCase()).join(', ')),
+        sanitizePdfText(c.activityToPerform || c.projectArea || '—'),
+        c.aptitude,
+      ]),
+    });
+    currentY = getLastAutoTableY(doc);
+  }
+
+  // 3. Grupos Prioritarios y Evoluciones
+  currentY += 7;
+  if (currentY > 245) {
+    doc.addPage();
+    currentY = 16;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('3. Vigilancia en Grupos Prioritarios', m, currentY);
+
+  if (!data.priorityRecord) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Trabajador no incluido en seguimiento de grupos prioritarios.', m, currentY + 5);
+    currentY += 8;
+  } else {
+    const pr = data.priorityRecord;
+    autoTable(doc, {
+      startY: currentY + 2.5,
+      margin: { left: m, right: m },
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 2 },
+      columnStyles: {
+        0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 42 },
+      },
+      body: [
+        ['Grupos Prioritarios:', sanitizePdfText(pr.grupos.join(', ') || 'Sin asignar')],
+        ['Nivel de Prioridad:', pr.prioridad],
+        ['Signos Base (Peso/Talla/IMC/PA):', sanitizePdfText(`${pr.peso || '—'} kg | ${pr.talla || '—'} cm | IMC ${pr.imc || '—'} | PA ${pr.pa || '—'}`)],
+        ['Antecedentes Personales:', sanitizePdfText(pr.antPersonales || 'Ninguno registrado')],
+        ['Antecedentes Familiares:', sanitizePdfText(pr.antFamiliares || 'Ninguno registrado')],
+        ['Medicación Habitual:', sanitizePdfText(pr.medicacion || worker.workerMedications || 'Ninguna')],
+        ['Próxima Cita Médica:', sanitizePdfText(pr.proximaCita ? `${formatDateToDDMMYYYY(pr.proximaCita)}${pr.proximaCitaNota ? ' — ' + pr.proximaCitaNota : ''}` : 'Sin cita programada')],
+      ],
+    });
+    currentY = getLastAutoTableY(doc);
+
+    if (pr.evoluciones.length > 0) {
+      currentY += 5;
+      if (currentY > 245) {
+        doc.addPage();
+        currentY = 16;
+      }
+      autoTable(doc, {
+        startY: currentY,
+        margin: { left: m, right: m },
+        theme: 'grid',
+        headStyles: { fillColor: [180, 83, 9], textColor: 255, fontSize: 7.8 },
+        bodyStyles: { fontSize: 7.5 },
+        head: [['Fecha', 'Motivo', 'Diagnósticos', 'Tratamiento', 'Reposo', 'Próx. Cita']],
+        body: [...pr.evoluciones]
+          .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
+          .map((ev) => [
+            formatDateToDDMMYYYY(ev.fecha) || ev.fecha,
+            sanitizePdfText(ev.motivo || '—'),
+            sanitizePdfText(
+              (ev.diagnosticos && ev.diagnosticos.length > 0
+                ? ev.diagnosticos.join(' | ')
+                : ev.diagnostico) || '—'
+            ),
+            sanitizePdfText(ev.tratamiento || '—'),
+            `${ev.diasIncapacidad || 0}d`,
+            ev.proximaCita ? formatDateToDDMMYYYY(ev.proximaCita) : '—',
+          ]),
+      });
+      currentY = getLastAutoTableY(doc);
+    }
+  }
+
+  // 4. Esquema de Inmunizaciones
+  currentY += 7;
+  if (currentY > 245) {
+    doc.addPage();
+    currentY = 16;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('4. Registro de Inmunizaciones (Vacunación Ocupacional)', m, currentY);
+
+  if (!data.immunizationRecord) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Sin ficha de vacunación registrada.', m, currentY + 5);
+    currentY += 8;
+  } else {
+    const imm = data.immunizationRecord;
+    const breakdown = buildVaccineBreakdown(imm, data.vaccineScheme);
+    autoTable(doc, {
+      startY: currentY + 2.5,
+      margin: { left: m, right: m },
+      theme: 'grid',
+      headStyles: { fillColor: [15, 118, 110], textColor: 255, fontSize: 7.8 },
+      bodyStyles: { fontSize: 7.3 },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 34 },
+        1: { cellWidth: 32 },
+      },
+      head: [['Vacuna', 'Resumen', 'Dosis Aplicadas / Programadas', 'Dosis Faltantes']],
+      body: [
+        ...breakdown.map((vac) => {
+          const registeredText = vac.slots
+            .filter((s) => s.status !== 'missing')
+            .map((s) =>
+              s.status === 'scheduled'
+                ? `${s.label}: Prog. ${s.displayDate}`
+                : `${s.label}: ${s.displayDate}`
+            )
+            .join(' | ');
+          const missingText = vac.slots
+            .filter((s) => s.status === 'missing')
+            .map((s) => s.label)
+            .join(' | ');
+          const summaryParts: string[] = [];
+          summaryParts.push(`${vac.appliedCount} aplic.`);
+          if (vac.scheduledCount > 0) summaryParts.push(`${vac.scheduledCount} prog.`);
+          summaryParts.push(
+            vac.missingCount > 0 ? `${vac.missingCount} falta(n)` : 'Completo'
+          );
+          return [
+            sanitizePdfText(vac.name),
+            sanitizePdfText(summaryParts.join(' · ')),
+            sanitizePdfText(registeredText || 'Sin dosis registradas'),
+            sanitizePdfText(missingText || 'Ninguna (Esquema completo)'),
+          ];
+        }),
+        [
+          'Estado Documental',
+          sanitizePdfText(imm.estadoDoc || '—'),
+          '',
+          '',
+        ],
+      ],
+    });
+    currentY = getLastAutoTableY(doc);
+  }
+
+  // 5. Atenciones Médicas MD-19
+  currentY += 7;
+  if (currentY > 245) {
+    doc.addPage();
+    currentY = 16;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text(`5. Historial de Atenciones Médicas MD-19 (${data.morbidityRecords.length})`, m, currentY);
+
+  if (data.morbidityRecords.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Sin atenciones médicas registradas en Morbilidad MD-19.', m, currentY + 5);
+  } else {
+    const areas = data.operationalAreas && data.operationalAreas.length > 0 ? data.operationalAreas : [...MD19_AREAS];
+    const sortedMorb = [...data.morbidityRecords].sort((a, b) =>
+      `${b.fecha || ''}${b.hora || ''}`.localeCompare(`${a.fecha || ''}${a.hora || ''}`)
+    );
+    autoTable(doc, {
+      startY: currentY + 2.5,
+      margin: { left: m, right: m },
+      theme: 'grid',
+      headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 7.8 },
+      bodyStyles: { fontSize: 7.4 },
+      head: [['Fecha', 'Mes', 'Área', 'Diagnóstico CIE-10', 'Reposo', 'Medicación']],
+      body: sortedMorb.map((r) => {
+        const areaStr = r.area || areas[r.areaIdx] || MD19_AREAS[r.areaIdx] || '—';
+        const reposo = (r.enf?.[2] || 0) + (r.acc?.[2] || 0);
+        return [
+          formatDateToDDMMYYYY(r.fecha) || r.fecha || '—',
+          r.mes || '—',
+          sanitizePdfText(areaStr),
+          sanitizePdfText(r.dx || '—'),
+          reposo > 0 ? `${reposo}d` : '0d',
+          sanitizePdfText(r.med || '—'),
+        ];
+      }),
+    });
+  }
+
+  const pageCount = doc.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      sanitizePdfText(
+        `${companyLabel} · Historia Clínica Individual: ${worker.workerName} (${worker.workerId}) · Página ${i} de ${pageCount}`
+      ),
+      m,
+      290
+    );
+  }
+
+  const safeFile = worker.workerName.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '');
+  doc.save(`Historia_Clinica_${safeFile}_${worker.workerId}.pdf`);
+}
+

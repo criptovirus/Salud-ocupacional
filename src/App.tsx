@@ -1,11 +1,24 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   Activity,
+  Building2,
   Check,
+  ClipboardList,
   Cloud,
   FilePlus2,
+  HeartPulse,
   KeyRound,
   LayoutDashboard,
+  ListTodo,
   LogOut,
   Menu,
   Moon,
@@ -18,40 +31,81 @@ import {
   Stethoscope,
   Sun,
   Syringe,
-  Table2,
   Users,
   X,
 } from 'lucide-react';
 import {
   BASE_PROTOCOLS,
   findWorkAreaByLabel,
+  normalizeCedulaInput,
   PRIMARY_OWNER_EMAIL,
   ROLE_LABELS,
   type AppTab,
   type CertificateRecord,
+  type CompanyAreasItem,
   type Md19Record,
+  type OpenWorkerTarget,
+  type PendQuickNote,
+  type PendSection,
+  type PriorityWorkerRecord,
   type ProtocolTemplates,
   type ToastItem,
   type UserAccount,
   type UserRole,
+  type VaccineCatalogItem,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from './types/sso';
 import {
+  buildAreasCloudOp,
   buildImmunizationsCloudBatchOps,
   buildMorbidityCloudBatchOps,
+  buildPendNotesCloudOp,
+  buildPendSectionsCloudOp,
+  buildPriorityGroupsCloudBatchOps,
+  CLEANUP_NON_DIR_CLOUD_DOC_ID,
+  COMPANIES_STORAGE_KEY,
+  flattenCompanyAreas,
   IMM_STORAGE_KEY,
+  loadInitialCompanyAreas,
   loadInitialImmunizationWorkers,
   loadInitialMorbidityRecords,
+  loadInitialPendNotes,
+  loadInitialPendSections,
+  loadInitialPriorityDiagnosisCatalog,
+  loadInitialPriorityGroupsCatalog,
+  loadInitialPriorityWorkers,
+  loadInitialVaccineScheme,
   MORB_STORAGE_KEY,
+  normalizeCompanyAreasList,
+  normalizeCompanyName,
   normalizeMd19Record,
+  normalizePendQuickNote,
+  normalizePendSection,
+  normalizePriorityWorker,
   normalizeVaccineWorker,
+  parseAreasFromCloudDocs,
   parseImmunizationsFromCloudDocs,
   parseMorbidityFromCloudDocs,
+  parsePendFromCloudDocs,
+  parsePriorityGroupsFromCloudDocs,
+  PEND_NOTES_STORAGE_KEY,
+  PEND_STORAGE_KEY,
+  PRIORITY_DIAGNOSIS_CATALOG_KEY,
+  PRIORITY_GROUPS_CATALOG_KEY,
+  PRIORITY_STORAGE_KEY,
+  saveCompanyAreasToLocal,
   saveImmunizationsToLocal,
   saveMorbidityToLocal,
+  savePendNotesToLocal,
+  savePendSectionsToLocal,
+  savePriorityDiagnosisCatalogToLocal,
+  savePriorityGroupsCatalogToLocal,
+  savePriorityWorkersToLocal,
+  saveVaccineSchemeToLocal,
   type MorbidityCloudDoc,
 } from './utils/clinicalCloudSync';
+import { buildClinicalReminders } from './utils/clinicalReminders';
 import { LoginScreen } from './components/LoginScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
@@ -84,9 +138,29 @@ const ImmunizationsView = lazy(() =>
     default: m.ImmunizationsView,
   }))
 );
+const PriorityGroupsView = lazy(() =>
+  import('./components/PriorityGroupsView').then((m) => ({
+    default: m.PriorityGroupsView,
+  }))
+);
+const PendingTasksView = lazy(() =>
+  import('./components/PendingTasksView').then((m) => ({
+    default: m.PendingTasksView,
+  }))
+);
 const WorkersDirectoryView = lazy(() =>
   import('./components/WorkersDirectoryView').then((m) => ({
     default: m.WorkersDirectoryView,
+  }))
+);
+const ClinicalHistoryView = lazy(() =>
+  import('./components/ClinicalHistoryView').then((m) => ({
+    default: m.ClinicalHistoryView,
+  }))
+);
+const OperationalAreasView = lazy(() =>
+  import('./components/OperationalAreasView').then((m) => ({
+    default: m.OperationalAreasView,
   }))
 );
 const UsersManagementView = lazy(() =>
@@ -137,7 +211,11 @@ const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   'certificate-form': 'Certificados Alto Riesgo',
   morbidity: 'Morbilidad MD-19',
   immunizations: 'Inmunizaciones',
+  'priority-groups': 'Grupos Prioritarios',
+  'pending-tasks': 'Pendientes',
   workers: 'Directorio Trabajadores',
+  'clinical-history': 'Historia Clínica',
+  'operational-areas': 'Empresas y Áreas',
   records: 'Base de Datos y Excel',
   users: 'Gestión de Usuarios',
 };
@@ -167,7 +245,7 @@ function safeWriteJson(key: string, value: unknown): void {
 }
 
 export default function App() {
-  // Theme
+  // Theme (Light mode from Grupos Prioritarios as base + radial ViewTransition)
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.THEME) === 'dark';
@@ -175,6 +253,8 @@ export default function App() {
       return false;
     }
   });
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const welcomedSessionUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -186,6 +266,91 @@ export default function App() {
       // ignore
     }
   }, [isDark]);
+
+  const toggleTheme = useCallback(
+    (event?: ReactMouseEvent<HTMLButtonElement>) => {
+      const nextDark = !isDark;
+      const root = document.documentElement;
+      const docWithTransition = document as Document & {
+        startViewTransition?: (cb: () => void) => {
+          finished: Promise<void>;
+        };
+      };
+
+      let x = window.innerWidth / 2;
+      let y = 32;
+      const triggerEl = event?.currentTarget || themeBtnRef.current;
+      if (triggerEl) {
+        const rect = triggerEl.getBoundingClientRect();
+        x = rect.left + rect.width / 2;
+        y = rect.top + rect.height / 2;
+      }
+      const maxRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      root.style.setProperty('--theme-x', `${x}px`);
+      root.style.setProperty('--theme-y', `${y}px`);
+      root.style.setProperty('--theme-r', `${maxRadius}px`);
+
+      const prefersReducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const applyNow = () => {
+        if (nextDark) root.classList.add('dark');
+        else root.classList.remove('dark');
+        setIsDark(nextDark);
+      };
+
+      if (
+        !prefersReducedMotion &&
+        typeof docWithTransition.startViewTransition === 'function'
+      ) {
+        const dirClass = nextDark ? 'theme-dir-expand' : 'theme-dir-collapse';
+        root.classList.remove('theme-dir-expand', 'theme-dir-collapse');
+        root.classList.add(dirClass);
+
+        const transition = docWithTransition.startViewTransition(() => {
+          applyNow();
+        });
+        transition.finished.finally(() => {
+          root.classList.remove('theme-dir-expand', 'theme-dir-collapse');
+        });
+        return;
+      }
+
+      if (!prefersReducedMotion) {
+        const overlay = document.createElement('div');
+        overlay.style.cssText = [
+          'position:fixed',
+          'inset:0',
+          'z-index:99998',
+          'pointer-events:none',
+          `background:${nextDark ? '#060913' : '#f1f5f9'}`,
+          `clip-path:circle(0px at ${x}px ${y}px)`,
+          'transition:clip-path 0.8s cubic-bezier(0.22, 1, 0.36, 1)',
+        ].join(';');
+        document.body.appendChild(overlay);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            overlay.style.clipPath = `circle(${maxRadius}px at ${x}px ${y}px)`;
+          });
+        });
+        window.setTimeout(() => {
+          applyNow();
+          overlay.style.transition = 'opacity 0.28s ease';
+          overlay.style.opacity = '0';
+          window.setTimeout(() => overlay.remove(), 300);
+        }, 420);
+        return;
+      }
+
+      applyNow();
+    },
+    [isDark]
+  );
 
   // Toast notifications
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -231,7 +396,13 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authInfo, setAuthInfo] = useState<string | null>(null);
+  const [welcomeBanner, setWelcomeBanner] = useState<{
+    name: string;
+    roleLabel: string;
+  } | null>(null);
   const pendingBootstrapNameRef = useRef<string>('');
+  const lastActivityRef = useRef<number>(Date.now());
 
   // Domain Data States
   const [records, setRecords] = useState<CertificateRecord[]>(() =>
@@ -246,18 +417,67 @@ export default function App() {
   const [immunizationWorkers, setImmunizationWorkers] = useState<VaccineWorkerRecord[]>(() =>
     loadInitialImmunizationWorkers()
   );
+  const [vaccineScheme, setVaccineScheme] = useState<VaccineCatalogItem[]>(() =>
+    loadInitialVaccineScheme()
+  );
+  const [priorityWorkers, setPriorityWorkers] = useState<PriorityWorkerRecord[]>(() =>
+    loadInitialPriorityWorkers()
+  );
+  const [priorityGroupsCatalog, setPriorityGroupsCatalog] = useState<string[]>(() =>
+    loadInitialPriorityGroupsCatalog()
+  );
+  const [diagnosisCatalog, setDiagnosisCatalog] = useState<string[]>(() =>
+    loadInitialPriorityDiagnosisCatalog()
+  );
+  const [pendSections, setPendSections] = useState<PendSection[]>(() =>
+    loadInitialPendSections()
+  );
+  const [pendQuickNotes, setPendQuickNotes] = useState<PendQuickNote[]>(() =>
+    loadInitialPendNotes()
+  );
+  const [companyAreas, setCompanyAreas] = useState<CompanyAreasItem[]>(() =>
+    loadInitialCompanyAreas()
+  );
+  const operationalAreas = useMemo(
+    () => flattenCompanyAreas(companyAreas),
+    [companyAreas]
+  );
 
+  const recordsRef = useRef<CertificateRecord[]>(records);
   const workersRef = useRef<WorkerProfile[]>(workers);
   const morbidityRef = useRef<Md19Record[]>(morbidityRecords);
   const immunizationRef = useRef<VaccineWorkerRecord[]>(immunizationWorkers);
+  const vaccineSchemeRef = useRef<VaccineCatalogItem[]>(vaccineScheme);
+  const priorityWorkersRef = useRef<PriorityWorkerRecord[]>(priorityWorkers);
+  const priorityGroupsCatalogRef = useRef<string[]>(priorityGroupsCatalog);
+  const diagnosisCatalogRef = useRef<string[]>(diagnosisCatalog);
+  const pendSectionsRef = useRef<PendSection[]>(pendSections);
+  const pendNotesRef = useRef<PendQuickNote[]>(pendQuickNotes);
+  const companyAreasRef = useRef<CompanyAreasItem[]>(companyAreas);
+  const operationalAreasRef = useRef<string[]>(operationalAreas);
   const immChunkCountRef = useRef<number>(0);
+  const pgChunkCountRef = useRef<number>(0);
   const morbMigratedRef = useRef<boolean>(false);
   const immMigratedRef = useRef<boolean>(false);
+  const pgMigratedRef = useRef<boolean>(false);
+  const pendDataMigratedRef = useRef<boolean>(false);
+  const pendNotesMigratedRef = useRef<boolean>(false);
+  const areasMigratedRef = useRef<boolean>(false);
+  const cleanupNonDirRanRef = useRef<boolean>(false);
   const workersCloudSeenRef = useRef<boolean>(false);
 
+  recordsRef.current = records;
   workersRef.current = workers;
   morbidityRef.current = morbidityRecords;
   immunizationRef.current = immunizationWorkers;
+  vaccineSchemeRef.current = vaccineScheme;
+  priorityWorkersRef.current = priorityWorkers;
+  priorityGroupsCatalogRef.current = priorityGroupsCatalog;
+  diagnosisCatalogRef.current = diagnosisCatalog;
+  pendSectionsRef.current = pendSections;
+  pendNotesRef.current = pendQuickNotes;
+  companyAreasRef.current = companyAreas;
+  operationalAreasRef.current = operationalAreas;
   const [protocolTemplates, setProtocolTemplates] = useState<ProtocolTemplates>(
     () => {
       const saved = safeReadJson<Partial<ProtocolTemplates>>(
@@ -305,7 +525,15 @@ export default function App() {
         saved['certificate-form'] || DEFAULT_NAV_LABELS['certificate-form'],
       morbidity: saved.morbidity || DEFAULT_NAV_LABELS.morbidity,
       immunizations: saved.immunizations || DEFAULT_NAV_LABELS.immunizations,
+      'priority-groups':
+        saved['priority-groups'] || DEFAULT_NAV_LABELS['priority-groups'],
+      'pending-tasks':
+        saved['pending-tasks'] || DEFAULT_NAV_LABELS['pending-tasks'],
       workers: saved.workers || DEFAULT_NAV_LABELS.workers,
+      'clinical-history':
+        saved['clinical-history'] || DEFAULT_NAV_LABELS['clinical-history'],
+      'operational-areas':
+        saved['operational-areas'] || DEFAULT_NAV_LABELS['operational-areas'],
       records: saved.records || DEFAULT_NAV_LABELS.records,
       users: saved.users || DEFAULT_NAV_LABELS.users,
     };
@@ -315,7 +543,12 @@ export default function App() {
     useState<Record<AppTab, string>>(navLabels);
   const [editingCert, setEditingCert] = useState<CertificateRecord | null>(null);
   const [prefillWorker, setPrefillWorker] = useState<WorkerProfile | null>(null);
+  const [selectedHistoryWorkerId, setSelectedHistoryWorkerId] = useState<string | null>(
+    null
+  );
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
+  const [openWorkerTarget, setOpenWorkerTarget] =
+    useState<OpenWorkerTarget | null>(null);
   const [editingUserModal, setEditingUserModal] = useState<UserAccount | null>(
     null
   );
@@ -372,6 +605,36 @@ export default function App() {
           if (Array.isArray(parsed)) {
             setImmunizationWorkers(parsed.map((item, idx) => normalizeVaccineWorker(item, idx)));
           }
+        } else if (ev.key === PRIORITY_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setPriorityWorkers(parsed.map((item, idx) => normalizePriorityWorker(item, idx)));
+          }
+        } else if (ev.key === PRIORITY_GROUPS_CATALOG_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setPriorityGroupsCatalog(parsed.map((g) => String(g).trim()).filter(Boolean));
+          }
+        } else if (ev.key === PRIORITY_DIAGNOSIS_CATALOG_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setDiagnosisCatalog(parsed.map((d) => String(d).trim()).filter(Boolean));
+          }
+        } else if (ev.key === PEND_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setPendSections(parsed.map((item, idx) => normalizePendSection(item, idx)));
+          }
+        } else if (ev.key === PEND_NOTES_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setPendQuickNotes(parsed.map((item, idx) => normalizePendQuickNote(item, idx)));
+          }
+        } else if (ev.key === COMPANIES_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setCompanyAreas(normalizeCompanyAreasList(parsed));
+          }
         } else if (ev.key === STORAGE_KEYS.WORKERS) {
           const parsed = JSON.parse(ev.newValue);
           if (Array.isArray(parsed)) setWorkers(parsed);
@@ -401,6 +664,7 @@ export default function App() {
           if (cancelled) return;
 
           if (!fbUser) {
+            welcomedSessionUidRef.current = null;
             setCurrentUser(null);
             setUsers([]);
             setCloudStatus({ online: false, label: 'Sesión requerida' });
@@ -415,6 +679,15 @@ export default function App() {
           );
 
           if (cancelled) return;
+
+          if (profileRes.error) {
+            setAuthError(
+              `No se pudo verificar el perfil en Firestore (${profileRes.error}). Verifica tu conexión o las reglas de seguridad.`
+            );
+            await fb.logoutFirebase();
+            setAuthReady(true);
+            return;
+          }
 
           if (profileRes.exists && profileRes.data) {
             const profile = profileRes.data;
@@ -483,7 +756,6 @@ export default function App() {
                 );
               }
               setCurrentUser(adminProfile);
-              notify(`Bienvenido, ${adminProfile.fullName}`, 'success');
               setAuthReady(true);
               return;
             }
@@ -491,7 +763,7 @@ export default function App() {
 
           pendingBootstrapNameRef.current = '';
           setAuthError(
-            `La cuenta ${fbUser.email || ''} no está registrada en el sistema. Solicita al Administrador que te dé acceso.`
+            `La cuenta ${fbUser.email || ''} inició sesión en Firebase, pero no está vinculada en Firestore (UID: ${fbUser.uid}). Solicita al Administrador registrarla o vincular este UID en Gestión de Usuarios.`
           );
           await fb.logoutFirebase();
           setAuthReady(true);
@@ -509,7 +781,80 @@ export default function App() {
       window.clearTimeout(timer);
       if (unsubAuth) unsubAuth();
     };
-  }, [notify]);
+  }, []);
+
+  // Saludo con transición animada en cada inicio de sesión (Bienvenido sin "(a)")
+  useEffect(() => {
+    if (!currentUser) return;
+    if (welcomedSessionUidRef.current === currentUser.uid) return;
+    welcomedSessionUidRef.current = currentUser.uid;
+    setAuthInfo(null);
+    setWelcomeBanner({
+      name: currentUser.fullName,
+      roleLabel: currentUser.roleLabel,
+    });
+    const timer = window.setTimeout(() => {
+      setWelcomeBanner(null);
+    }, 2400);
+    return () => window.clearTimeout(timer);
+  }, [currentUser]);
+
+  // Cierre de sesión automático tras 15 minutos sin actividad
+  useEffect(() => {
+    if (!currentUser) return;
+    const INACTIVITY_LIMIT_MS = 15 * 60 * 1000;
+    lastActivityRef.current = Date.now();
+    let loggedOut = false;
+
+    const triggerInactivityLogout = async () => {
+      if (loggedOut) return;
+      loggedOut = true;
+      welcomedSessionUidRef.current = null;
+      setWelcomeBanner(null);
+      try {
+        const fb = await import('./services/firebase');
+        await fb.logoutFirebase();
+      } catch {
+        // ignore
+      }
+      setCurrentUser(null);
+      setUsers([]);
+      setActiveTab('dashboard');
+      setAuthInfo(
+        'Tu sesión se cerró automáticamente por inactividad (más de 15 minutos sin actividad).'
+      );
+    };
+
+    const markActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+
+    const checkInactivity = () => {
+      if (Date.now() - lastActivityRef.current >= INACTIVITY_LIMIT_MS) {
+        void triggerInactivityLogout();
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+      'click',
+    ];
+    events.forEach((evt) =>
+      window.addEventListener(evt, markActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', checkInactivity);
+    const intervalId = window.setInterval(checkInactivity, 30000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, markActivity));
+      document.removeEventListener('visibilitychange', checkInactivity);
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser]);
 
   // Real-time Firebase Firestore subscriptions (only when authenticated)
   useEffect(() => {
@@ -562,41 +907,182 @@ export default function App() {
               const userEmail = currentUser.email || currentUser.uid;
               const isEditor = currentUser.role !== 'supervisor';
 
+              const areasParsed = parseAreasFromCloudDocs(cloudDocs);
+              if (areasParsed.initialized) {
+                areasMigratedRef.current = true;
+                setCompanyAreas(areasParsed.companies);
+                saveCompanyAreasToLocal(areasParsed.companies);
+              } else if (isEditor && !areasMigratedRef.current) {
+                areasMigratedRef.current = true;
+                void fb.commitCloudBatch([
+                  buildAreasCloudOp(companyAreasRef.current, userEmail),
+                ]);
+              }
+
+              const cleanupDoc = cloudDocs.find(
+                (d) => d.id === CLEANUP_NON_DIR_CLOUD_DOC_ID
+              );
               const morbParsed = parseMorbidityFromCloudDocs(cloudDocs);
-              if (morbParsed.initialized) {
-                morbMigratedRef.current = true;
-                setMorbidityRecords(morbParsed.records);
-                saveMorbidityToLocal(morbParsed.records);
-              } else if (isEditor && !morbMigratedRef.current) {
-                morbMigratedRef.current = true;
-                const ops = buildMorbidityCloudBatchOps(
-                  [],
-                  morbidityRef.current,
-                  userEmail,
-                  true
-                );
-                if (ops.length > 0) {
-                  void fb.commitCloudBatch(ops);
+              const immParsed = parseImmunizationsFromCloudDocs(cloudDocs);
+              const pgParsed = parsePriorityGroupsFromCloudDocs(cloudDocs);
+
+              if (!cleanupDoc) {
+                if (isEditor && !cleanupNonDirRanRef.current) {
+                  cleanupNonDirRanRef.current = true;
+                  morbMigratedRef.current = true;
+                  immMigratedRef.current = true;
+                  pgMigratedRef.current = true;
+
+                  const morbResetOps = buildMorbidityCloudBatchOps(
+                    morbParsed.records,
+                    [],
+                    userEmail,
+                    true
+                  );
+                  const immReset = buildImmunizationsCloudBatchOps(
+                    [],
+                    Math.max(immParsed.chunkCount, immChunkCountRef.current),
+                    userEmail,
+                    immParsed.vaccineScheme || vaccineSchemeRef.current
+                  );
+                  immChunkCountRef.current = immReset.newChunkCount;
+                  const pgReset = buildPriorityGroupsCloudBatchOps(
+                    [],
+                    Math.max(pgParsed.chunkCount, pgChunkCountRef.current),
+                    userEmail,
+                    pgParsed.priorityGroups || priorityGroupsCatalogRef.current,
+                    pgParsed.diagnosisCatalog || diagnosisCatalogRef.current
+                  );
+                  pgChunkCountRef.current = pgReset.newChunkCount;
+
+                  const cleanupOps = [
+                    ...morbResetOps,
+                    ...immReset.ops,
+                    ...pgReset.ops,
+                    {
+                      type: 'set' as const,
+                      colName: COLLECTIONS.MORBIDITY,
+                      docId: CLEANUP_NON_DIR_CLOUD_DOC_ID,
+                      data: {
+                        initialized: true,
+                        appliedAt: new Date().toISOString(),
+                        appliedBy: userEmail,
+                      },
+                    },
+                  ];
+                  void fb.commitCloudBatch(cleanupOps);
+                }
+                setMorbidityRecords([]);
+                saveMorbidityToLocal([]);
+                setImmunizationWorkers([]);
+                saveImmunizationsToLocal([]);
+                if (immParsed.vaccineScheme && immParsed.vaccineScheme.length > 0) {
+                  setVaccineScheme(immParsed.vaccineScheme);
+                  saveVaccineSchemeToLocal(immParsed.vaccineScheme);
+                }
+                setPriorityWorkers([]);
+                savePriorityWorkersToLocal([]);
+                if (pgParsed.priorityGroups && pgParsed.priorityGroups.length > 0) {
+                  setPriorityGroupsCatalog(pgParsed.priorityGroups);
+                  savePriorityGroupsCatalogToLocal(pgParsed.priorityGroups);
+                }
+                if (pgParsed.diagnosisCatalog && pgParsed.diagnosisCatalog.length > 0) {
+                  setDiagnosisCatalog(pgParsed.diagnosisCatalog);
+                  savePriorityDiagnosisCatalogToLocal(pgParsed.diagnosisCatalog);
+                }
+              } else {
+                if (morbParsed.initialized) {
+                  morbMigratedRef.current = true;
+                  setMorbidityRecords(morbParsed.records);
+                  saveMorbidityToLocal(morbParsed.records);
+                } else if (isEditor && !morbMigratedRef.current) {
+                  morbMigratedRef.current = true;
+                  const ops = buildMorbidityCloudBatchOps(
+                    [],
+                    morbidityRef.current,
+                    userEmail,
+                    true
+                  );
+                  if (ops.length > 0) {
+                    void fb.commitCloudBatch(ops);
+                  }
+                }
+
+                if (immParsed.initialized) {
+                  immMigratedRef.current = true;
+                  immChunkCountRef.current = immParsed.chunkCount;
+                  setImmunizationWorkers(immParsed.workers);
+                  saveImmunizationsToLocal(immParsed.workers);
+                  if (immParsed.vaccineScheme && immParsed.vaccineScheme.length > 0) {
+                    setVaccineScheme(immParsed.vaccineScheme);
+                    saveVaccineSchemeToLocal(immParsed.vaccineScheme);
+                  }
+                } else if (isEditor && !immMigratedRef.current) {
+                  immMigratedRef.current = true;
+                  const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
+                    immunizationRef.current,
+                    0,
+                    userEmail,
+                    vaccineSchemeRef.current
+                  );
+                  immChunkCountRef.current = newChunkCount;
+                  if (ops.length > 0) {
+                    void fb.commitCloudBatch(ops);
+                  }
+                }
+
+                if (pgParsed.initialized) {
+                  pgMigratedRef.current = true;
+                  pgChunkCountRef.current = pgParsed.chunkCount;
+                  setPriorityWorkers(pgParsed.workers);
+                  savePriorityWorkersToLocal(pgParsed.workers);
+                  if (pgParsed.priorityGroups && pgParsed.priorityGroups.length > 0) {
+                    setPriorityGroupsCatalog(pgParsed.priorityGroups);
+                    savePriorityGroupsCatalogToLocal(pgParsed.priorityGroups);
+                  }
+                  if (pgParsed.diagnosisCatalog && pgParsed.diagnosisCatalog.length > 0) {
+                    setDiagnosisCatalog(pgParsed.diagnosisCatalog);
+                    savePriorityDiagnosisCatalogToLocal(pgParsed.diagnosisCatalog);
+                  }
+                } else if (isEditor && !pgMigratedRef.current) {
+                  pgMigratedRef.current = true;
+                  if (priorityWorkersRef.current.length > 0) {
+                    const { ops, newChunkCount } = buildPriorityGroupsCloudBatchOps(
+                      priorityWorkersRef.current,
+                      0,
+                      userEmail,
+                      priorityGroupsCatalogRef.current,
+                      diagnosisCatalogRef.current
+                    );
+                    pgChunkCountRef.current = newChunkCount;
+                    if (ops.length > 0) {
+                      void fb.commitCloudBatch(ops);
+                    }
+                  }
                 }
               }
 
-              const immParsed = parseImmunizationsFromCloudDocs(cloudDocs);
-              if (immParsed.initialized) {
-                immMigratedRef.current = true;
-                immChunkCountRef.current = immParsed.chunkCount;
-                setImmunizationWorkers(immParsed.workers);
-                saveImmunizationsToLocal(immParsed.workers);
-              } else if (isEditor && !immMigratedRef.current) {
-                immMigratedRef.current = true;
-                const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
-                  immunizationRef.current,
-                  0,
-                  userEmail
-                );
-                immChunkCountRef.current = newChunkCount;
-                if (ops.length > 0) {
-                  void fb.commitCloudBatch(ops);
-                }
+              const pendParsed = parsePendFromCloudDocs(cloudDocs);
+              if (pendParsed.sectionsInitialized) {
+                pendDataMigratedRef.current = true;
+                setPendSections(pendParsed.sections);
+                savePendSectionsToLocal(pendParsed.sections);
+              } else if (isEditor && !pendDataMigratedRef.current) {
+                pendDataMigratedRef.current = true;
+                void fb.commitCloudBatch([
+                  buildPendSectionsCloudOp(pendSectionsRef.current, userEmail),
+                ]);
+              }
+
+              if (pendParsed.notesInitialized) {
+                pendNotesMigratedRef.current = true;
+                setPendQuickNotes(pendParsed.notes);
+                savePendNotesToLocal(pendParsed.notes);
+              } else if (isEditor && !pendNotesMigratedRef.current) {
+                pendNotesMigratedRef.current = true;
+                void fb.commitCloudBatch([
+                  buildPendNotesCloudOp(pendNotesRef.current, userEmail),
+                ]);
               }
             }
           ),
@@ -629,7 +1115,15 @@ export default function App() {
                   cloudLabels['certificate-form'] || prev['certificate-form'],
                 morbidity: cloudLabels.morbidity || prev.morbidity,
                 immunizations: cloudLabels.immunizations || prev.immunizations,
+                'priority-groups':
+                  cloudLabels['priority-groups'] || prev['priority-groups'],
+                'pending-tasks':
+                  cloudLabels['pending-tasks'] || prev['pending-tasks'],
                 workers: cloudLabels.workers || prev.workers,
+                'clinical-history':
+                  cloudLabels['clinical-history'] || prev['clinical-history'],
+                'operational-areas':
+                  cloudLabels['operational-areas'] || prev['operational-areas'],
                 records: cloudLabels.records || prev.records,
                 users: cloudLabels.users || prev.users,
               }));
@@ -682,6 +1176,7 @@ export default function App() {
     password: string
   ): Promise<string | null> => {
     setAuthError(null);
+    setAuthInfo(null);
     const fb = await import('./services/firebase');
     const res = await fb.signInWithEmail(email, password);
     return res.error || null;
@@ -693,6 +1188,7 @@ export default function App() {
     password: string
   ): Promise<string | null> => {
     setAuthError(null);
+    setAuthInfo(null);
     pendingBootstrapNameRef.current = fullName.trim();
     const fb = await import('./services/firebase');
     const res = await fb.registerAuthAccount(email, password);
@@ -705,6 +1201,7 @@ export default function App() {
 
   const handleSignInGoogle = async (): Promise<string | null> => {
     setAuthError(null);
+    setAuthInfo(null);
     const fb = await import('./services/firebase');
     const res = await fb.signInWithGoogle();
     return res.error || null;
@@ -716,6 +1213,9 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    welcomedSessionUidRef.current = null;
+    setWelcomeBanner(null);
+    setAuthInfo(null);
     const fb = await import('./services/firebase');
     await fb.logoutFirebase();
     setCurrentUser(null);
@@ -805,30 +1305,43 @@ export default function App() {
     email: string;
     password: string;
     role: UserRole;
+    existingUid?: string;
   }): Promise<boolean> => {
     if (currentUser?.role !== 'admin') return false;
     const cleanEmail = payload.email.trim().toLowerCase();
-    if (users.some((u) => (u.email || '').toLowerCase() === cleanEmail)) {
-      notify('Ya existe un usuario registrado con ese correo.', 'error');
-      return false;
-    }
+    const manualUid = (payload.existingUid || '').trim();
 
     const fb = await import('./services/firebase');
-    const authRes = await fb.createUserAccountAsAdmin(
-      cleanEmail,
-      payload.password
-    );
-    if (!authRes.uid) {
-      notify(
-        authRes.error || 'No se pudo crear la cuenta en Firebase Auth.',
-        'error'
+    let targetUid = manualUid;
+    let linkedExisting = Boolean(manualUid);
+
+    if (!targetUid) {
+      const authRes = await fb.createUserAccountAsAdmin(
+        cleanEmail,
+        payload.password
       );
+      if (!authRes.uid) {
+        notify(
+          authRes.error || 'No se pudo crear la cuenta en Firebase Auth.',
+          'error'
+        );
+        return false;
+      }
+      targetUid = authRes.uid;
+      linkedExisting = Boolean(authRes.linkedExisting);
+    }
+
+    const existingSameEmail = users.find(
+      (u) => (u.email || '').toLowerCase() === cleanEmail
+    );
+    if (existingSameEmail && (existingSameEmail.id || existingSameEmail.uid) === targetUid) {
+      notify('Ese usuario ya está registrado y vinculado correctamente en Firestore.', 'error');
       return false;
     }
 
     const now = new Date().toISOString();
     const newUser: UserAccount = {
-      uid: authRes.uid,
+      uid: targetUid,
       email: cleanEmail,
       username: (cleanEmail.split('@')[0] || 'usuario').slice(0, 40),
       fullName: payload.fullName.trim(),
@@ -836,26 +1349,42 @@ export default function App() {
       roleLabel: ROLE_LABELS[payload.role] || 'Usuario',
       isPrimaryAdmin: false,
       active: true,
-      createdAt: now,
+      createdAt: existingSameEmail?.createdAt || now,
       updatedAt: now,
     };
 
     const saveRes = await fb.saveDocToCloud(
       COLLECTIONS.USERS,
-      authRes.uid,
+      targetUid,
       newUser as unknown as Record<string, unknown>
     );
     if (!saveRes.ok) {
       notify(
-        `Cuenta creada en Auth, pero falló Firestore: ${saveRes.error}`,
+        `Cuenta obtenida en Auth (UID: ${targetUid}), pero falló Firestore: ${saveRes.error}`,
         'error'
       );
       return false;
     }
 
-    setUsers((prev) => [...prev, newUser]);
+    if (existingSameEmail) {
+      const oldDocId = existingSameEmail.id || existingSameEmail.uid || existingSameEmail.username;
+      if (oldDocId && oldDocId !== targetUid) {
+        await fb.deleteDocFromCloud(COLLECTIONS.USERS, oldDocId);
+      }
+    }
+
+    setUsers((prev) => {
+      const filtered = prev.filter(
+        (u) =>
+          (u.email || '').toLowerCase() !== cleanEmail &&
+          (u.id || u.uid) !== targetUid
+      );
+      return [...filtered, { ...newUser, id: targetUid }];
+    });
     notify(
-      `Usuario "${newUser.fullName}" creado con contraseña cifrada en Firebase.`,
+      linkedExisting
+        ? `Usuario "${newUser.fullName}" vinculado correctamente en Firestore (UID: ${targetUid}). Ya puede iniciar sesión.`
+        : `Usuario "${newUser.fullName}" creado con contraseña cifrada en Firebase.`,
       'success'
     );
     return true;
@@ -893,121 +1422,66 @@ export default function App() {
     );
   };
 
-  // Workers directory handlers
+  // Workers directory handlers (movido debajo de handleSavePriorityData para evitar TDZ)
   const mergeWorkerEntry = (
     existing: WorkerProfile | undefined,
-    incoming: WorkerProfile
+    incoming: WorkerProfile,
+    origin: 'directory' | 'immunizations' | 'priority' | 'morbidity' | 'certificate' = 'directory'
   ): WorkerProfile => {
-    const cleanId = incoming.workerId.trim();
+    const cleanId = normalizeCedulaInput(incoming.workerId);
     const cleanName = incoming.workerName.trim();
+    const nextEstado = incoming.estado || existing?.estado;
+    const nextFechaRetiro =
+      nextEstado === 'Activo'
+        ? ''
+        : incoming.fechaRetiro || existing?.fechaRetiro || '';
+    const isDir = origin === 'directory';
+    const nextCompany =
+      normalizeCompanyName(incoming.company) ||
+      normalizeCompanyName(existing?.company) ||
+      'PECSAMBIENTE';
+
     return {
       workerId: cleanId,
       workerName: cleanName || existing?.workerName || '',
-      birthDate: incoming.birthDate || existing?.birthDate || '',
+      birthDate: isDir
+        ? (incoming.birthDate ?? existing?.birthDate ?? '')
+        : (incoming.birthDate || existing?.birthDate || ''),
       workerAge: incoming.workerAge || existing?.workerAge || '',
-      bloodType: incoming.bloodType || existing?.bloodType || '',
+      bloodType: isDir
+        ? (incoming.bloodType ?? existing?.bloodType ?? '')
+        : (incoming.bloodType || existing?.bloodType || ''),
       workerRole: incoming.workerRole || existing?.workerRole || '',
-      workArea: incoming.workArea || existing?.workArea || '',
+      workArea: isDir
+        ? (incoming.workArea ?? existing?.workArea ?? '')
+        : (incoming.workArea || existing?.workArea || ''),
+      company: nextCompany,
       areaIdx:
         incoming.areaIdx !== undefined && incoming.areaIdx !== null
           ? incoming.areaIdx
           : (existing?.areaIdx ?? null),
-      sexo: incoming.sexo || existing?.sexo || '',
+      sexo: isDir
+        ? (incoming.sexo ?? existing?.sexo ?? '')
+        : (incoming.sexo || existing?.sexo || ''),
       workerMedications: incoming.workerMedications || existing?.workerMedications || '',
+      allergies: isDir
+        ? (incoming.allergies ?? existing?.allergies ?? '')
+        : (incoming.allergies || existing?.allergies || ''),
+      phone: isDir
+        ? (incoming.phone ?? existing?.phone ?? '')
+        : (incoming.phone || existing?.phone || ''),
+      ...(nextEstado ? { estado: nextEstado } : {}),
+      ...(nextFechaRetiro ? { fechaRetiro: nextFechaRetiro } : {}),
+      ...(isDir && incoming.fechaInicio !== undefined
+        ? incoming.fechaInicio
+          ? { fechaInicio: incoming.fechaInicio }
+          : {}
+        : incoming.fechaInicio || existing?.fechaInicio
+          ? { fechaInicio: incoming.fechaInicio || existing?.fechaInicio }
+          : {}),
       updatedAt: new Date().toISOString(),
     };
   };
-
-  const handleUpsertWorker = useCallback(
-    async (worker: WorkerProfile, silent = true) => {
-      if (!worker.workerName || !worker.workerId) return;
-      const cleanId = worker.workerId.trim();
-      const existing = workersRef.current.find(
-        (w) =>
-          w.workerId === cleanId ||
-          w.workerName.toLowerCase() === worker.workerName.trim().toLowerCase()
-      );
-      const entry = mergeWorkerEntry(existing, worker);
-
-      setWorkers((prev) => {
-        const idx = prev.findIndex(
-          (w) =>
-            w.workerId === cleanId ||
-            w.workerName.toLowerCase() === entry.workerName.toLowerCase()
-        );
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = entry;
-          return next;
-        }
-        return [entry, ...prev];
-      });
-
-      const fb = await import('./services/firebase');
-      await fb.saveDocToCloud(
-        COLLECTIONS.WORKERS,
-        cleanId,
-        entry as unknown as Record<string, unknown>
-      );
-      if (!silent) {
-        notify(
-          `Trabajador ${entry.workerName} guardado en el directorio.`,
-          'success'
-        );
-      }
-    },
-    [notify]
-  );
-
-  const handleBatchUpsertWorkers = useCallback(
-    async (entries: WorkerProfile[]) => {
-      if (!entries.length) return;
-      const byId = new Map<string, WorkerProfile>();
-      workersRef.current.forEach((w) => {
-        if (w.workerId) byId.set(w.workerId.trim(), w);
-      });
-
-      const toSync: WorkerProfile[] = [];
-      entries.forEach((inc) => {
-        const cleanId = (inc.workerId || '').trim();
-        const cleanName = (inc.workerName || '').trim();
-        if (!cleanId || !cleanName) return;
-        const existing =
-          byId.get(cleanId) ||
-          workersRef.current.find(
-            (w) => w.workerName.trim().toLowerCase() === cleanName.toLowerCase()
-          );
-        const merged = mergeWorkerEntry(existing, inc);
-        const changed =
-          !existing ||
-          existing.workerName !== merged.workerName ||
-          existing.workerRole !== merged.workerRole ||
-          (existing.workArea || '') !== (merged.workArea || '') ||
-          (existing.workerAge || '') !== (merged.workerAge || '');
-
-        byId.set(cleanId, merged);
-        if (changed) toSync.push(merged);
-      });
-
-      if (toSync.length === 0) return;
-
-      const updatedList = Array.from(byId.values()).sort((a, b) =>
-        a.workerName.localeCompare(b.workerName)
-      );
-      setWorkers(updatedList);
-
-      const fb = await import('./services/firebase');
-      await fb.commitCloudBatch(
-        toSync.map((entry) => ({
-          type: 'set' as const,
-          colName: COLLECTIONS.WORKERS,
-          docId: entry.workerId,
-          data: entry as unknown as Record<string, unknown>,
-        }))
-      );
-    },
-    []
-  );
 
   const handleSaveMorbidityRecords = useCallback(
     async (nextRecords: Md19Record[], forceAllMonths = false) => {
@@ -1034,16 +1508,26 @@ export default function App() {
   );
 
   const handleSaveImmunizationWorkers = useCallback(
-    async (nextWorkers: VaccineWorkerRecord[]) => {
+    async (
+      nextWorkers: VaccineWorkerRecord[],
+      nextScheme?: VaccineCatalogItem[]
+    ) => {
+      const schemeToSave =
+        nextScheme && nextScheme.length > 0 ? nextScheme : vaccineSchemeRef.current;
       setImmunizationWorkers(nextWorkers);
       saveImmunizationsToLocal(nextWorkers);
+      if (nextScheme && nextScheme.length > 0) {
+        setVaccineScheme(schemeToSave);
+        saveVaccineSchemeToLocal(schemeToSave);
+      }
 
       if (!currentUser || currentUser.role === 'supervisor') return;
       const fb = await import('./services/firebase');
       const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
         nextWorkers,
         immChunkCountRef.current,
-        currentUser.email || currentUser.uid
+        currentUser.email || currentUser.uid,
+        schemeToSave
       );
       immChunkCountRef.current = newChunkCount;
       if (ops.length > 0) {
@@ -1051,6 +1535,436 @@ export default function App() {
         if (!res.ok) {
           notify(`Guardado localmente. Error al sincronizar Firebase: ${res.error}`, 'error');
         }
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleSaveVaccineScheme = useCallback(
+    async (nextScheme: VaccineCatalogItem[]) => {
+      await handleSaveImmunizationWorkers(immunizationRef.current, nextScheme);
+    },
+    [handleSaveImmunizationWorkers]
+  );
+
+  const handleSavePriorityData = useCallback(
+    async (
+      nextWorkers: PriorityWorkerRecord[],
+      nextGroupsCatalog?: string[],
+      nextDiagnosisCatalog?: string[]
+    ) => {
+      const groupsToSave =
+        nextGroupsCatalog && nextGroupsCatalog.length > 0
+          ? nextGroupsCatalog
+          : priorityGroupsCatalogRef.current;
+      const diagToSave =
+        nextDiagnosisCatalog && nextDiagnosisCatalog.length > 0
+          ? nextDiagnosisCatalog
+          : diagnosisCatalogRef.current;
+
+      setPriorityWorkers(nextWorkers);
+      savePriorityWorkersToLocal(nextWorkers);
+
+      if (nextGroupsCatalog) {
+        setPriorityGroupsCatalog(groupsToSave);
+        savePriorityGroupsCatalogToLocal(groupsToSave);
+      }
+      if (nextDiagnosisCatalog) {
+        setDiagnosisCatalog(diagToSave);
+        savePriorityDiagnosisCatalogToLocal(diagToSave);
+      }
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildPriorityGroupsCloudBatchOps(
+        nextWorkers,
+        pgChunkCountRef.current,
+        currentUser.email || currentUser.uid,
+        groupsToSave,
+        diagToSave
+      );
+      pgChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleUpsertWorker = useCallback(
+    async (
+      worker: WorkerProfile,
+      silent = true,
+      origin: 'directory' | 'immunizations' | 'priority' | 'morbidity' | 'certificate' = 'directory',
+      previousWorkerId: string | null = null
+    ) => {
+      const incomingId = normalizeCedulaInput(worker.workerId);
+      const prevIdClean = previousWorkerId ? normalizeCedulaInput(previousWorkerId) : '';
+      const incomingName = (worker.workerName || '').trim();
+      const existing = workersRef.current.find(
+        (w) =>
+          (prevIdClean && w.workerId.trim() === prevIdClean) ||
+          (incomingId && w.workerId.trim() === incomingId) ||
+          (!prevIdClean &&
+            incomingName &&
+            w.workerName.trim().toLowerCase() === incomingName.toLowerCase())
+      );
+
+      // Solo se permite agregar trabajadores nuevos en el Directorio de Trabajadores
+      if (origin !== 'directory' && !existing) {
+        return;
+      }
+
+      const cleanId = incomingId || existing?.workerId.trim() || '';
+      const cleanName = incomingName || existing?.workerName.trim() || '';
+      if (!cleanId || !cleanName) return;
+
+      const entry = mergeWorkerEntry(
+        existing,
+        {
+          ...worker,
+          workerId: cleanId,
+          workerName: cleanName,
+        },
+        origin
+      );
+
+      const isCedulaMigrated = Boolean(prevIdClean && prevIdClean !== cleanId);
+
+      setWorkers((prev) => {
+        const base = isCedulaMigrated
+          ? prev.filter((w) => w.workerId.trim() !== prevIdClean)
+          : prev;
+        const idx = base.findIndex(
+          (w) =>
+            w.workerId.trim() === cleanId ||
+            w.workerName.trim().toLowerCase() === entry.workerName.toLowerCase()
+        );
+        if (idx >= 0) {
+          const next = [...base];
+          next[idx] = entry;
+          return next;
+        }
+        return [entry, ...base];
+      });
+
+      const fb = await import('./services/firebase');
+      if (isCedulaMigrated) {
+        await fb.deleteDocFromCloud(COLLECTIONS.WORKERS, prevIdClean);
+      }
+      await fb.saveDocToCloud(
+        COLLECTIONS.WORKERS,
+        cleanId,
+        entry as unknown as Record<string, unknown>
+      );
+
+      // Si cambió la cédula al editar, migrar también en Certificados
+      if (isCedulaMigrated) {
+        const affectedCerts = recordsRef.current.filter(
+          (r) => (r.workerId || '').trim() === prevIdClean
+        );
+        if (affectedCerts.length > 0) {
+          const updatedCerts = affectedCerts.map((c) => ({ ...c, workerId: cleanId }));
+          setRecords((prev) =>
+            prev.map((c) =>
+              (c.workerId || '').trim() === prevIdClean ? { ...c, workerId: cleanId } : c
+            )
+          );
+          await fb.commitCloudBatch(
+            updatedCerts.map((c) => ({
+              type: 'set' as const,
+              colName: COLLECTIONS.CERTIFICATES,
+              docId: c.id,
+              data: c as unknown as Record<string, unknown>,
+            }))
+          );
+        }
+      }
+
+      // Propagación bidireccional de estado Activo/Retirado, empresa y perfil hacia Inmunizaciones y Grupos Prioritarios
+      const todayISO = new Date().toISOString().split('T')[0];
+      const nameUpper = entry.workerName.trim().toUpperCase();
+      const hasExplicitStatus = Boolean(entry.estado);
+      const nextEstado: 'Activo' | 'Retirado' =
+        entry.estado === 'Retirado' ? 'Retirado' : 'Activo';
+      const nextFechaRetiro =
+        nextEstado === 'Retirado' ? entry.fechaRetiro || todayISO : '';
+      const dirCompany = normalizeCompanyName(entry.company) || 'PECSAMBIENTE';
+
+      if (origin !== 'immunizations') {
+        let immChanged = false;
+        const nextImm = immunizationRef.current.map((w) => {
+          const wCed = (w.cedula || '').trim();
+          const isMatch =
+            (prevIdClean && wCed === prevIdClean) ||
+            (cleanId && wCed === cleanId) ||
+            (nameUpper && (w.nombre || '').trim().toUpperCase() === nameUpper);
+          if (!isMatch) return w;
+
+          const prevRetired = !w.activo || w.empresa === 'RETIRADOS';
+          const targetRetired = hasExplicitStatus
+            ? nextEstado === 'Retirado'
+            : prevRetired;
+
+          const nextEmpresaOrigen = entry.company
+            ? dirCompany
+            : w.empresa && w.empresa !== 'RETIRADOS'
+              ? w.empresa
+              : w.empresaOrigen || 'PECSAMBIENTE';
+          const nextEmpresa = targetRetired ? 'RETIRADOS' : nextEmpresaOrigen;
+          const nextActivo = !targetRetired;
+          const nextImmRetiro = targetRetired
+            ? nextFechaRetiro || w.fechaRetiro || todayISO
+            : '';
+          const nextEstadoDoc = targetRetired
+            ? `RETIRADO (${nextImmRetiro})`
+            : prevRetired
+              ? 'EN ESQUEMA'
+              : w.estadoDoc || 'EN ESQUEMA';
+          const nextNombre = nameUpper || w.nombre;
+          const nextCedula = cleanId || w.cedula;
+          const nextCargo = entry.workerRole
+            ? entry.workerRole.trim().toUpperCase()
+            : w.cargo;
+          const nextArea = entry.workArea
+            ? entry.workArea.trim().toUpperCase()
+            : w.area;
+
+          if (
+            w.empresa !== nextEmpresa ||
+            w.empresaOrigen !== nextEmpresaOrigen ||
+            w.activo !== nextActivo ||
+            (w.fechaRetiro || '') !== nextImmRetiro ||
+            (w.estadoDoc || '') !== nextEstadoDoc ||
+            w.nombre !== nextNombre ||
+            w.cedula !== nextCedula ||
+            w.cargo !== nextCargo ||
+            w.area !== nextArea
+          ) {
+            immChanged = true;
+            return {
+              ...w,
+              empresa: nextEmpresa,
+              empresaOrigen: nextEmpresaOrigen,
+              activo: nextActivo,
+              fechaRetiro: nextImmRetiro,
+              estadoDoc: nextEstadoDoc,
+              nombre: nextNombre,
+              cedula: nextCedula,
+              cargo: nextCargo,
+              area: nextArea,
+            };
+          }
+          return w;
+        });
+        if (immChanged) {
+          await handleSaveImmunizationWorkers(nextImm);
+        }
+      }
+
+      if (origin !== 'priority') {
+        let pgChanged = false;
+        const nextPg = priorityWorkersRef.current.map((pw) => {
+          const pwCed = (pw.cedula || '').trim();
+          const isMatch =
+            (prevIdClean && pwCed === prevIdClean) ||
+            (cleanId && pwCed === cleanId) ||
+            (nameUpper && (pw.nombre || '').trim().toUpperCase() === nameUpper);
+          if (!isMatch) return pw;
+
+          const targetEstado: 'Activo' | 'Retirado' = hasExplicitStatus
+            ? nextEstado
+            : pw.estado || 'Activo';
+          const targetRetiro =
+            targetEstado === 'Retirado'
+              ? entry.fechaRetiro || pw.fechaRetiro || todayISO
+              : '';
+          const nextNombre = nameUpper || pw.nombre;
+          const nextCedula = cleanId || pw.cedula;
+          const nextCargo = entry.workerRole || pw.cargo;
+          const nextArea = entry.workArea || pw.area;
+          const nextFechaNac = entry.birthDate || pw.fechaNac;
+          const nextEdad = entry.workerAge
+            ? Number(entry.workerAge) || pw.edad
+            : pw.edad;
+          const nextSangre = entry.bloodType || pw.sangre;
+          const nextFechaInicio = entry.fechaInicio || pw.fechaInicio;
+
+          if (
+            pw.estado !== targetEstado ||
+            (pw.fechaRetiro || '') !== targetRetiro ||
+            pw.nombre !== nextNombre ||
+            pw.cedula !== nextCedula ||
+            pw.cargo !== nextCargo ||
+            pw.area !== nextArea ||
+            (pw.fechaNac || '') !== (nextFechaNac || '') ||
+            pw.edad !== nextEdad ||
+            (pw.sangre || '') !== (nextSangre || '') ||
+            (pw.fechaInicio || '') !== (nextFechaInicio || '')
+          ) {
+            pgChanged = true;
+            return {
+              ...pw,
+              estado: targetEstado,
+              fechaRetiro: targetRetiro,
+              nombre: nextNombre,
+              cedula: nextCedula,
+              cargo: nextCargo,
+              area: nextArea,
+              fechaNac: nextFechaNac,
+              edad: nextEdad,
+              sangre: nextSangre,
+              fechaInicio: nextFechaInicio,
+            };
+          }
+          return pw;
+        });
+        if (pgChanged) {
+          await handleSavePriorityData(nextPg);
+        }
+      }
+
+      if (!silent) {
+        notify(
+          `Trabajador ${entry.workerName} guardado y sincronizado en el sistema.`,
+          'success'
+        );
+      }
+    },
+    [handleSaveImmunizationWorkers, handleSavePriorityData, notify]
+  );
+
+  const handleBatchUpsertWorkers = useCallback(
+    async (
+      entries: WorkerProfile[],
+      origin: 'directory' | 'immunizations' | 'priority' = 'directory'
+    ) => {
+      if (!entries.length) return;
+      const byId = new Map<string, WorkerProfile>();
+      workersRef.current.forEach((w) => {
+        if (w.workerId) byId.set(w.workerId.trim(), w);
+      });
+
+      const toSync: WorkerProfile[] = [];
+      entries.forEach((inc) => {
+        const cleanId = normalizeCedulaInput(inc.workerId);
+        const cleanName = (inc.workerName || '').trim();
+        if (!cleanId || !cleanName) return;
+        const existing =
+          byId.get(cleanId) ||
+          workersRef.current.find(
+            (w) => w.workerName.trim().toLowerCase() === cleanName.toLowerCase()
+          );
+        // Solo se permite agregar trabajadores nuevos en el Directorio de Trabajadores
+        if (origin !== 'directory' && !existing) return;
+
+        const merged = mergeWorkerEntry(
+          existing,
+          { ...inc, workerId: cleanId, workerName: cleanName },
+          origin
+        );
+        const changed =
+          !existing ||
+          existing.workerName !== merged.workerName ||
+          existing.workerRole !== merged.workerRole ||
+          (existing.workArea || '') !== (merged.workArea || '') ||
+          (existing.company || '') !== (merged.company || '') ||
+          (existing.workerAge || '') !== (merged.workerAge || '') ||
+          (existing.birthDate || '') !== (merged.birthDate || '') ||
+          (existing.sexo || '') !== (merged.sexo || '') ||
+          (existing.bloodType || '') !== (merged.bloodType || '') ||
+          (existing.allergies || '') !== (merged.allergies || '') ||
+          (existing.phone || '') !== (merged.phone || '') ||
+          (existing.estado || '') !== (merged.estado || '') ||
+          (existing.fechaRetiro || '') !== (merged.fechaRetiro || '') ||
+          (existing.fechaInicio || '') !== (merged.fechaInicio || '');
+
+        byId.set(merged.workerId, merged);
+        if (changed) toSync.push(merged);
+      });
+
+      if (toSync.length === 0) return;
+
+      const updatedList = Array.from(byId.values()).sort((a, b) =>
+        a.workerName.localeCompare(b.workerName)
+      );
+      setWorkers(updatedList);
+
+      const fb = await import('./services/firebase');
+      await fb.commitCloudBatch(
+        toSync.map((entry) => ({
+          type: 'set' as const,
+          colName: COLLECTIONS.WORKERS,
+          docId: entry.workerId,
+          data: entry as unknown as Record<string, unknown>,
+        }))
+      );
+    },
+    []
+  );
+
+  const handleSavePendSections = useCallback(
+    async (nextSections: PendSection[]) => {
+      setPendSections(nextSections);
+      savePendSectionsToLocal(nextSections);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const res = await fb.commitCloudBatch([
+        buildPendSectionsCloudOp(nextSections, currentUser.email || currentUser.uid),
+      ]);
+      if (!res.ok) {
+        notify(
+          `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+          'error'
+        );
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleSavePendNotes = useCallback(
+    async (nextNotes: PendQuickNote[]) => {
+      setPendQuickNotes(nextNotes);
+      savePendNotesToLocal(nextNotes);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const res = await fb.commitCloudBatch([
+        buildPendNotesCloudOp(nextNotes, currentUser.email || currentUser.uid),
+      ]);
+      if (!res.ok) {
+        notify(
+          `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+          'error'
+        );
+      }
+    },
+    [currentUser, notify]
+  );
+
+  const handleSaveCompanyAreas = useCallback(
+    async (nextCompanies: CompanyAreasItem[]) => {
+      const normalized = normalizeCompanyAreasList(nextCompanies);
+      setCompanyAreas(normalized);
+      saveCompanyAreasToLocal(normalized);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const res = await fb.commitCloudBatch([
+        buildAreasCloudOp(normalized, currentUser.email || currentUser.uid),
+      ]);
+      if (!res.ok) {
+        notify(
+          `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+          'error'
+        );
       }
     },
     [currentUser, notify]
@@ -1103,9 +2017,56 @@ export default function App() {
   );
 
   const handleDeleteWorker = async (workerId: string) => {
+    const target = workersRef.current.find((w) => w.workerId === workerId);
+    const cleanId = workerId.trim();
+    const cleanName = (target?.workerName || '').trim().toUpperCase();
+
+    const historyModules: string[] = [];
+    if (
+      recordsRef.current.some(
+        (r) =>
+          (r.workerId || '').trim() === cleanId ||
+          (cleanName && (r.workerName || '').trim().toUpperCase() === cleanName)
+      )
+    ) {
+      historyModules.push('Certificados de Alto Riesgo');
+    }
+    if (
+      cleanName &&
+      morbidityRef.current.some((r) => (r.nombre || '').trim().toUpperCase() === cleanName)
+    ) {
+      historyModules.push('Atenciones MD-19');
+    }
+    if (
+      immunizationRef.current.some(
+        (w) =>
+          (w.cedula || '').trim() === cleanId ||
+          (cleanName && (w.nombre || '').trim().toUpperCase() === cleanName)
+      )
+    ) {
+      historyModules.push('Inmunizaciones');
+    }
+    if (
+      priorityWorkersRef.current.some(
+        (pw) =>
+          (pw.cedula || '').trim() === cleanId ||
+          (cleanName && (pw.nombre || '').trim().toUpperCase() === cleanName)
+      )
+    ) {
+      historyModules.push('Grupos Prioritarios');
+    }
+
+    if (historyModules.length > 0) {
+      notify(
+        `No se puede eliminar a ${target?.workerName || workerId} porque posee historial clínico en: ${historyModules.join(', ')}. Márcalo como "Retirado" para conservar su expediente médico.`,
+        'error'
+      );
+      return;
+    }
+
     requestConfirm(
       'Eliminar trabajador',
-      '¿Eliminar este trabajador del directorio?',
+      `¿Eliminar a ${target?.workerName || workerId} del directorio? (No tiene registros clínicos asociados).`,
       async () => {
         setWorkers((prev) => prev.filter((w) => w.workerId !== workerId));
         const fb = await import('./services/firebase');
@@ -1192,7 +2153,8 @@ export default function App() {
         workerMedications: cert.workerMedications,
         updatedAt: new Date().toISOString(),
       },
-      true
+      true,
+      'certificate'
     );
 
     const fb = await import('./services/firebase');
@@ -1282,7 +2244,19 @@ export default function App() {
       morbidity: draftNavLabels.morbidity.trim() || DEFAULT_NAV_LABELS.morbidity,
       immunizations:
         draftNavLabels.immunizations.trim() || DEFAULT_NAV_LABELS.immunizations,
+      'priority-groups':
+        draftNavLabels['priority-groups'].trim() ||
+        DEFAULT_NAV_LABELS['priority-groups'],
+      'pending-tasks':
+        draftNavLabels['pending-tasks'].trim() ||
+        DEFAULT_NAV_LABELS['pending-tasks'],
       workers: draftNavLabels.workers.trim() || DEFAULT_NAV_LABELS.workers,
+      'clinical-history':
+        draftNavLabels['clinical-history'].trim() ||
+        DEFAULT_NAV_LABELS['clinical-history'],
+      'operational-areas':
+        draftNavLabels['operational-areas'].trim() ||
+        DEFAULT_NAV_LABELS['operational-areas'],
       records: draftNavLabels.records.trim() || DEFAULT_NAV_LABELS.records,
       users: draftNavLabels.users.trim() || DEFAULT_NAV_LABELS.users,
     };
@@ -1313,11 +2287,34 @@ export default function App() {
     notify('Etiquetas originales del menú restauradas.', 'info');
   };
 
+  const pendingAlertsBadgeCount = useMemo(() => {
+    const clinical = buildClinicalReminders(
+      priorityWorkers,
+      immunizationWorkers,
+      30
+    );
+    const now = new Date();
+    let manualUrgent = 0;
+    pendSections.forEach((sec) => {
+      sec.subsections.forEach((sub) => {
+        sub.activities.forEach((act) => {
+          if (act.progress >= 100 || !act.dueDate) return;
+          const due = new Date(act.dueDate);
+          if (!Number.isNaN(due.getTime()) && (due.getTime() - now.getTime()) / 3600000 <= 24) {
+            manualUrgent += 1;
+          }
+        });
+      });
+    });
+    return clinical.overdueCount + clinical.upcomingCount + manualUrgent;
+  }, [priorityWorkers, immunizationWorkers, pendSections]);
+
   const navItems: Array<{
     id: AppTab;
     label: string;
     icon: typeof LayoutDashboard;
     visible: boolean;
+    badge?: number;
   }> = [
     {
       id: 'dashboard',
@@ -1344,15 +2341,34 @@ export default function App() {
       visible: true,
     },
     {
+      id: 'priority-groups',
+      label: navLabels['priority-groups'],
+      icon: HeartPulse,
+      visible: true,
+    },
+    {
+      id: 'pending-tasks',
+      label: navLabels['pending-tasks'],
+      icon: ListTodo,
+      visible: true,
+      badge: pendingAlertsBadgeCount,
+    },
+    {
       id: 'workers',
       label: navLabels.workers,
       icon: Users,
       visible: true,
     },
     {
-      id: 'records',
-      label: navLabels.records,
-      icon: Table2,
+      id: 'clinical-history',
+      label: navLabels['clinical-history'],
+      icon: ClipboardList,
+      visible: true,
+    },
+    {
+      id: 'operational-areas',
+      label: navLabels['operational-areas'],
+      icon: Building2,
       visible: true,
     },
     {
@@ -1372,6 +2388,7 @@ export default function App() {
         <LoginScreen
           isLoadingSession={!authReady}
           externalError={authError}
+          externalInfo={authInfo}
           onSignInEmail={handleSignInEmail}
           onRegisterFirstAdmin={handleRegisterFirstAdmin}
           onSignInGoogle={handleSignInGoogle}
@@ -1389,7 +2406,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
+    <div className="min-h-screen flex bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200">
       {/* Desktop Sidebar */}
       <aside
         className={
@@ -1536,7 +2553,12 @@ export default function App() {
                         active ? 'text-emerald-600' : 'text-slate-400'
                       }`}
                     />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {item.badge !== undefined && item.badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
                   </button>
                 );
               })
@@ -1642,14 +2664,18 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <span className="hidden md:inline text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
+              Hola, {currentUser.fullName}
+            </span>
             <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
               {records.length} cert. · {workers.length} trab.
             </span>
             <PWAInstallButton />
             <button
+              ref={themeBtnRef}
               type="button"
-              onClick={() => setIsDark((prev) => !prev)}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
               title="Alternar Modo Oscuro / Claro"
               aria-label="Alternar tema"
             >
@@ -1722,16 +2748,22 @@ export default function App() {
           <Suspense fallback={<ViewLoader />}>
             {activeTab === 'dashboard' && (
               <SsoDashboard
+                currentUser={currentUser}
                 records={records}
                 workers={workers}
                 morbidityRecords={morbidityRecords}
                 immunizationWorkers={immunizationWorkers}
+                priorityWorkers={priorityWorkers}
+                pendSections={pendSections}
+                pendQuickNotes={pendQuickNotes}
                 navLabels={navLabels}
                 canCreate={canEdit}
                 onNewEvaluation={() => openNewCertificate(null)}
                 onViewAllRecords={() => setActiveTab('records')}
                 onOpenMorbidity={() => setActiveTab('morbidity')}
                 onOpenImmunizations={() => setActiveTab('immunizations')}
+                onOpenPriorityGroups={() => setActiveTab('priority-groups')}
+                onOpenPendingTasks={() => setActiveTab('pending-tasks')}
                 onOpenWorkers={() => setActiveTab('workers')}
               />
             )}
@@ -1742,6 +2774,7 @@ export default function App() {
                 initialCert={editingCert}
                 prefillWorker={prefillWorker}
                 records={records}
+                operationalAreas={operationalAreas}
                 isDark={isDark}
                 nextRegNumber={nextRegNumber}
                 workers={workers}
@@ -1768,11 +2801,12 @@ export default function App() {
               <MorbidityMatrixView
                 records={morbidityRecords}
                 sharedWorkers={workers}
+                operationalAreas={operationalAreas}
                 immunizationWorkers={immunizationWorkers}
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveRecords={handleSaveMorbidityRecords}
-                onSyncWorkerProfile={(w) => handleUpsertWorker(w, true)}
+                onSyncWorkerProfile={(w) => handleUpsertWorker(w, true, 'morbidity')}
                 onSyncVaccineFromMorbidity={handleSyncVaccineFromMorbidity}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
@@ -1783,21 +2817,98 @@ export default function App() {
               <ImmunizationsView
                 workers={immunizationWorkers}
                 sharedWorkers={workers}
+                operationalAreas={operationalAreas}
+                registeredCompanies={companyAreas.map((c) => c.name)}
+                vaccineScheme={vaccineScheme}
+                openWorkerTarget={openWorkerTarget}
+                onClearWorkerTarget={() => setOpenWorkerTarget(null)}
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveWorkers={handleSaveImmunizationWorkers}
+                onSaveVaccineScheme={handleSaveVaccineScheme}
                 onSyncWorkerProfile={(w) => {
-                  const areaMatch = findWorkAreaByLabel(w.workArea);
+                  const areaMatch = findWorkAreaByLabel(
+                    w.workArea,
+                    operationalAreasRef.current
+                  );
                   return handleUpsertWorker(
                     {
                       ...w,
                       workArea: areaMatch.label || w.workArea,
                       areaIdx: areaMatch.idx ?? w.areaIdx ?? null,
                     },
-                    true
+                    true,
+                    'immunizations'
                   );
                 }}
-                onBatchSyncWorkers={handleBatchUpsertWorkers}
+                onBatchSyncWorkers={(entries) =>
+                  handleBatchUpsertWorkers(entries, 'immunizations')
+                }
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'priority-groups' && (
+              <PriorityGroupsView
+                workers={priorityWorkers}
+                sharedWorkers={workers}
+                operationalAreas={operationalAreas}
+                priorityGroupsCatalog={priorityGroupsCatalog}
+                diagnosisCatalog={diagnosisCatalog}
+                openWorkerTarget={openWorkerTarget}
+                onClearWorkerTarget={() => setOpenWorkerTarget(null)}
+                canEdit={canEdit}
+                isDark={isDark}
+                onSaveData={handleSavePriorityData}
+                onSyncWorkerProfile={(w) => {
+                  const areaMatch = findWorkAreaByLabel(
+                    w.workArea,
+                    operationalAreasRef.current
+                  );
+                  return handleUpsertWorker(
+                    {
+                      ...w,
+                      workArea: areaMatch.label || w.workArea,
+                      areaIdx: areaMatch.idx ?? w.areaIdx ?? null,
+                    },
+                    true,
+                    'priority'
+                  );
+                }}
+                onBatchSyncWorkers={(entries) =>
+                  handleBatchUpsertWorkers(entries, 'priority')
+                }
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'pending-tasks' && (
+              <PendingTasksView
+                sections={pendSections}
+                quickNotes={pendQuickNotes}
+                priorityWorkers={priorityWorkers}
+                immunizationWorkers={immunizationWorkers}
+                canEdit={canEdit}
+                isDark={isDark}
+                onSaveSections={handleSavePendSections}
+                onSaveQuickNotes={handleSavePendNotes}
+                onNavigateTab={(tab, workerTarget) => {
+                  if (
+                    workerTarget &&
+                    (tab === 'immunizations' || tab === 'priority-groups')
+                  ) {
+                    setOpenWorkerTarget({
+                      key: Date.now(),
+                      tab,
+                      workerId: workerTarget.workerId,
+                      cedula: workerTarget.cedula,
+                      workerName: workerTarget.workerName,
+                    });
+                  }
+                  setActiveTab(tab);
+                }}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />
@@ -1806,10 +2917,107 @@ export default function App() {
             {activeTab === 'workers' && (
               <WorkersDirectoryView
                 workers={workers}
+                companyAreas={companyAreas}
+                operationalAreas={operationalAreas}
                 canEdit={canEdit}
-                onUpsertWorker={handleUpsertWorker}
+                onUpsertWorker={(w, silent, previousWorkerId) =>
+                  handleUpsertWorker(w, silent, 'directory', previousWorkerId)
+                }
+                onBatchUpsertWorkers={(entries) =>
+                  handleBatchUpsertWorkers(entries, 'directory')
+                }
                 onDeleteWorker={handleDeleteWorker}
                 onEvaluateWorker={(w) => openNewCertificate(w)}
+                onViewClinicalHistory={(w) => {
+                  setSelectedHistoryWorkerId(w.workerId);
+                  setActiveTab('clinical-history');
+                }}
+                onDownloadWorkerPdf={(w) => {
+                  const cleanId = w.workerId.trim();
+                  const cleanName = w.workerName.trim().toUpperCase();
+                  const matchedCerts = records.filter(
+                    (c) =>
+                      (c.workerId || '').trim() === cleanId ||
+                      (c.workerName || '').trim().toUpperCase() === cleanName
+                  );
+                  const matchedMorb = morbidityRecords.filter(
+                    (r) => (r.nombre || '').trim().toUpperCase() === cleanName
+                  );
+                  const matchedImm =
+                    immunizationWorkers.find(
+                      (iw) =>
+                        (cleanId && (iw.cedula || '').trim() === cleanId) ||
+                        (iw.nombre || '').trim().toUpperCase() === cleanName
+                    ) || null;
+                  const matchedPriority =
+                    priorityWorkers.find(
+                      (pw) =>
+                        (cleanId && (pw.cedula || '').trim() === cleanId) ||
+                        (pw.nombre || '').trim().toUpperCase() === cleanName
+                    ) || null;
+                  void import('./utils/pdfGenerators').then(
+                    ({ generateWorkerClinicalHistoryPdf }) =>
+                      generateWorkerClinicalHistoryPdf(w, {
+                        certificates: matchedCerts,
+                        morbidityRecords: matchedMorb,
+                        immunizationRecord: matchedImm,
+                        priorityRecord: matchedPriority,
+                        operationalAreas,
+                        vaccineScheme,
+                      })
+                  );
+                }}
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'clinical-history' && (
+              <ClinicalHistoryView
+                workers={workers}
+                certificates={records}
+                morbidityRecords={morbidityRecords}
+                immunizationWorkers={immunizationWorkers}
+                priorityWorkers={priorityWorkers}
+                operationalAreas={operationalAreas}
+                vaccineScheme={vaccineScheme}
+                selectedWorkerId={selectedHistoryWorkerId}
+                canEdit={canEdit}
+                onSelectWorkerId={(id) => setSelectedHistoryWorkerId(id)}
+                onEvaluateWorker={(w) => openNewCertificate(w)}
+                onDownloadPdf={(w, data) => {
+                  void import('./utils/pdfGenerators').then(
+                    ({ generateWorkerClinicalHistoryPdf }) =>
+                      generateWorkerClinicalHistoryPdf(w, {
+                        ...data,
+                        operationalAreas,
+                        vaccineScheme,
+                      })
+                  );
+                }}
+                onOpenModuleForWorker={(tab, w) => {
+                  setOpenWorkerTarget({
+                    key: Date.now(),
+                    tab,
+                    workerId: w.workerId,
+                    cedula: w.workerId,
+                    workerName: w.workerName,
+                  });
+                  setActiveTab(tab);
+                }}
+              />
+            )}
+
+            {activeTab === 'operational-areas' && (
+              <OperationalAreasView
+                companyAreas={companyAreas}
+                workers={workers}
+                morbidityRecords={morbidityRecords}
+                immunizationWorkers={immunizationWorkers}
+                priorityWorkers={priorityWorkers}
+                canEdit={canEdit}
+                onSaveCompanyAreas={handleSaveCompanyAreas}
+                onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />
             )}
@@ -1891,6 +3099,30 @@ export default function App() {
       </Suspense>
 
       <OfflineIndicator />
+
+      {welcomeBanner && (
+        <div
+          onClick={() => setWelcomeBanner(null)}
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/70 backdrop-blur-sm px-4 welcome-transition-overlay cursor-pointer"
+        >
+          <div className="welcome-transition-card bg-white dark:bg-slate-900 border border-emerald-400/50 dark:border-emerald-500/40 rounded-3xl shadow-2xl px-8 py-7 max-w-md w-full text-center space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white flex items-center justify-center mx-auto shadow-lg">
+              <Stethoscope className="w-7 h-7" />
+            </div>
+            <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
+              {welcomeBanner.roleLabel}
+            </p>
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              ¡Bienvenido, {welcomeBanner.name}!
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Cargando Sistema Documental en Salud Ocupacional...
+            </p>
+          </div>
+        </div>
+      )}
 
       <ToastContainer
         toasts={toasts}

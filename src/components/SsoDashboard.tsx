@@ -1,24 +1,44 @@
 import { useMemo } from 'react';
-import { Activity, FilePlus2, Syringe, Users } from 'lucide-react';
+import {
+  Activity,
+  CalendarClock,
+  FilePlus2,
+  HeartPulse,
+  ListTodo,
+  Syringe,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import {
   type AppTab,
   type CertificateRecord,
   type Md19Record,
+  type PendQuickNote,
+  type PendSection,
+  type PriorityWorkerRecord,
+  type UserAccount,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
+import { buildClinicalReminders } from '../utils/clinicalReminders';
 
 interface SsoDashboardProps {
+  currentUser: UserAccount;
   records: CertificateRecord[];
   workers: WorkerProfile[];
   morbidityRecords: Md19Record[];
   immunizationWorkers: VaccineWorkerRecord[];
+  priorityWorkers: PriorityWorkerRecord[];
+  pendSections: PendSection[];
+  pendQuickNotes: PendQuickNote[];
   navLabels: Record<AppTab, string>;
   canCreate: boolean;
   onNewEvaluation: () => void;
   onViewAllRecords: () => void;
   onOpenMorbidity: () => void;
   onOpenImmunizations: () => void;
+  onOpenPriorityGroups: () => void;
+  onOpenPendingTasks: () => void;
   onOpenWorkers: () => void;
 }
 
@@ -65,18 +85,67 @@ function parseImmDate(raw: unknown): Date | null {
 }
 
 export function SsoDashboard({
+  currentUser,
   records,
   workers,
   morbidityRecords,
   immunizationWorkers,
+  priorityWorkers,
+  pendSections,
+  pendQuickNotes,
   navLabels,
   canCreate,
   onNewEvaluation,
   onViewAllRecords,
   onOpenMorbidity,
   onOpenImmunizations,
+  onOpenPriorityGroups,
+  onOpenPendingTasks,
   onOpenWorkers,
 }: SsoDashboardProps) {
+  const clinicalReminders = useMemo(
+    () => buildClinicalReminders(priorityWorkers, immunizationWorkers, 30),
+    [priorityWorkers, immunizationWorkers]
+  );
+
+  const prioritySummary = useMemo(() => {
+    let active = 0;
+    let highRisk = 0;
+    let withAppointments = 0;
+    priorityWorkers.forEach((w) => {
+      if (w.estado !== 'Retirado') {
+        active += 1;
+        if (w.prioridad === 'Alto') highRisk += 1;
+        if ((w.proximaCita || '').trim()) withAppointments += 1;
+      }
+    });
+    return { total: priorityWorkers.length, active, highRisk, withAppointments };
+  }, [priorityWorkers]);
+
+  const pendSummary = useMemo(() => {
+    let totalActs = 0;
+    let completedActs = 0;
+    let pctSum = 0;
+    pendSections.forEach((sec) => {
+      sec.subsections.forEach((sub) => {
+        sub.activities.forEach((act) => {
+          totalActs += 1;
+          const p = Number(act.progress || 0);
+          pctSum += p;
+          if (p >= 100) completedActs += 1;
+        });
+      });
+    });
+    const avgPct = totalActs > 0 ? Math.round(pctSum / totalActs) : 0;
+    const activeNotes = pendQuickNotes.filter((n) => !n.done).length;
+    return {
+      totalActs,
+      pendingActs: totalActs - completedActs,
+      avgPct,
+      activeNotes,
+    };
+  }, [pendSections, pendQuickNotes]);
+
   const morbiditySummary = useMemo(() => {
     let morbilidad = 0;
     let inmunizaciones = 0;
@@ -183,18 +252,59 @@ export function SsoDashboard({
 
   return (
     <div className="space-y-6">
+      {/* Bienvenida Personalizada por Usuario */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white flex items-center justify-center shadow-sm shrink-0">
+            <UserCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+              {currentUser.roleLabel}
+            </p>
+            <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              ¡Bienvenido, {currentUser.fullName}!
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              Recordatorios automáticos activos: {clinicalReminders.appointmentsCount} citas médicas ·{' '}
+              {clinicalReminders.vaccinesCount} vacunas próximas/vencidas ·{' '}
+              {pendSummary.pendingActs} actividades pendientes
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenPendingTasks}
+            className="px-3.5 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <CalendarClock className="w-4 h-4" />
+            <span>Ver Recordatorios ({clinicalReminders.reminders.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPriorityGroups}
+            className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <HeartPulse className="w-4 h-4" />
+            <span>Grupos Prioritarios</span>
+          </button>
+        </div>
+      </section>
+
       {/* Executive Summary & Module Overview */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Resumen Ejecutivo de Salud Ocupacional
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Vigilancia médica, certificados de trabajos de alto riesgo, control de inmunizaciones y morbilidad diaria
+            Vigilancia médica, grupos prioritarios, certificados de alto riesgo, control de inmunizaciones, morbilidad diaria y pendientes
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {/* Certificados Alto Riesgo Summary */}
           <button
             type="button"
@@ -288,6 +398,70 @@ export function SsoDashboard({
             </div>
             <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
               {immunizationsSummary.upcoming30} dosis a pedir (30d) · {immunizationsSummary.overdue} vencidas/sin iniciar
+            </p>
+          </button>
+
+          {/* Grupos Prioritarios Summary */}
+          <button
+            type="button"
+            onClick={onOpenPriorityGroups}
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-rose-400 dark:hover:border-rose-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <HeartPulse className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels['priority-groups']}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {prioritySummary.active}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                activos en seguimiento ({prioritySummary.total} total)
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {prioritySummary.highRisk} prioridad alta · {prioritySummary.withAppointments} citas médicas programadas
+            </p>
+          </button>
+
+          {/* Pendientes y Recordatorios Summary */}
+          <button
+            type="button"
+            onClick={onOpenPendingTasks}
+            className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-sky-400 dark:hover:border-sky-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+                  <ListTodo className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels['pending-tasks']}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {pendSummary.avgPct}%
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                avance global ({pendSummary.pendingActs} pendientes)
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {clinicalReminders.reminders.length} alertas clínicas auto. · {pendSummary.activeNotes} notas rápidas
             </p>
           </button>
 
