@@ -555,15 +555,36 @@ export function ClinicalHistoryView({
               <Syringe className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               <span>Control de Inmunizaciones</span>
             </h3>
-            {consolidated.immunizationRecord && onOpenModuleForWorker && (
-              <button
-                type="button"
-                onClick={() => onOpenModuleForWorker('immunizations', w)}
-                className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-              >
-                Abrir carné de vacunas →
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-3">
+              {consolidated.immunizationRecord && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const immRec = consolidated.immunizationRecord;
+                    if (!immRec) return;
+                    void import('../utils/pdfGenerators').then(
+                      ({ generateWorkerVaccinationPdf }) =>
+                        generateWorkerVaccinationPdf(immRec, {
+                          workerProfile: w,
+                          vaccineScheme,
+                        })
+                    );
+                  }}
+                  className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                >
+                  Descargar PDF Vacunación
+                </button>
+              )}
+              {consolidated.immunizationRecord && onOpenModuleForWorker && (
+                <button
+                  type="button"
+                  onClick={() => onOpenModuleForWorker('immunizations', w)}
+                  className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                >
+                  Abrir carné de vacunas →
+                </button>
+              )}
+            </div>
           </div>
           {!consolidated.immunizationRecord ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -652,36 +673,50 @@ export function ClinicalHistoryView({
                           </div>
 
                           <div className="space-y-1">
-                            {vac.slots.map((slot, idx) => (
-                              <div
-                                key={`${vac.key}-${idx}`}
-                                className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-[11px] ${
-                                  slot.status === 'applied'
-                                    ? 'bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60'
-                                    : slot.status === 'scheduled'
-                                      ? 'bg-amber-100/75 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60'
-                                      : 'bg-white/70 dark:bg-slate-900/60 text-rose-700 dark:text-rose-300 border border-dashed border-rose-300/80 dark:border-rose-800/70'
-                                }`}
-                              >
-                                <span className="inline-flex items-center gap-1.5 font-semibold truncate">
-                                  {slot.status === 'applied' ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                  ) : slot.status === 'scheduled' ? (
-                                    <CalendarClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                                  ) : (
-                                    <CircleDashed className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+                            {vac.slots.map((slot, idx) => {
+                              const metaParts = [
+                                slot.lote ? `Lote: ${slot.lote}` : '',
+                                slot.aplicadoPor ? `Aplicó: ${slot.aplicadoPor}` : '',
+                                slot.institucion ? `Inst.: ${slot.institucion}` : '',
+                              ].filter(Boolean);
+                              return (
+                                <div
+                                  key={`${vac.key}-${idx}`}
+                                  className={`px-2 py-1 rounded-lg text-[11px] space-y-0.5 ${
+                                    slot.status === 'applied'
+                                      ? 'bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60'
+                                      : slot.status === 'scheduled'
+                                        ? 'bg-amber-100/75 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60'
+                                        : 'bg-white/70 dark:bg-slate-900/60 text-rose-700 dark:text-rose-300 border border-dashed border-rose-300/80 dark:border-rose-800/70'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                                      {slot.status === 'applied' ? (
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                      ) : slot.status === 'scheduled' ? (
+                                        <CalendarClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                      ) : (
+                                        <CircleDashed className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+                                      )}
+                                      <span className="truncate">{slot.label}</span>
+                                    </span>
+                                    <span className="font-mono font-bold tabular-nums shrink-0">
+                                      {slot.status === 'applied'
+                                        ? slot.displayDate
+                                        : slot.status === 'scheduled'
+                                          ? `Próx: ${slot.displayDate}`
+                                          : 'Falta'}
+                                    </span>
+                                  </div>
+                                  {metaParts.length > 0 && (
+                                    <div className="text-[10px] opacity-85 pl-5 truncate">
+                                      {metaParts.join(' · ')}
+                                    </div>
                                   )}
-                                  <span className="truncate">{slot.label}</span>
-                                </span>
-                                <span className="font-mono font-bold tabular-nums shrink-0">
-                                  {slot.status === 'applied'
-                                    ? slot.displayDate
-                                    : slot.status === 'scheduled'
-                                      ? `Próx: ${slot.displayDate}`
-                                      : 'Falta'}
-                                </span>
-                              </div>
-                            ))}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       );

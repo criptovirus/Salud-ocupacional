@@ -2,6 +2,7 @@ import {
   normalizeBirthDateToISO,
   type VaccineCatalogItem,
   type VaccineDoseConfig,
+  type VaccineDoseDetail,
   type VaccineWorkerRecord,
 } from '../types/sso';
 
@@ -13,6 +14,9 @@ export interface VaccineDoseSlot {
   isoDate: string;
   displayDate: string;
   status: DoseSlotStatus;
+  lote?: string;
+  aplicadoPor?: string;
+  institucion?: string;
 }
 
 export interface VaccineBreakdownItem {
@@ -262,6 +266,47 @@ export function setWorkerVaccineDoses(
   };
 }
 
+export function getWorkerVaccineDoseDetails(
+  worker: VaccineWorkerRecord,
+  vac: VaccineCatalogItem
+): VaccineDoseDetail[] {
+  const len = Math.max(1, vac.doses.length, getWorkerVaccineDoses(worker, vac).length);
+  const raw = worker.doseDetails?.[vac.key] || [];
+  const out: VaccineDoseDetail[] = [];
+  for (let i = 0; i < len; i++) {
+    const item = raw[i] || {};
+    out.push({
+      lote: String(item.lote || '').trim(),
+      aplicadoPor: String(item.aplicadoPor || '').trim(),
+      institucion: String(item.institucion || '').trim(),
+    });
+  }
+  return out;
+}
+
+export function setWorkerVaccineDoseDetails(
+  worker: VaccineWorkerRecord,
+  key: string,
+  details: VaccineDoseDetail[]
+): VaccineWorkerRecord {
+  const clean = details.map((item) => ({
+    lote: String(item?.lote || '').trim(),
+    aplicadoPor: String(item?.aplicadoPor || '').trim(),
+    institucion: String(item?.institucion || '').trim(),
+  }));
+  const hasAny = clean.some((d) => d.lote || d.aplicadoPor || d.institucion);
+  const nextDetails = { ...(worker.doseDetails || {}) };
+  if (hasAny) {
+    nextDetails[key] = clean;
+  } else {
+    delete nextDetails[key];
+  }
+  return {
+    ...worker,
+    doseDetails: nextDetails,
+  };
+}
+
 function getTodayLocalISO(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -285,12 +330,18 @@ export function buildVaccineBreakdown(
 
   return activeScheme.map((vac) => {
     const rawValues = getWorkerVaccineDoses(imm, vac);
+    const details = getWorkerVaccineDoseDetails(imm, vac);
     const slotCount = Math.max(vac.doses.length, rawValues.length);
     const slots: VaccineDoseSlot[] = [];
 
     for (let i = 0; i < slotCount; i++) {
       const label = vac.doses[i]?.label || `Dosis ${i + 1}`;
       const rawValue = String(rawValues[i] || '').trim();
+      const det = details[i] || {};
+      const lote = String(det.lote || '').trim();
+      const aplicadoPor = String(det.aplicadoPor || '').trim();
+      const institucion = String(det.institucion || '').trim();
+
       if (!rawValue) {
         slots.push({
           label,
@@ -298,6 +349,9 @@ export function buildVaccineBreakdown(
           isoDate: '',
           displayDate: '',
           status: 'missing',
+          lote,
+          aplicadoPor,
+          institucion,
         });
         continue;
       }
@@ -324,6 +378,9 @@ export function buildVaccineBreakdown(
         isoDate,
         displayDate: isoDate ? formatIsoToShort(isoDate) : rawValue,
         status,
+        lote,
+        aplicadoPor,
+        institucion,
       });
     }
 

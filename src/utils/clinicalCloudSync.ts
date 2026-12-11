@@ -175,6 +175,28 @@ export function normalizeVaccineWorker(raw: unknown, idx: number): VaccineWorker
       }
     });
   }
+  const doseDetails: Record<
+    string,
+    Array<{ lote?: string; aplicadoPor?: string; institucion?: string }>
+  > = {};
+  if (r.doseDetails && typeof r.doseDetails === 'object') {
+    Object.entries(r.doseDetails).forEach(([k, arr]) => {
+      if (Array.isArray(arr)) {
+        doseDetails[k] = arr.map((item) => {
+          const d = (item && typeof item === 'object' ? item : {}) as {
+            lote?: unknown;
+            aplicadoPor?: unknown;
+            institucion?: unknown;
+          };
+          return {
+            lote: String(d.lote || '').trim(),
+            aplicadoPor: String(d.aplicadoPor || '').trim(),
+            institucion: String(d.institucion || '').trim(),
+          };
+        });
+      }
+    });
+  }
   return {
     id: String(r.id || `W-${Date.now()}-${idx}`),
     empresa,
@@ -196,6 +218,7 @@ export function normalizeVaccineWorker(raw: unknown, idx: number): VaccineWorker
     inf: String(r.inf || ''),
     sar: String(r.sar || ''),
     customVaccines,
+    doseDetails,
     extraCols: r.extraCols || {},
   };
 }

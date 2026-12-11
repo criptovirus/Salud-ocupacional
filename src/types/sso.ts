@@ -407,6 +407,12 @@ export interface VaccineCatalogItem {
   doses: VaccineDoseConfig[];
 }
 
+export interface VaccineDoseDetail {
+  lote?: string;
+  aplicadoPor?: string;
+  institucion?: string;
+}
+
 export interface VaccineWorkerRecord {
   id: string;
   empresa: string;
@@ -426,6 +432,7 @@ export interface VaccineWorkerRecord {
   inf: string;
   sar: string;
   customVaccines?: Record<string, string[]>;
+  doseDetails?: Record<string, VaccineDoseDetail[]>;
   extraCols?: Record<string, unknown>;
 }
 

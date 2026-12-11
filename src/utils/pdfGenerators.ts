@@ -932,11 +932,18 @@ export async function generateWorkerClinicalHistoryPdf(
         ...breakdown.map((vac) => {
           const registeredText = vac.slots
             .filter((s) => s.status !== 'missing')
-            .map((s) =>
-              s.status === 'scheduled'
-                ? `${s.label}: Prog. ${s.displayDate}`
-                : `${s.label}: ${s.displayDate}`
-            )
+            .map((s) => {
+              const base =
+                s.status === 'scheduled'
+                  ? `${s.label}: Prog. ${s.displayDate}`
+                  : `${s.label}: ${s.displayDate}`;
+              const extraParts = [
+                s.lote ? `Lote ${s.lote}` : '',
+                s.aplicadoPor ? `Aplicó: ${s.aplicadoPor}` : '',
+                s.institucion ? `Inst.: ${s.institucion}` : '',
+              ].filter(Boolean);
+              return extraParts.length > 0 ? `${base} (${extraParts.join(' · ')})` : base;
+            })
             .join(' | ');
           const missingText = vac.slots
             .filter((s) => s.status === 'missing')
@@ -1026,5 +1033,252 @@ export async function generateWorkerClinicalHistoryPdf(
 
   const safeFile = worker.workerName.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '');
   doc.save(`Historia_Clinica_${safeFile}_${worker.workerId}.pdf`);
+}
+
+export async function generateWorkerVaccinationPdf(
+  workerImm: VaccineWorkerRecord,
+  options?: {
+    workerProfile?: WorkerProfile | null;
+    vaccineScheme?: VaccineCatalogItem[];
+  }
+): Promise<void> {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const w = doc.internal.pageSize.getWidth();
+  const m = 14;
+
+  const profile = options?.workerProfile || null;
+  const isRetired = !workerImm.activo || workerImm.empresa === 'RETIRADOS';
+  const companyLabel = (
+    (!isRetired ? workerImm.empresa : workerImm.empresaOrigen) ||
+    profile?.company ||
+    'PECSAMBIENTE'
+  ).toUpperCase();
+  const areaLabel = workerImm.area || (profile ? getWorkAreaLabel(profile) : '') || 'Sin área';
+  const roleLabel = workerImm.cargo || profile?.workerRole || 'Sin cargo';
+  const cedulaLabel = workerImm.cedula || profile?.workerId || '—';
+  const birthIso = normalizeBirthDateToISO(profile?.birthDate);
+  const birthDisplay = birthIso ? formatDateToDDMMYYYY(birthIso) : 'Sin registrar';
+  const ageVal = calculateAgeFromBirthDate(profile?.birthDate) || profile?.workerAge || '—';
+  const bloodType = profile?.bloodType || 'Sin registrar';
+  const statusLabel = isRetired
+    ? `RETIRADO${workerImm.fechaRetiro ? ` (${formatDateToDDMMYYYY(workerImm.fechaRetiro) || workerImm.fechaRetiro})` : ''}`
+    : workerImm.estadoDoc || 'ACTIVO / EN ESQUEMA';
+
+  // Header Banner
+  doc.setFillColor(11, 37, 69);
+  doc.roundedRect(m, 12, w - m * 2, 23, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(255, 255, 255);
+  doc.text('FICHA INDIVIDUAL DE VACUNACIÓN OCUPACIONAL', m + 5, 20);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.setTextColor(167, 243, 208);
+  doc.text(
+    sanitizePdfText(
+      `Código: PECS-SSA-DM-16  |  Empresa: ${companyLabel}  |  Emisión: ${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`
+    ),
+    m + 5,
+    26.5
+  );
+  doc.setTextColor(226, 232, 240);
+  doc.text(
+    sanitizePdfText(`Paciente: ${workerImm.nombre}  |  C.I.: ${cedulaLabel}`),
+    m + 5,
+    31.5
+  );
+
+  // 1. Datos del Paciente
+  let currentY = 41;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('1. Datos del Trabajador / Paciente', m, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: { fontSize: 8.1, cellPadding: 2.1, textColor: [15, 23, 42] },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 36 },
+      1: { cellWidth: 55 },
+      2: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 36 },
+      3: { cellWidth: 'auto' },
+    },
+    body: [
+      ['Apellidos y Nombres:', sanitizePdfText(workerImm.nombre), 'N° de Cédula:', sanitizePdfText(cedulaLabel)],
+      ['Empresa:', sanitizePdfText(companyLabel), 'Área Operativa:', sanitizePdfText(areaLabel)],
+      ['Cargo:', sanitizePdfText(roleLabel), 'Estado:', sanitizePdfText(statusLabel)],
+      ['Fecha Nacimiento:', `${birthDisplay} (${ageVal} años)`, 'Tipo de Sangre:', sanitizePdfText(bloodType)],
+    ],
+  });
+
+  // 2. Resumen del Esquema
+  const breakdown = buildVaccineBreakdown(workerImm, options?.vaccineScheme);
+  const totals = breakdown.reduce(
+    (acc, item) => ({
+      applied: acc.applied + item.appliedCount,
+      scheduled: acc.scheduled + item.scheduledCount,
+      missing: acc.missing + item.missingCount,
+    }),
+    { applied: 0, scheduled: 0, missing: 0 }
+  );
+
+  currentY = getLastAutoTableY(doc) + 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('2. Resumen de Cumplimiento del Esquema', m, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: { fontSize: 8.3, cellPadding: 2.2, halign: 'center' },
+    headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+    head: [['Vacunas en Esquema', 'Dosis Aplicadas', 'Dosis Programadas', 'Dosis Faltantes']],
+    body: [
+      [
+        String(breakdown.length),
+        String(totals.applied),
+        String(totals.scheduled),
+        String(totals.missing),
+      ],
+    ],
+  });
+
+  // 3. Detalle por Vacuna y Dosis (incluyendo Lote, Aplicado por e Institución)
+  currentY = getLastAutoTableY(doc) + 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('3. Registro Detallado de Dosis, Lotes y Responsables', m, currentY);
+
+  interface VacRowMeta {
+    vacIdx: number;
+    status: string;
+  }
+  const rowMetas: VacRowMeta[] = [];
+  const tableRows: string[][] = [];
+
+  breakdown.forEach((vac, vacIdx) => {
+    vac.slots.forEach((slot) => {
+      const statusText =
+        slot.status === 'applied'
+          ? 'Aplicada'
+          : slot.status === 'scheduled'
+            ? 'Programada'
+            : 'Faltante';
+      const dateText =
+        slot.status === 'missing' ? 'Sin registro' : slot.displayDate || slot.rawValue || '—';
+      rowMetas.push({ vacIdx, status: statusText });
+      tableRows.push([
+        sanitizePdfText(vac.name),
+        sanitizePdfText(slot.label),
+        statusText,
+        sanitizePdfText(dateText),
+        sanitizePdfText(slot.lote || '—'),
+        sanitizePdfText(slot.aplicadoPor || '—'),
+        sanitizePdfText(slot.institucion || '—'),
+      ]);
+    });
+  });
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: {
+      fontSize: 7.4,
+      cellPadding: 2,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.22,
+      valign: 'middle',
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+    },
+    headStyles: { fillColor: [11, 37, 69], textColor: 255, fontStyle: 'bold', fontSize: 7.6 },
+    columnStyles: {
+      0: { cellWidth: 32, fontStyle: 'bold' },
+      1: { cellWidth: 28 },
+      2: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+      3: { cellWidth: 22, halign: 'center' },
+      4: { cellWidth: 22 },
+      5: { cellWidth: 30 },
+      6: { cellWidth: 30 },
+    },
+    head: [['Vacuna', 'Dosis', 'Estado', 'Fecha', 'N° Lote', 'Aplicado por', 'Institución Encargada']],
+    body: tableRows,
+    didParseCell(data) {
+      if (data.section !== 'body') return;
+      const meta = rowMetas[data.row.index];
+      if (!meta) return;
+      if (meta.vacIdx % 2 === 1 && data.column.index !== 2) {
+        data.cell.styles.fillColor = [248, 250, 252];
+      }
+      if (data.column.index === 2) {
+        if (meta.status === 'Aplicada') {
+          data.cell.styles.fillColor = [236, 253, 245];
+          data.cell.styles.textColor = [6, 95, 70];
+        } else if (meta.status === 'Programada') {
+          data.cell.styles.fillColor = [255, 251, 235];
+          data.cell.styles.textColor = [180, 83, 9];
+        } else {
+          data.cell.styles.fillColor = [254, 242, 242];
+          data.cell.styles.textColor = [185, 28, 28];
+        }
+      }
+    },
+  });
+
+  // 4. Firmas y Validación
+  currentY = getLastAutoTableY(doc) + 8;
+  if (currentY > 250) {
+    doc.addPage();
+    currentY = 18;
+  }
+  const boxW = (w - m * 2 - 8) / 2;
+  doc.setDrawColor(203, 213, 225);
+  doc.rect(m, currentY, boxW, 24);
+  doc.rect(m + boxW + 8, currentY, boxW, 24);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(11, 37, 69);
+  doc.text('Responsable Médico / SSO / Vacunación', m + boxW / 2, currentY + 18, {
+    align: 'center',
+  });
+  doc.text('Firma del Trabajador / Paciente', m + boxW + 8 + boxW / 2, currentY + 18, {
+    align: 'center',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(sanitizePdfText(companyLabel), m + boxW / 2, currentY + 22, { align: 'center' });
+  doc.text(sanitizePdfText(`C.I.: ${cedulaLabel}`), m + boxW + 8 + boxW / 2, currentY + 22, {
+    align: 'center',
+  });
+
+  const pageCount = doc.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      sanitizePdfText(
+        `PECS-SSA-DM-16 · Ficha de Vacunación: ${workerImm.nombre} (${cedulaLabel}) · Página ${i} de ${pageCount}`
+      ),
+      m,
+      290
+    );
+  }
+
+  const safeName = (workerImm.nombre || 'Paciente')
+    .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9_]/g, '');
+  const safeId = (workerImm.cedula || 'SN').replace(/[^a-zA-Z0-9_-]/g, '');
+  doc.save(`Ficha_Vacunacion_${safeName}_${safeId}.pdf`);
 }
 
