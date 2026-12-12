@@ -2,17 +2,22 @@ import { COLLECTIONS, type CloudBatchOp } from '../services/firebase';
 import {
   MD19_AREAS,
   MD19_MONTHS,
+  type BotiquinInspection,
+  type BotiquinItemEntry,
+  type BotiquinItemStatus,
   type CompanyAreasItem,
   type Md19Record,
   type PendActivity,
   type PendColor,
   type PendPriority,
   type PendQuickNote,
+  type PendResponsible,
   type PendSection,
   type PendSubsection,
   type PriorityEvolution,
   type PriorityLevel,
   type PriorityWorkerRecord,
+  type TeamMemberDirectoryItem,
   type VaccineCatalogItem,
   type VaccineWorkerRecord,
 } from '../types/sso';
@@ -29,6 +34,11 @@ export const PRIORITY_GROUPS_CATALOG_KEY = 'pecs_ssa_dm07_priority_groups_v1';
 export const PRIORITY_DIAGNOSIS_CATALOG_KEY = 'pecs_ssa_dm07_diagnosis_catalog_v1';
 export const PEND_STORAGE_KEY = 'pecs_progresohub_pendientes_v1';
 export const PEND_NOTES_STORAGE_KEY = 'pecs_progresohub_quick_notes_v1';
+export const TEAM_USERS_STORAGE_KEY = 'pecs_team_users_dir_v1';
+export const BOTIQUINES_INSPECTIONS_KEY = 'pecs_botiquines_inspections_v1';
+export const BOTIQUINES_LOCATIONS_KEY = 'pecs_botiquines_locations_v1';
+export const BOTIQUINES_RESPONSABLES_KEY = 'pecs_botiquines_responsables_v1';
+export const BOTIQUINES_TEMPLATE_KEY = 'pecs_botiquines_template_b64_v1';
 export const AREAS_STORAGE_KEY = 'pecs_ssa_operational_areas_v1';
 export const COMPANIES_STORAGE_KEY = 'pecs_ssa_companies_areas_v1';
 export const CLEANUP_NON_DIR_LOCAL_KEY = 'pecs_ssa_cleanup_non_dir_v1';
@@ -38,10 +48,13 @@ export const DM16_META_DOC_ID = 'dm16_META';
 export const PG07_META_DOC_ID = 'pg07_META';
 export const PEND_DATA_DOC_ID = 'pend_DATA';
 export const PEND_NOTES_DOC_ID = 'pend_NOTES';
+export const TEAM_USERS_DOC_ID = 'pend_TEAM_USERS';
+export const BOTIQUINES_META_DOC_ID = 'botiquines_META';
 export const AREAS_DATA_DOC_ID = 'areas_DATA';
 export const CLEANUP_NON_DIR_CLOUD_DOC_ID = 'cleanup_non_dir_v1';
 const DM16_CHUNK_SIZE = 250;
 const PG07_CHUNK_SIZE = 150;
+const BOTIQUINES_CHUNK_SIZE = 50;
 
 export const DEFAULT_PRIORITY_GROUPS: string[] = [
   'Adulto mayor (≥60 años)',
@@ -280,6 +293,9 @@ export interface MorbidityCloudDoc {
   diagnosisCatalog?: string[];
   sections?: unknown[];
   quickNotes?: unknown[];
+  members?: unknown[];
+  locations?: unknown[];
+  responsables?: unknown[];
   areas?: unknown[];
   companies?: unknown[];
   initialized?: boolean;
@@ -831,11 +847,48 @@ const VALID_PEND_COLORS: readonly PendColor[] = [
 ];
 const VALID_PEND_PRIOS: readonly PendPriority[] = ['Baja', 'Media', 'Alta', 'Crítica'];
 
+export function normalizePendResponsibles(raw: unknown): PendResponsible[] {
+  if (!Array.isArray(raw)) return [];
+  const result: PendResponsible[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item) => {
+    if (typeof item === 'string') {
+      const name = item.trim();
+      if (!name) return;
+      const key = `name:${name.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push({ name });
+      return;
+    }
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Partial<PendResponsible>;
+    const name = String(obj.name || '').trim();
+    const uid = String(obj.uid || '').trim();
+    const email = String(obj.email || '').trim().toLowerCase();
+    if (!name && !email) return;
+    const key = uid
+      ? `uid:${uid}`
+      : email
+        ? `email:${email}`
+        : `name:${name.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({
+      ...(uid ? { uid } : {}),
+      ...(email ? { email } : {}),
+      name: name || email,
+    });
+  });
+  return result;
+}
+
 export function normalizePendActivity(raw: unknown, idx: number): PendActivity {
   const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<PendActivity>;
   const prio = VALID_PEND_PRIOS.includes(a.priority as PendPriority)
     ? (a.priority as PendPriority)
     : 'Media';
+  const responsibles = normalizePendResponsibles(a.responsibles);
   return {
     id: String(a.id || `act_${Date.now()}_${idx}`),
     title: String(a.title || 'Actividad'),
@@ -843,6 +896,9 @@ export function normalizePendActivity(raw: unknown, idx: number): PendActivity {
     progress: Math.max(0, Math.min(100, Number(a.progress) || 0)),
     dueDate: String(a.dueDate || ''),
     priority: prio,
+    ...(responsibles.length > 0 ? { responsibles } : {}),
+    ...(a.closedBy ? { closedBy: String(a.closedBy).trim() } : {}),
+    ...(a.closedAt ? { closedAt: String(a.closedAt).trim() } : {}),
   };
 }
 
@@ -1269,5 +1325,310 @@ export function buildAreasCloudOp(
     },
   };
 }
+
+// =========================================================================
+// DIRECTORIO DE USUARIOS DEL EQUIPO (Para asignación de responsables)
+// =========================================================================
+export function normalizeTeamMembersList(raw: unknown): TeamMemberDirectoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const map = new Map<string, TeamMemberDirectoryItem>();
+  raw.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Partial<TeamMemberDirectoryItem>;
+    const uid = String(obj.uid || '').trim();
+    const email = String(obj.email || '').trim().toLowerCase();
+    const fullName = String(obj.fullName || '').trim();
+    if (!uid && !email && !fullName) return;
+    const key = uid || email || fullName.toLowerCase();
+    map.set(key, {
+      uid,
+      email,
+      ...(obj.username ? { username: String(obj.username).trim() } : {}),
+      fullName: fullName || email || uid,
+      ...(obj.roleLabel ? { roleLabel: String(obj.roleLabel).trim() } : {}),
+    });
+  });
+  return Array.from(map.values()).sort((a, b) =>
+    a.fullName.localeCompare(b.fullName)
+  );
+}
+
+export function loadInitialTeamUsers(): TeamMemberDirectoryItem[] {
+  try {
+    const raw = localStorage.getItem(TEAM_USERS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return normalizeTeamMembersList(parsed);
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveTeamUsersToLocal(members: TeamMemberDirectoryItem[]): void {
+  try {
+    localStorage.setItem(TEAM_USERS_STORAGE_KEY, JSON.stringify(members));
+  } catch {
+    // ignore
+  }
+}
+
+export function parseTeamUsersFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  members: TeamMemberDirectoryItem[];
+} {
+  const docItem = docs.find((d) => d.id === TEAM_USERS_DOC_ID);
+  if (!docItem || !docItem.initialized) {
+    return { initialized: false, members: [] };
+  }
+  return {
+    initialized: true,
+    members: normalizeTeamMembersList(docItem.members),
+  };
+}
+
+export function buildTeamUsersCloudOp(
+  members: TeamMemberDirectoryItem[],
+  updatedBy: string
+): CloudBatchOp {
+  return {
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: TEAM_USERS_DOC_ID,
+    data: {
+      initialized: true,
+      members: normalizeTeamMembersList(members),
+      updatedAt: new Date().toISOString(),
+      updatedBy,
+    },
+  };
+}
+
+// =========================================================================
+// BOTIQUINES FIJOS (PECS-RE-SSA-09 A)
+// =========================================================================
+export const BOTIQUINES_DEFAULT_LOCATIONS: string[] = [
+  'Base El Coca - Enfermería',
+  'Bloque 61 - Dayuma (Campamento)',
+  'Oficinas Administrativas',
+  'Taller Mecánico / Mantenimiento',
+  'Bodega General',
+];
+
+export function normalizeBotiquinItem(raw: unknown, idx: number): BotiquinItemEntry {
+  const it = (raw && typeof raw === 'object' ? raw : {}) as Partial<BotiquinItemEntry>;
+  const rawStatus = String(it.status || 'OK').toUpperCase();
+  const status: BotiquinItemStatus =
+    rawStatus === 'NO OK' || rawStatus === 'N/A' ? rawStatus : 'OK';
+  return {
+    row: typeof it.row === 'number' ? it.row : 10 + idx,
+    minQty: Math.max(0, Number(it.minQty) || 0),
+    name: String(it.name || ''),
+    actualQty: Math.max(0, Number(it.actualQty) || 0),
+    status,
+    expiryDate: String(it.expiryDate || ''),
+    observation: String(it.observation || ''),
+    isExtra: Boolean(it.isExtra),
+  };
+}
+
+export function normalizeBotiquinInspection(
+  raw: unknown,
+  idx: number
+): BotiquinInspection {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<BotiquinInspection>;
+  return {
+    id: String(r.id || `insp_${Date.now()}_${idx}`),
+    responsable: String(r.responsable || '').trim(),
+    ubicacion: String(r.ubicacion || '').trim(),
+    fecha: String(r.fecha || ''),
+    revisadoPor: String(r.revisadoPor || '').trim(),
+    mantenimiento: r.mantenimiento === 'SÍ' ? 'SÍ' : 'NO',
+    obsGenerales: String(r.obsGenerales || ''),
+    firmaDataUrl: String(r.firmaDataUrl || ''),
+    items: Array.isArray(r.items)
+      ? r.items.map((item, i) => normalizeBotiquinItem(item, i))
+      : [],
+    ...(r.updatedAt ? { updatedAt: String(r.updatedAt) } : {}),
+  };
+}
+
+export function loadInitialBotiquinInspections(): BotiquinInspection[] {
+  try {
+    const raw = localStorage.getItem(BOTIQUINES_INSPECTIONS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item, i) => normalizeBotiquinInspection(item, i));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveBotiquinInspectionsToLocal(list: BotiquinInspection[]): void {
+  try {
+    localStorage.setItem(BOTIQUINES_INSPECTIONS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadInitialBotiquinLocations(): string[] {
+  try {
+    const raw = localStorage.getItem(BOTIQUINES_LOCATIONS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((s) => String(s).trim()).filter(Boolean);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [...BOTIQUINES_DEFAULT_LOCATIONS];
+}
+
+export function saveBotiquinLocationsToLocal(list: string[]): void {
+  try {
+    localStorage.setItem(BOTIQUINES_LOCATIONS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadInitialBotiquinResponsables(): string[] {
+  try {
+    const raw = localStorage.getItem(BOTIQUINES_RESPONSABLES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((s) => String(s).trim()).filter(Boolean);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveBotiquinResponsablesToLocal(list: string[]): void {
+  try {
+    localStorage.setItem(BOTIQUINES_RESPONSABLES_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function parseBotiquinesFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  inspections: BotiquinInspection[];
+  locations?: string[];
+  responsables?: string[];
+  chunkCount: number;
+} {
+  const bDocs = docs.filter((d) => d.id.startsWith('botiquines_'));
+  if (bDocs.length === 0) {
+    return { initialized: false, inspections: [], chunkCount: 0 };
+  }
+
+  const metaDoc = bDocs.find((d) => d.id === BOTIQUINES_META_DOC_ID);
+  const chunkDocs = bDocs
+    .filter((d) => d.id.startsWith('botiquines_CHUNK_'))
+    .sort((a, b) => {
+      const ai = Number(a.chunkIndex ?? a.id.replace('botiquines_CHUNK_', '')) || 0;
+      const bi = Number(b.chunkIndex ?? b.id.replace('botiquines_CHUNK_', '')) || 0;
+      return ai - bi;
+    });
+
+  const activeChunkCount =
+    typeof metaDoc?.chunkCount === 'number' ? metaDoc.chunkCount : chunkDocs.length;
+
+  const inspections: BotiquinInspection[] = [];
+  chunkDocs.forEach((cd, idx) => {
+    const cIdx = Number(cd.chunkIndex ?? cd.id.replace('botiquines_CHUNK_', '')) ?? idx;
+    if (cIdx >= activeChunkCount) return;
+    if (Array.isArray(cd.records)) {
+      cd.records.forEach((raw, rIdx) => {
+        inspections.push(normalizeBotiquinInspection(raw, inspections.length + rIdx));
+      });
+    }
+  });
+
+  return {
+    initialized: true,
+    inspections,
+    locations: Array.isArray(metaDoc?.locations)
+      ? metaDoc.locations.map((s) => String(s).trim()).filter(Boolean)
+      : undefined,
+    responsables: Array.isArray(metaDoc?.responsables)
+      ? metaDoc.responsables.map((s) => String(s).trim()).filter(Boolean)
+      : undefined,
+    chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+  };
+}
+
+export function buildBotiquinesCloudBatchOps(
+  nextInspections: BotiquinInspection[],
+  prevChunkCount: number,
+  updatedBy: string,
+  locations: string[],
+  responsables: string[]
+): { ops: CloudBatchOp[]; newChunkCount: number } {
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const newChunkCount =
+    nextInspections.length === 0
+      ? 0
+      : Math.ceil(nextInspections.length / BOTIQUINES_CHUNK_SIZE);
+
+  for (let i = 0; i < newChunkCount; i++) {
+    const slice = nextInspections.slice(
+      i * BOTIQUINES_CHUNK_SIZE,
+      (i + 1) * BOTIQUINES_CHUNK_SIZE
+    );
+    ops.push({
+      type: 'set',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `botiquines_CHUNK_${i}`,
+      data: {
+        chunkIndex: i,
+        records: slice,
+        count: slice.length,
+        updatedAt: now,
+        updatedBy,
+      },
+    });
+  }
+
+  for (let j = newChunkCount; j < prevChunkCount; j++) {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `botiquines_CHUNK_${j}`,
+    });
+  }
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: BOTIQUINES_META_DOC_ID,
+    data: {
+      initialized: true,
+      chunkCount: newChunkCount,
+      total: nextInspections.length,
+      locations,
+      responsables,
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return { ops, newChunkCount };
+}
+
 
 

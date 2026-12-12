@@ -30,6 +30,7 @@ export type AppTab =
   | 'immunizations'
   | 'priority-groups'
   | 'pending-tasks'
+  | 'botiquines'
   | 'workers'
   | 'clinical-history'
   | 'operational-areas'
@@ -196,6 +197,20 @@ export interface PriorityWorkerRecord {
 export type PendPriority = 'Baja' | 'Media' | 'Alta' | 'Crítica';
 export type PendColor = 'blue' | 'emerald' | 'indigo' | 'amber' | 'rose' | 'purple' | 'cyan';
 
+export interface PendResponsible {
+  uid?: string;
+  email?: string;
+  name: string;
+}
+
+export interface TeamMemberDirectoryItem {
+  uid: string;
+  email: string;
+  username?: string;
+  fullName: string;
+  roleLabel?: string;
+}
+
 export interface PendActivity {
   id: string;
   title: string;
@@ -203,6 +218,9 @@ export interface PendActivity {
   progress: number;
   dueDate: string;
   priority: PendPriority;
+  responsibles?: PendResponsible[];
+  closedBy?: string;
+  closedAt?: string;
 }
 
 export interface PendSubsection {
@@ -228,6 +246,32 @@ export interface PendQuickNote {
   urgent: boolean;
   done: boolean;
   createdAt: string;
+}
+
+export type BotiquinItemStatus = 'OK' | 'NO OK' | 'N/A';
+
+export interface BotiquinItemEntry {
+  row: number;
+  minQty: number;
+  name: string;
+  actualQty: number;
+  status: BotiquinItemStatus;
+  expiryDate: string;
+  observation: string;
+  isExtra: boolean;
+}
+
+export interface BotiquinInspection {
+  id: string;
+  responsable: string;
+  ubicacion: string;
+  fecha: string;
+  revisadoPor: string;
+  mantenimiento: 'NO' | 'SÍ';
+  obsGenerales: string;
+  firmaDataUrl: string;
+  items: BotiquinItemEntry[];
+  updatedAt?: string;
 }
 
 export interface VitalSigns {

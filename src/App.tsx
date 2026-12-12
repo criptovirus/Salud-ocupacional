@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   Activity,
+  BriefcaseMedical,
   Building2,
   Check,
   ClipboardList,
@@ -41,6 +42,7 @@ import {
   PRIMARY_OWNER_EMAIL,
   ROLE_LABELS,
   type AppTab,
+  type BotiquinInspection,
   type CertificateRecord,
   type CompanyAreasItem,
   type Md19Record,
@@ -49,6 +51,7 @@ import {
   type PendSection,
   type PriorityWorkerRecord,
   type ProtocolTemplates,
+  type TeamMemberDirectoryItem,
   type ToastItem,
   type UserAccount,
   type UserRole,
@@ -57,16 +60,24 @@ import {
   type WorkerProfile,
 } from './types/sso';
 import {
+  BOTIQUINES_INSPECTIONS_KEY,
+  BOTIQUINES_LOCATIONS_KEY,
+  BOTIQUINES_RESPONSABLES_KEY,
   buildAreasCloudOp,
+  buildBotiquinesCloudBatchOps,
   buildImmunizationsCloudBatchOps,
   buildMorbidityCloudBatchOps,
   buildPendNotesCloudOp,
   buildPendSectionsCloudOp,
   buildPriorityGroupsCloudBatchOps,
+  buildTeamUsersCloudOp,
   CLEANUP_NON_DIR_CLOUD_DOC_ID,
   COMPANIES_STORAGE_KEY,
   flattenCompanyAreas,
   IMM_STORAGE_KEY,
+  loadInitialBotiquinInspections,
+  loadInitialBotiquinLocations,
+  loadInitialBotiquinResponsables,
   loadInitialCompanyAreas,
   loadInitialImmunizationWorkers,
   loadInitialMorbidityRecords,
@@ -75,25 +86,33 @@ import {
   loadInitialPriorityDiagnosisCatalog,
   loadInitialPriorityGroupsCatalog,
   loadInitialPriorityWorkers,
+  loadInitialTeamUsers,
   loadInitialVaccineScheme,
   MORB_STORAGE_KEY,
+  normalizeBotiquinInspection,
   normalizeCompanyAreasList,
   normalizeCompanyName,
   normalizeMd19Record,
   normalizePendQuickNote,
   normalizePendSection,
   normalizePriorityWorker,
+  normalizeTeamMembersList,
   normalizeVaccineWorker,
   parseAreasFromCloudDocs,
+  parseBotiquinesFromCloudDocs,
   parseImmunizationsFromCloudDocs,
   parseMorbidityFromCloudDocs,
   parsePendFromCloudDocs,
   parsePriorityGroupsFromCloudDocs,
+  parseTeamUsersFromCloudDocs,
   PEND_NOTES_STORAGE_KEY,
   PEND_STORAGE_KEY,
   PRIORITY_DIAGNOSIS_CATALOG_KEY,
   PRIORITY_GROUPS_CATALOG_KEY,
   PRIORITY_STORAGE_KEY,
+  saveBotiquinInspectionsToLocal,
+  saveBotiquinLocationsToLocal,
+  saveBotiquinResponsablesToLocal,
   saveCompanyAreasToLocal,
   saveImmunizationsToLocal,
   saveMorbidityToLocal,
@@ -102,7 +121,9 @@ import {
   savePriorityDiagnosisCatalogToLocal,
   savePriorityGroupsCatalogToLocal,
   savePriorityWorkersToLocal,
+  saveTeamUsersToLocal,
   saveVaccineSchemeToLocal,
+  TEAM_USERS_STORAGE_KEY,
   type MorbidityCloudDoc,
 } from './utils/clinicalCloudSync';
 import { buildClinicalReminders } from './utils/clinicalReminders';
@@ -146,6 +167,11 @@ const PriorityGroupsView = lazy(() =>
 const PendingTasksView = lazy(() =>
   import('./components/PendingTasksView').then((m) => ({
     default: m.PendingTasksView,
+  }))
+);
+const BotiquinesView = lazy(() =>
+  import('./components/BotiquinesView').then((m) => ({
+    default: m.BotiquinesView,
   }))
 );
 const WorkersDirectoryView = lazy(() =>
@@ -202,6 +228,7 @@ const STORAGE_KEYS = {
   WORKERS: 'pecs_trabajadores_dir_v1',
   PROTOCOLS: 'pecs_protocolos_medicos_v1',
   THEME: 'pecs_theme_mode_v1',
+  FONT_SIZE: 'pecs_base_font_size_v1',
   NAV_LABELS: 'pecs_nav_labels_v1',
   SIDEBAR_HIDDEN: 'pecs_sidebar_hidden_v1',
 };
@@ -213,6 +240,7 @@ const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   immunizations: 'Inmunizaciones',
   'priority-groups': 'Grupos Prioritarios',
   'pending-tasks': 'Pendientes',
+  botiquines: 'Botiquines',
   workers: 'Directorio Trabajadores',
   'clinical-history': 'Historia Clínica',
   'operational-areas': 'Empresas y Áreas',
@@ -266,6 +294,40 @@ export default function App() {
       // ignore
     }
   }, [isDark]);
+
+  // Global font-size adjuster (ported from Botiquines, applied to entire project)
+  const [fontSizePx, setFontSizePx] = useState<number>(() => {
+    try {
+      const saved =
+        localStorage.getItem(STORAGE_KEYS.FONT_SIZE) ||
+        localStorage.getItem('pecs_botiquines_fontsize_v1');
+      const parsed = parseInt(saved || '16', 10);
+      if (!Number.isNaN(parsed)) {
+        return Math.min(22, Math.max(12, parsed));
+      }
+    } catch {
+      // ignore
+    }
+    return 16;
+  });
+  const fontWheelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      '--base-font-size',
+      `${fontSizePx}px`
+    );
+    try {
+      localStorage.setItem(STORAGE_KEYS.FONT_SIZE, String(fontSizePx));
+      localStorage.setItem('pecs_botiquines_fontsize_v1', String(fontSizePx));
+    } catch {
+      // ignore
+    }
+  }, [fontSizePx]);
+
+  const stepFontSize = useCallback((delta: number) => {
+    setFontSizePx((prev) => Math.min(22, Math.max(12, prev + delta)));
+  }, []);
 
   const toggleTheme = useCallback(
     (event?: ReactMouseEvent<HTMLButtonElement>) => {
@@ -435,6 +497,18 @@ export default function App() {
   const [pendQuickNotes, setPendQuickNotes] = useState<PendQuickNote[]>(() =>
     loadInitialPendNotes()
   );
+  const [teamUsers, setTeamUsers] = useState<TeamMemberDirectoryItem[]>(() =>
+    loadInitialTeamUsers()
+  );
+  const [botiquinInspections, setBotiquinInspections] = useState<
+    BotiquinInspection[]
+  >(() => loadInitialBotiquinInspections());
+  const [botiquinLocations, setBotiquinLocations] = useState<string[]>(() =>
+    loadInitialBotiquinLocations()
+  );
+  const [botiquinResponsables, setBotiquinResponsables] = useState<string[]>(
+    () => loadInitialBotiquinResponsables()
+  );
   const [companyAreas, setCompanyAreas] = useState<CompanyAreasItem[]>(() =>
     loadInitialCompanyAreas()
   );
@@ -453,15 +527,24 @@ export default function App() {
   const diagnosisCatalogRef = useRef<string[]>(diagnosisCatalog);
   const pendSectionsRef = useRef<PendSection[]>(pendSections);
   const pendNotesRef = useRef<PendQuickNote[]>(pendQuickNotes);
+  const teamUsersRef = useRef<TeamMemberDirectoryItem[]>(teamUsers);
+  const botiquinInspectionsRef = useRef<BotiquinInspection[]>(
+    botiquinInspections
+  );
+  const botiquinLocationsRef = useRef<string[]>(botiquinLocations);
+  const botiquinResponsablesRef = useRef<string[]>(botiquinResponsables);
   const companyAreasRef = useRef<CompanyAreasItem[]>(companyAreas);
   const operationalAreasRef = useRef<string[]>(operationalAreas);
   const immChunkCountRef = useRef<number>(0);
   const pgChunkCountRef = useRef<number>(0);
+  const botiquinesChunkCountRef = useRef<number>(0);
   const morbMigratedRef = useRef<boolean>(false);
   const immMigratedRef = useRef<boolean>(false);
   const pgMigratedRef = useRef<boolean>(false);
   const pendDataMigratedRef = useRef<boolean>(false);
   const pendNotesMigratedRef = useRef<boolean>(false);
+  const teamUsersMigratedRef = useRef<boolean>(false);
+  const botiquinesMigratedRef = useRef<boolean>(false);
   const areasMigratedRef = useRef<boolean>(false);
   const cleanupNonDirRanRef = useRef<boolean>(false);
   const workersCloudSeenRef = useRef<boolean>(false);
@@ -476,6 +559,10 @@ export default function App() {
   diagnosisCatalogRef.current = diagnosisCatalog;
   pendSectionsRef.current = pendSections;
   pendNotesRef.current = pendQuickNotes;
+  teamUsersRef.current = teamUsers;
+  botiquinInspectionsRef.current = botiquinInspections;
+  botiquinLocationsRef.current = botiquinLocations;
+  botiquinResponsablesRef.current = botiquinResponsables;
   companyAreasRef.current = companyAreas;
   operationalAreasRef.current = operationalAreas;
   const [protocolTemplates, setProtocolTemplates] = useState<ProtocolTemplates>(
@@ -529,6 +616,7 @@ export default function App() {
         saved['priority-groups'] || DEFAULT_NAV_LABELS['priority-groups'],
       'pending-tasks':
         saved['pending-tasks'] || DEFAULT_NAV_LABELS['pending-tasks'],
+      botiquines: saved.botiquines || DEFAULT_NAV_LABELS.botiquines,
       workers: saved.workers || DEFAULT_NAV_LABELS.workers,
       'clinical-history':
         saved['clinical-history'] || DEFAULT_NAV_LABELS['clinical-history'],
@@ -630,6 +718,37 @@ export default function App() {
           if (Array.isArray(parsed)) {
             setPendQuickNotes(parsed.map((item, idx) => normalizePendQuickNote(item, idx)));
           }
+        } else if (ev.key === TEAM_USERS_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setTeamUsers(normalizeTeamMembersList(parsed));
+          }
+        } else if (ev.key === BOTIQUINES_INSPECTIONS_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setBotiquinInspections(
+              parsed.map((item, idx) => normalizeBotiquinInspection(item, idx))
+            );
+          }
+        } else if (ev.key === BOTIQUINES_LOCATIONS_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setBotiquinLocations(
+              parsed.map((s) => String(s).trim()).filter(Boolean)
+            );
+          }
+        } else if (ev.key === BOTIQUINES_RESPONSABLES_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setBotiquinResponsables(
+              parsed.map((s) => String(s).trim()).filter(Boolean)
+            );
+          }
+        } else if (ev.key === STORAGE_KEYS.FONT_SIZE) {
+          const parsed = parseInt(ev.newValue, 10);
+          if (!Number.isNaN(parsed)) {
+            setFontSizePx(Math.min(22, Math.max(12, parsed)));
+          }
         } else if (ev.key === COMPANIES_STORAGE_KEY) {
           const parsed = JSON.parse(ev.newValue);
           if (Array.isArray(parsed)) {
@@ -649,6 +768,19 @@ export default function App() {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+
+  // Mouse wheel listener for the font-size adjuster control in top bar
+  useEffect(() => {
+    const el = fontWheelRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 1 : -1;
+      setFontSizePx((prev) => Math.min(22, Math.max(12, prev + delta)));
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [currentUser]);
 
   // Firebase Authentication state observer
   useEffect(() => {
@@ -1084,6 +1216,85 @@ export default function App() {
                   buildPendNotesCloudOp(pendNotesRef.current, userEmail),
                 ]);
               }
+
+              // Directorio compartido de equipo para asignar responsables en Pendientes
+              const teamParsed = parseTeamUsersFromCloudDocs(cloudDocs);
+              const currentMember: TeamMemberDirectoryItem = {
+                uid: currentUser.uid,
+                email: (currentUser.email || '').trim().toLowerCase(),
+                username: currentUser.username,
+                fullName: currentUser.fullName,
+                roleLabel: currentUser.roleLabel,
+              };
+              if (teamParsed.initialized) {
+                teamUsersMigratedRef.current = true;
+                const hasMe = teamParsed.members.some(
+                  (m) =>
+                    (m.uid && m.uid === currentMember.uid) ||
+                    (m.email &&
+                      currentMember.email &&
+                      m.email === currentMember.email)
+                );
+                const mergedTeam = hasMe
+                  ? teamParsed.members
+                  : normalizeTeamMembersList([
+                      ...teamParsed.members,
+                      currentMember,
+                    ]);
+                setTeamUsers(mergedTeam);
+                saveTeamUsersToLocal(mergedTeam);
+                if (!hasMe && isEditor) {
+                  void fb.commitCloudBatch([
+                    buildTeamUsersCloudOp(mergedTeam, userEmail),
+                  ]);
+                }
+              } else if (isEditor && !teamUsersMigratedRef.current) {
+                teamUsersMigratedRef.current = true;
+                const seedTeam = normalizeTeamMembersList([
+                  ...teamUsersRef.current,
+                  currentMember,
+                ]);
+                setTeamUsers(seedTeam);
+                saveTeamUsersToLocal(seedTeam);
+                void fb.commitCloudBatch([
+                  buildTeamUsersCloudOp(seedTeam, userEmail),
+                ]);
+              }
+
+              // Botiquines Fijos (PECS-RE-SSA-09 A)
+              const botiquinesParsed = parseBotiquinesFromCloudDocs(cloudDocs);
+              if (botiquinesParsed.initialized) {
+                botiquinesMigratedRef.current = true;
+                botiquinesChunkCountRef.current = botiquinesParsed.chunkCount;
+                setBotiquinInspections(botiquinesParsed.inspections);
+                saveBotiquinInspectionsToLocal(botiquinesParsed.inspections);
+                if (
+                  botiquinesParsed.locations &&
+                  botiquinesParsed.locations.length > 0
+                ) {
+                  setBotiquinLocations(botiquinesParsed.locations);
+                  saveBotiquinLocationsToLocal(botiquinesParsed.locations);
+                }
+                if (botiquinesParsed.responsables) {
+                  setBotiquinResponsables(botiquinesParsed.responsables);
+                  saveBotiquinResponsablesToLocal(
+                    botiquinesParsed.responsables
+                  );
+                }
+              } else if (isEditor && !botiquinesMigratedRef.current) {
+                botiquinesMigratedRef.current = true;
+                const { ops, newChunkCount } = buildBotiquinesCloudBatchOps(
+                  botiquinInspectionsRef.current,
+                  0,
+                  userEmail,
+                  botiquinLocationsRef.current,
+                  botiquinResponsablesRef.current
+                );
+                botiquinesChunkCountRef.current = newChunkCount;
+                if (ops.length > 0) {
+                  void fb.commitCloudBatch(ops);
+                }
+              }
             }
           ),
           fb.subscribeDoc<Partial<ProtocolTemplates>>(
@@ -1119,6 +1330,7 @@ export default function App() {
                   cloudLabels['priority-groups'] || prev['priority-groups'],
                 'pending-tasks':
                   cloudLabels['pending-tasks'] || prev['pending-tasks'],
+                botiquines: cloudLabels.botiquines || prev.botiquines,
                 workers: cloudLabels.workers || prev.workers,
                 'clinical-history':
                   cloudLabels['clinical-history'] || prev['clinical-history'],
@@ -1137,6 +1349,31 @@ export default function App() {
               COLLECTIONS.USERS,
               (cloudUsers) => {
                 setUsers(cloudUsers);
+                const mappedTeam = normalizeTeamMembersList(
+                  cloudUsers
+                    .filter((u) => u.active !== false)
+                    .map((u) => ({
+                      uid: u.uid,
+                      email: u.email,
+                      username: u.username,
+                      fullName: u.fullName,
+                      roleLabel: u.roleLabel,
+                    }))
+                );
+                if (mappedTeam.length > 0) {
+                  const prevJson = JSON.stringify(teamUsersRef.current);
+                  const nextJson = JSON.stringify(mappedTeam);
+                  if (prevJson !== nextJson) {
+                    setTeamUsers(mappedTeam);
+                    saveTeamUsersToLocal(mappedTeam);
+                    void fb.commitCloudBatch([
+                      buildTeamUsersCloudOp(
+                        mappedTeam,
+                        currentUser.email || currentUser.uid
+                      ),
+                    ]);
+                  }
+                }
               }
             )
           );
@@ -1949,6 +2186,42 @@ export default function App() {
     [currentUser, notify]
   );
 
+  const handleSaveBotiquines = useCallback(
+    async (
+      nextInspections: BotiquinInspection[],
+      nextLocations: string[],
+      nextResponsables: string[]
+    ) => {
+      setBotiquinInspections(nextInspections);
+      setBotiquinLocations(nextLocations);
+      setBotiquinResponsables(nextResponsables);
+      saveBotiquinInspectionsToLocal(nextInspections);
+      saveBotiquinLocationsToLocal(nextLocations);
+      saveBotiquinResponsablesToLocal(nextResponsables);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildBotiquinesCloudBatchOps(
+        nextInspections,
+        botiquinesChunkCountRef.current,
+        currentUser.email || currentUser.uid,
+        nextLocations,
+        nextResponsables
+      );
+      botiquinesChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, notify]
+  );
+
   const handleSaveCompanyAreas = useCallback(
     async (nextCompanies: CompanyAreasItem[]) => {
       const normalized = normalizeCompanyAreasList(nextCompanies);
@@ -2250,6 +2523,8 @@ export default function App() {
       'pending-tasks':
         draftNavLabels['pending-tasks'].trim() ||
         DEFAULT_NAV_LABELS['pending-tasks'],
+      botiquines:
+        draftNavLabels.botiquines.trim() || DEFAULT_NAV_LABELS.botiquines,
       workers: draftNavLabels.workers.trim() || DEFAULT_NAV_LABELS.workers,
       'clinical-history':
         draftNavLabels['clinical-history'].trim() ||
@@ -2352,6 +2627,12 @@ export default function App() {
       icon: ListTodo,
       visible: true,
       badge: pendingAlertsBadgeCount,
+    },
+    {
+      id: 'botiquines',
+      label: navLabels.botiquines,
+      icon: BriefcaseMedical,
+      visible: true,
     },
     {
       id: 'workers',
@@ -2671,6 +2952,46 @@ export default function App() {
               {records.length} cert. · {workers.length} trab.
             </span>
             <PWAInstallButton />
+            {/* Control Global de Tamaño de Letra (Rueda del ratón + botones) */}
+            <div
+              ref={fontWheelRef}
+              title="Gira la rueda del ratón o usa - / + para cambiar el tamaño de letra de todo el proyecto"
+              className="select-none cursor-ns-resize inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-emerald-500 transition"
+            >
+              <button
+                type="button"
+                onClick={() => stepFontSize(-1)}
+                disabled={fontSizePx <= 12}
+                className="w-5 h-5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold disabled:opacity-40 cursor-pointer"
+                title="Reducir letra"
+                aria-label="Reducir tamaño de letra"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={() => setFontSizePx(16)}
+                className="inline-flex items-center gap-1 px-1 cursor-ns-resize"
+                title="Clic para restablecer a 16px"
+              >
+                <span className="text-emerald-600 dark:text-emerald-400 font-extrabold text-sm leading-none">
+                  A
+                </span>
+                <span className="text-slate-600 dark:text-slate-300 font-mono text-[11px] tabular-nums">
+                  {fontSizePx}px
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => stepFontSize(1)}
+                disabled={fontSizePx >= 22}
+                className="w-5 h-5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold disabled:opacity-40 cursor-pointer"
+                title="Aumentar letra"
+                aria-label="Aumentar tamaño de letra"
+              >
+                +
+              </button>
+            </div>
             <button
               ref={themeBtnRef}
               type="button"
@@ -2890,6 +3211,8 @@ export default function App() {
                 quickNotes={pendQuickNotes}
                 priorityWorkers={priorityWorkers}
                 immunizationWorkers={immunizationWorkers}
+                currentUser={currentUser}
+                teamUsers={teamUsers}
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveSections={handleSavePendSections}
@@ -2909,6 +3232,20 @@ export default function App() {
                   }
                   setActiveTab(tab);
                 }}
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'botiquines' && (
+              <BotiquinesView
+                inspections={botiquinInspections}
+                locations={botiquinLocations}
+                responsables={botiquinResponsables}
+                currentUser={currentUser}
+                canEdit={canEdit}
+                isDark={isDark}
+                onSaveBotiquines={handleSaveBotiquines}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />

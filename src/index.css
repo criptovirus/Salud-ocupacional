@@ -9,7 +9,15 @@
   --color-navy-950: #07172c;
 }
 
+:root {
+  --base-font-size: 16px;
+}
+
 @layer base {
+  html {
+    font-size: var(--base-font-size);
+  }
+
   html,
   body {
     font-family: var(--font-sans);
@@ -201,6 +209,50 @@ input[type="range"].pend-range::-webkit-slider-thumb:hover {
   animation: welcomeCardRise 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Hoja oficial calcada al Excel PECS-RE-SSA-09 A (Filas 1..41, Cols A..H) */
+.excel-sheet {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  background: #ffffff;
+  color: #000000;
+  font-family: "Century Gothic", "Trebuchet MS", Arial, sans-serif;
+  box-sizing: border-box;
+}
+
+.excel-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 9.2px;
+  line-height: 1.15;
+}
+
+.excel-grid td,
+.excel-grid th {
+  padding: 1.5px 4px;
+  vertical-align: middle;
+  overflow: hidden;
+  word-wrap: break-word;
+}
+
+.b-med-t { border-top: 1.5px solid #000; }
+.b-med-b { border-bottom: 1.5px solid #000; }
+.b-med-l { border-left: 1.5px solid #000; }
+.b-med-r { border-right: 1.5px solid #000; }
+.b-thin-t { border-top: 0.75px solid #000; }
+.b-thin-b { border-bottom: 0.75px solid #000; }
+.b-thin-l { border-left: 0.75px solid #000; }
+.b-thin-r { border-right: 0.75px solid #000; }
+.b-none { border: none !important; }
+
+.row-spacer td {
+  height: 8px;
+  padding: 0;
+  border: none !important;
+  background: #ffffff;
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -208,5 +260,27 @@ input[type="range"].pend-range::-webkit-slider-thumb:hover {
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+  }
+  body.printing-botiquin * {
+    visibility: hidden;
+  }
+  body.printing-botiquin #botiquines-print-area,
+  body.printing-botiquin #botiquines-print-area * {
+    visibility: visible;
+  }
+  body.printing-botiquin #botiquines-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: 100%;
+    padding: 4mm 6mm;
+    margin: 0;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 5mm;
   }
 }

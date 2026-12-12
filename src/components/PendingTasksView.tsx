@@ -38,6 +38,7 @@ import {
   HeartPulse,
   Layers,
   ListTodo,
+  Lock,
   Pencil,
   PieChart,
   Plus,
@@ -52,6 +53,9 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  UserCheck,
+  UserPlus,
+  Users,
   Volume2,
   Wallet,
   X,
@@ -62,9 +66,12 @@ import {
   type PendColor,
   type PendPriority,
   type PendQuickNote,
+  type PendResponsible,
   type PendSection,
   type PendSubsection,
   type PriorityWorkerRecord,
+  type TeamMemberDirectoryItem,
+  type UserAccount,
   type VaccineWorkerRecord,
 } from '../types/sso';
 import {
@@ -83,6 +90,7 @@ const BUBBLE_TOP_KEY = 'progresohub_notes_bubble_top_v1';
 
 type PendFilter =
   | 'all'
+  | 'mine'
   | 'inprogress'
   | 'pending'
   | 'upcoming'
@@ -91,11 +99,45 @@ type PendFilter =
 
 type ClinicalFilter = 'all' | 'cita-medica' | 'vacuna' | 'urgent';
 
+function normalizePersonKey(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function isUserInResponsibles(
+  responsibles: PendResponsible[] | undefined,
+  user: UserAccount
+): boolean {
+  if (!responsibles || responsibles.length === 0) return false;
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const userNameNorm = normalizePersonKey(user.fullName);
+  const userHandleNorm = normalizePersonKey(user.username);
+
+  return responsibles.some((r) => {
+    if (r.uid && user.uid && r.uid.trim() === user.uid.trim()) return true;
+    if (r.email && userEmail && r.email.trim().toLowerCase() === userEmail) {
+      return true;
+    }
+    const respNameNorm = normalizePersonKey(r.name);
+    if (!respNameNorm) return false;
+    if (userNameNorm && respNameNorm === userNameNorm) return true;
+    if (userHandleNorm && respNameNorm === userHandleNorm) return true;
+    if (userEmail && respNameNorm === userEmail) return true;
+    return false;
+  });
+}
+
 interface PendingTasksViewProps {
   sections: PendSection[];
   quickNotes: PendQuickNote[];
   priorityWorkers: PriorityWorkerRecord[];
   immunizationWorkers: VaccineWorkerRecord[];
+  currentUser: UserAccount;
+  teamUsers: TeamMemberDirectoryItem[];
   canEdit: boolean;
   isDark: boolean;
   onSaveSections: (next: PendSection[]) => Promise<void> | void;
@@ -396,6 +438,8 @@ export function PendingTasksView({
   quickNotes,
   priorityWorkers,
   immunizationWorkers,
+  currentUser,
+  teamUsers,
   canEdit,
   isDark,
   onSaveSections,
@@ -458,6 +502,34 @@ export function PendingTasksView({
   const [actDue, setActDue] = useState('');
   const [actPriority, setActPriority] = useState<PendPriority>('Media');
   const [actProgress, setActProgress] = useState(0);
+  const [actResponsibles, setActResponsibles] = useState<PendResponsible[]>([]);
+  const [actOriginalResponsibles, setActOriginalResponsibles] = useState<PendResponsible[]>([]);
+  const [actOriginalProgress, setActOriginalProgress] = useState(0);
+  const [customRespInput, setCustomRespInput] = useState('');
+
+  const availableTeamDirectory = useMemo(() => {
+    const map = new Map<string, TeamMemberDirectoryItem>();
+    teamUsers.forEach((m) => {
+      const key = m.uid || m.email.toLowerCase() || normalizePersonKey(m.fullName);
+      if (key) map.set(key, m);
+    });
+    const selfKey =
+      currentUser.uid ||
+      currentUser.email.toLowerCase() ||
+      normalizePersonKey(currentUser.fullName);
+    if (selfKey && !map.has(selfKey)) {
+      map.set(selfKey, {
+        uid: currentUser.uid,
+        email: currentUser.email,
+        username: currentUser.username,
+        fullName: currentUser.fullName,
+        roleLabel: currentUser.roleLabel,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.fullName.localeCompare(b.fullName)
+    );
+  }, [teamUsers, currentUser]);
 
   // Refs
   const sectionsChartRef = useRef<HTMLCanvasElement | null>(null);
@@ -1067,13 +1139,19 @@ export function PendingTasksView({
     if (!canEdit) return;
     setActSecId(secId);
     setActSubId(subId);
+    setCustomRespInput('');
     if (act) {
+      const existingResps = Array.isArray(act.responsibles) ? [...act.responsibles] : [];
+      const existingProg = Number(act.progress || 0);
       setActEditId(act.id);
       setActTitle(act.title);
       setActDesc(act.desc || '');
       setActDue(act.dueDate || '');
       setActPriority(act.priority || 'Media');
-      setActProgress(Number(act.progress || 0));
+      setActProgress(existingProg);
+      setActResponsibles(existingResps);
+      setActOriginalResponsibles(existingResps);
+      setActOriginalProgress(existingProg);
     } else {
       setActEditId(null);
       setActTitle('');
@@ -1084,21 +1162,109 @@ export function PendingTasksView({
       setActDue(tomorrow.toISOString().slice(0, 16));
       setActPriority('Media');
       setActProgress(0);
+      setActResponsibles([]);
+      setActOriginalResponsibles([]);
+      setActOriginalProgress(0);
     }
     setActModalOpen(true);
   };
+
+  const isMemberSelected = (member: TeamMemberDirectoryItem): boolean =>
+    actResponsibles.some(
+      (r) =>
+        (r.uid && member.uid && r.uid === member.uid) ||
+        (r.email && member.email && r.email.toLowerCase() === member.email.toLowerCase()) ||
+        normalizePersonKey(r.name) === normalizePersonKey(member.fullName)
+    );
+
+  const toggleTeamResponsible = (member: TeamMemberDirectoryItem) => {
+    if (isMemberSelected(member)) {
+      setActResponsibles((prev) =>
+        prev.filter(
+          (r) =>
+            !(
+              (r.uid && member.uid && r.uid === member.uid) ||
+              (r.email && member.email && r.email.toLowerCase() === member.email.toLowerCase()) ||
+              normalizePersonKey(r.name) === normalizePersonKey(member.fullName)
+            )
+        )
+      );
+    } else {
+      setActResponsibles((prev) => [
+        ...prev,
+        {
+          uid: member.uid,
+          email: member.email,
+          name: member.fullName,
+        },
+      ]);
+    }
+  };
+
+  const addCustomResponsible = () => {
+    const raw = customRespInput.trim();
+    if (!raw) return;
+    const norm = normalizePersonKey(raw);
+    const matchedMember = availableTeamDirectory.find(
+      (m) =>
+        normalizePersonKey(m.fullName) === norm ||
+        m.email.toLowerCase() === raw.toLowerCase() ||
+        (m.username && normalizePersonKey(m.username) === norm)
+    );
+    const entry: PendResponsible = matchedMember
+      ? { uid: matchedMember.uid, email: matchedMember.email, name: matchedMember.fullName }
+      : { name: raw };
+
+    const already = actResponsibles.some(
+      (r) =>
+        (entry.uid && r.uid === entry.uid) ||
+        (entry.email && r.email?.toLowerCase() === entry.email.toLowerCase()) ||
+        normalizePersonKey(r.name) === normalizePersonKey(entry.name)
+    );
+    if (!already) {
+      setActResponsibles((prev) => [...prev, entry]);
+    }
+    setCustomRespInput('');
+  };
+
+  const removeResponsibleAt = (idx: number) => {
+    setActResponsibles((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const effectiveLockResponsibles =
+    actEditId && actOriginalResponsibles.length > 0
+      ? actOriginalResponsibles
+      : actResponsibles;
+
+  const isModalCloseLocked =
+    effectiveLockResponsibles.length > 0 &&
+    !isUserInResponsibles(effectiveLockResponsibles, currentUser);
 
   const saveActivity = (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit || !actTitle.trim()) return;
     const clampedPct = Math.max(0, Math.min(100, Number(actProgress) || 0));
-    const payload = {
-      title: actTitle.trim(),
-      desc: actDesc.trim(),
-      dueDate: actDue,
-      priority: actPriority,
-      progress: clampedPct,
-    };
+
+    if (isModalCloseLocked) {
+      if (actEditId && actOriginalProgress >= 100 && clampedPct < 100) {
+        onNotify(
+          'Solo el o los responsables asignados pueden reabrir una actividad cerrada.',
+          'error'
+        );
+        return;
+      }
+      if (clampedPct >= 100) {
+        const names = effectiveLockResponsibles.map((r) => r.name).join(', ');
+        onNotify(
+          `Solo el o los responsables asignados (${names}) pueden cerrar esta actividad al 100%.`,
+          'error'
+        );
+        return;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const isNowComplete = clampedPct >= 100;
 
     const next = sections.map((sec) => {
       if (sec.id !== actSecId) return sec;
@@ -1109,15 +1275,42 @@ export function PendingTasksView({
           if (actEditId) {
             return {
               ...sb,
-              activities: sb.activities.map((a) =>
-                a.id === actEditId ? { ...a, ...payload } : a
-              ),
+              activities: sb.activities.map((a) => {
+                if (a.id !== actEditId) return a;
+                const closedBy = isNowComplete
+                  ? a.closedBy || currentUser.fullName
+                  : undefined;
+                const closedAt = isNowComplete ? a.closedAt || nowIso : undefined;
+                return {
+                  ...a,
+                  title: actTitle.trim(),
+                  desc: actDesc.trim(),
+                  dueDate: actDue,
+                  priority: actPriority,
+                  progress: clampedPct,
+                  responsibles: actResponsibles.length > 0 ? actResponsibles : undefined,
+                  closedBy,
+                  closedAt,
+                };
+              }),
             };
           }
+          const newAct: PendActivity = {
+            id: uid('act'),
+            title: actTitle.trim(),
+            desc: actDesc.trim(),
+            dueDate: actDue,
+            priority: actPriority,
+            progress: clampedPct,
+            ...(actResponsibles.length > 0 ? { responsibles: actResponsibles } : {}),
+            ...(isNowComplete
+              ? { closedBy: currentUser.fullName, closedAt: nowIso }
+              : {}),
+          };
           return {
             ...sb,
             collapsed: false,
-            activities: [...sb.activities, { id: uid('act'), ...payload }],
+            activities: [...sb.activities, newAct],
           };
         }),
       };
@@ -1135,7 +1328,44 @@ export function PendingTasksView({
     val: number
   ) => {
     if (!canEdit) return;
+    let targetAct: PendActivity | undefined;
+    for (const sec of sections) {
+      if (sec.id !== secId) continue;
+      for (const sb of sec.subsections) {
+        if (sb.id !== subId) continue;
+        targetAct = sb.activities.find((a) => a.id === actId);
+        break;
+      }
+    }
+    if (!targetAct) return;
+
     const clamped = Math.max(0, Math.min(100, Number(val) || 0));
+    const hasResponsibles = Boolean(
+      targetAct.responsibles && targetAct.responsibles.length > 0
+    );
+    const userCanClose =
+      !hasResponsibles || isUserInResponsibles(targetAct.responsibles, currentUser);
+
+    if (!userCanClose) {
+      const names = targetAct.responsibles!.map((r) => r.name).join(', ');
+      if (targetAct.progress >= 100 && clamped < 100) {
+        onNotify(
+          `Actividad cerrada. Solo ${names} puede(n) reabrirla.`,
+          'error'
+        );
+        return;
+      }
+      if (clamped >= 100) {
+        onNotify(
+          `Bloqueado: solo ${names} puede(n) cerrar esta actividad al 100%.`,
+          'error'
+        );
+        return;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const isNowComplete = clamped >= 100;
     const next = sections.map((sec) =>
       sec.id !== secId
         ? sec
@@ -1146,9 +1376,17 @@ export function PendingTasksView({
                 ? sb
                 : {
                     ...sb,
-                    activities: sb.activities.map((a) =>
-                      a.id === actId ? { ...a, progress: clamped } : a
-                    ),
+                    activities: sb.activities.map((a) => {
+                      if (a.id !== actId) return a;
+                      return {
+                        ...a,
+                        progress: clamped,
+                        closedBy: isNowComplete
+                          ? a.closedBy || currentUser.fullName
+                          : undefined,
+                        closedAt: isNowComplete ? a.closedAt || nowIso : undefined,
+                      };
+                    }),
                   }
             ),
           }
@@ -1278,12 +1516,17 @@ export function PendingTasksView({
             '% Subsección': `${subPct}%`,
             Actividad: act.title,
             Descripción: act.desc || '',
+            'Responsable(s)':
+              act.responsibles && act.responsibles.length > 0
+                ? act.responsibles.map((r) => r.name).join(', ')
+                : 'Sin asignar',
             Prioridad: act.priority,
             'Fecha Límite': act.dueDate
               ? new Date(act.dueDate).toLocaleString('es-ES')
               : 'Sin fecha',
             '% Actividad': `${info.pct}%`,
             Estado: info.stateText,
+            'Cerrada Por': act.closedBy || '',
           });
         });
       });
@@ -1418,6 +1661,12 @@ export function PendingTasksView({
   const matchesFilterAndSearch = useCallback(
     (sec: PendSection, sub: PendSubsection, act: PendActivity) => {
       const info = getActivityStatusInfo(act);
+      if (
+        currentFilter === 'mine' &&
+        !isUserInResponsibles(act.responsibles, currentUser)
+      ) {
+        return false;
+      }
       if (currentFilter === 'completed' && info.pct < 100) return false;
       if (
         currentFilter === 'inprogress' &&
@@ -1431,12 +1680,15 @@ export function PendingTasksView({
 
       if (searchQuery.trim() !== '') {
         const q = searchQuery.toLowerCase();
-        const text = `${sec.name} ${sub.name} ${act.title} ${act.desc || ''}`.toLowerCase();
+        const respText = (act.responsibles || [])
+          .map((r) => `${r.name} ${r.email || ''}`)
+          .join(' ');
+        const text = `${sec.name} ${sub.name} ${act.title} ${act.desc || ''} ${respText}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
     },
-    [currentFilter, searchQuery]
+    [currentFilter, searchQuery, currentUser]
   );
 
   const isFiltering = currentFilter !== 'all' || searchQuery.trim() !== '';
@@ -1738,6 +1990,7 @@ export function PendingTasksView({
           {(
             [
               { id: 'all', label: 'Todas' },
+              { id: 'mine', label: 'Mis asignadas' },
               { id: 'inprogress', label: 'En Progreso' },
               { id: 'pending', label: 'Pendientes (0%)' },
               { id: 'upcoming', label: 'Próximas 24h' },
@@ -2095,12 +2348,22 @@ export function PendingTasksView({
                                         'border-amber-300 dark:border-amber-900/80 bg-amber-50/30 dark:bg-amber-950/10';
                                     }
 
+                                    const hasResponsibles = Boolean(
+                                      act.responsibles && act.responsibles.length > 0
+                                    );
+                                    const userIsResp = isUserInResponsibles(
+                                      act.responsibles,
+                                      currentUser
+                                    );
+                                    const isCloseLocked =
+                                      hasResponsibles && !userIsResp;
+
                                     return (
                                       <div
                                         key={act.id}
                                         className={`p-3.5 rounded-xl border ${rowBorder} bg-white dark:bg-slate-900/90 hover:shadow-sm transition flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 print-break-inside`}
                                       >
-                                        <div className="flex-1 min-w-0 space-y-1">
+                                        <div className="flex-1 min-w-0 space-y-1.5">
                                           <div className="flex flex-wrap items-center gap-2">
                                             <span
                                               className={`text-sm font-bold ${
@@ -2133,6 +2396,31 @@ export function PendingTasksView({
                                                 Completada
                                               </span>
                                             )}
+                                            {hasResponsibles && (
+                                              <span
+                                                title={
+                                                  isCloseLocked
+                                                    ? `Solo ${act.responsibles!.map((r) => r.name).join(', ')} puede(n) cerrar esta actividad`
+                                                    : 'Eres responsable asignado y puedes cerrar esta actividad'
+                                                }
+                                                className={`px-2 py-0.5 rounded text-[10px] font-semibold inline-flex items-center gap-1 ${
+                                                  userIsResp
+                                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                                                }`}
+                                              >
+                                                {isCloseLocked ? (
+                                                  <Lock className="w-3 h-3 text-amber-500" />
+                                                ) : (
+                                                  <UserCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                                )}
+                                                <span>
+                                                  {act.responsibles!
+                                                    .map((r) => r.name)
+                                                    .join(', ')}
+                                                </span>
+                                              </span>
+                                            )}
                                           </div>
                                           {act.desc && (
                                             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -2140,7 +2428,7 @@ export function PendingTasksView({
                                             </p>
                                           )}
                                           <div
-                                            className={`flex items-center gap-3 text-[11px] ${
+                                            className={`flex flex-wrap items-center gap-3 text-[11px] ${
                                               info.isOverdue
                                                 ? 'text-rose-600 dark:text-rose-400 font-semibold'
                                                 : info.isUpcoming
@@ -2152,6 +2440,11 @@ export function PendingTasksView({
                                               <CalendarClock className="w-3.5 h-3.5" />
                                               <span>{info.timeLabel}</span>
                                             </span>
+                                            {info.pct >= 100 && act.closedBy && (
+                                              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                                                Cerrada por {act.closedBy}
+                                              </span>
+                                            )}
                                           </div>
                                         </div>
 
@@ -2171,7 +2464,14 @@ export function PendingTasksView({
                                               <input
                                                 type="range"
                                                 min={0}
-                                                max={100}
+                                                max={
+                                                  isCloseLocked && info.pct < 100
+                                                    ? 99
+                                                    : 100
+                                                }
+                                                disabled={
+                                                  isCloseLocked && info.pct >= 100
+                                                }
                                                 value={info.pct}
                                                 onChange={(e) =>
                                                   updateActivityProgress(
@@ -2181,7 +2481,12 @@ export function PendingTasksView({
                                                     Number(e.target.value)
                                                   )
                                                 }
-                                                className="pend-range w-full no-print"
+                                                title={
+                                                  isCloseLocked
+                                                    ? 'Solo el o los responsables asignados pueden cerrar al 100%'
+                                                    : 'Ajustar avance'
+                                                }
+                                                className="pend-range w-full no-print disabled:opacity-50"
                                               />
                                             )}
                                             <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -2204,10 +2509,22 @@ export function PendingTasksView({
                                                     100
                                                   )
                                                 }
-                                                title="Marcar 100% completada"
-                                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-600 transition cursor-pointer"
+                                                title={
+                                                  isCloseLocked
+                                                    ? `Bloqueado: solo ${act.responsibles!.map((r) => r.name).join(', ')} puede(n) cerrar`
+                                                    : 'Marcar 100% completada'
+                                                }
+                                                className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                                                  isCloseLocked
+                                                    ? 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400'
+                                                    : 'border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-600'
+                                                }`}
                                               >
-                                                <Check className="w-3.5 h-3.5" />
+                                                {isCloseLocked ? (
+                                                  <Lock className="w-3.5 h-3.5" />
+                                                ) : (
+                                                  <Check className="w-3.5 h-3.5" />
+                                                )}
                                               </button>
                                               <button
                                                 type="button"
@@ -3006,8 +3323,8 @@ export function PendingTasksView({
 
       {/* MODAL 3: ACTIVIDAD / TAREA */}
       {actModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-bold text-base text-slate-900 dark:text-white">
                 {actEditId ? 'Editar Actividad' : 'Nueva Actividad'}
@@ -3020,7 +3337,7 @@ export function PendingTasksView({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={saveActivity} className="p-5 space-y-4">
+            <form onSubmit={saveActivity} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto custom-scroll">
               <div>
                 <label className="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">
                   Título de la Actividad *
@@ -3043,9 +3360,100 @@ export function PendingTasksView({
                   rows={2}
                   value={actDesc}
                   onChange={(e) => setActDesc(e.target.value)}
-                  placeholder="Detalles opcionales, responsables o entregables..."
+                  placeholder="Detalles opcionales o entregables..."
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
+              </div>
+
+              {/* RESPONSABLES Y CIERRE EXCLUSIVO */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Responsable(s) de la actividad</span>
+                  </label>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Solo él/ellos pueden cerrarla (100%)
+                  </span>
+                </div>
+
+                {availableTeamDirectory.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableTeamDirectory.map((member) => {
+                      const selected = isMemberSelected(member);
+                      const chipKey =
+                        member.uid || member.email || member.fullName;
+                      return (
+                        <button
+                          key={chipKey}
+                          type="button"
+                          onClick={() => toggleTeamResponsible(member)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${
+                            selected
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                          }`}
+                        >
+                          {selected ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <UserPlus className="w-3 h-3 text-slate-400" />
+                          )}
+                          <span>{member.fullName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customRespInput}
+                    onChange={(e) => setCustomRespInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomResponsible();
+                      }
+                    }}
+                    placeholder="Agregar otro responsable por nombre..."
+                    className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomResponsible}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+
+                {actResponsibles.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {actResponsibles.map((resp, idx) => (
+                      <span
+                        key={`${resp.uid || resp.email || resp.name}_${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold"
+                      >
+                        <UserCheck className="w-3 h-3" />
+                        <span>{resp.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeResponsibleAt(idx)}
+                          className="text-emerald-700 dark:text-emerald-400 hover:text-rose-600 cursor-pointer"
+                          title="Quitar responsable"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 italic">
+                    Sin responsable asignado (cualquier usuario autorizado puede cerrarla).
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3088,14 +3496,23 @@ export function PendingTasksView({
                     <input
                       type="number"
                       min={0}
-                      max={100}
-                      value={actProgress}
-                      onChange={(e) =>
-                        setActProgress(
-                          Math.max(0, Math.min(100, Number(e.target.value) || 0))
-                        )
+                      max={
+                        isModalCloseLocked && actOriginalProgress < 100
+                          ? 99
+                          : 100
                       }
-                      className="w-16 px-2 py-1 text-right text-sm font-bold rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums"
+                      disabled={isModalCloseLocked && actOriginalProgress >= 100}
+                      value={actProgress}
+                      onChange={(e) => {
+                        const maxVal =
+                          isModalCloseLocked && actOriginalProgress < 100
+                            ? 99
+                            : 100;
+                        setActProgress(
+                          Math.max(0, Math.min(maxVal, Number(e.target.value) || 0))
+                        );
+                      }}
+                      className="w-16 px-2 py-1 text-right text-sm font-bold rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums disabled:opacity-50"
                     />
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
                       %
@@ -3105,27 +3522,65 @@ export function PendingTasksView({
                 <input
                   type="range"
                   min={0}
-                  max={100}
+                  max={
+                    isModalCloseLocked && actOriginalProgress < 100 ? 99 : 100
+                  }
+                  disabled={isModalCloseLocked && actOriginalProgress >= 100}
                   value={actProgress}
                   onChange={(e) => setActProgress(Number(e.target.value))}
-                  className="pend-range w-full"
+                  className="pend-range w-full disabled:opacity-50"
                 />
                 <div className="flex justify-between gap-1.5 pt-1">
-                  {[0, 25, 50, 75, 100].map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setActProgress(val)}
-                      className={`flex-1 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
-                        val === 100
-                          ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
-                          : 'bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {val}%
-                    </button>
-                  ))}
+                  {[0, 25, 50, 75, 100].map((val) => {
+                    const lockedBtn =
+                      isModalCloseLocked &&
+                      (val === 100 || actOriginalProgress >= 100);
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => {
+                          if (lockedBtn) {
+                            const names = effectiveLockResponsibles
+                              .map((r) => r.name)
+                              .join(', ');
+                            onNotify(
+                              `Solo ${names} puede(n) cerrar o reabrir esta actividad.`,
+                              'error'
+                            );
+                            return;
+                          }
+                          setActProgress(val);
+                        }}
+                        title={
+                          lockedBtn
+                            ? 'Bloqueado: solo los responsables asignados'
+                            : undefined
+                        }
+                        className={`flex-1 py-1 text-[11px] font-semibold rounded border cursor-pointer inline-flex items-center justify-center gap-1 ${
+                          lockedBtn
+                            ? 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400'
+                            : val === 100
+                              ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                              : 'bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {lockedBtn && <Lock className="w-3 h-3" />}
+                        <span>{val}%</span>
+                      </button>
+                    );
+                  })}
                 </div>
+                {isModalCloseLocked && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium flex items-center gap-1.5 pt-0.5">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Bloqueo de cierre activo: solo{' '}
+                      {effectiveLockResponsibles.map((r) => r.name).join(', ')}{' '}
+                      puede(n) marcar 100% o reabrir esta actividad.
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
