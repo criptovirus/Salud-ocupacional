@@ -2959,7 +2959,7 @@ export default function App() {
 
         <nav
           aria-label="Módulos del Sistema Documental SSO"
-          className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto"
+          className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto sidebar-scroll"
         >
           <div className="flex items-center justify-between px-2 pb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -3258,7 +3258,7 @@ export default function App() {
 
         {/* Mobile Drawer Navigation */}
         {mobileMenuOpen && (
-          <div className="lg:hidden bg-navy-950 text-white px-4 py-3 border-b border-white/10 space-y-1">
+          <div className="lg:hidden bg-navy-950 text-white px-4 py-3 border-b border-white/10 space-y-1 max-h-[75vh] overflow-y-auto sidebar-scroll">
             {navItems
               .filter((item) => item.visible)
               .map((item) => {

@@ -1852,7 +1852,7 @@ export function PendingTasksView({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 p-2 text-sm">
+                <div className="max-h-80 overflow-y-auto custom-scroll divide-y divide-slate-100 dark:divide-slate-800 p-2 text-sm">
                   {totalAlertsCount === 0 ? (
                     <div className="p-4 text-center text-xs text-slate-400">
                       No tienes actividades vencidas ni recordatorios médicos urgentes.

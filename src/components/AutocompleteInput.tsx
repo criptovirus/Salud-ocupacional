@@ -126,7 +126,7 @@ export function AutocompleteInput({
       />
 
       {showDropdown && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto custom-scroll divide-y divide-slate-100 dark:divide-slate-800">
           {matchResult.items.map((phrase, idx) => (
             <div
               key={phrase}
@@ -272,7 +272,7 @@ export function AutocompleteTextarea({
       />
 
       {showDropdown && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl max-h-52 overflow-y-auto custom-scroll divide-y divide-slate-100 dark:divide-slate-800">
           {matchResult.items.map((phrase, idx) => (
             <div
               key={phrase}
