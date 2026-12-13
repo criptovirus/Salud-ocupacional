@@ -322,37 +322,6 @@ export function BotiquinesView({
     return Array.from(set);
   }, [kitCatalog, inspections, dashClass]);
 
-  const classKitCounts = useMemo(() => {
-    const sets = new Map<BotiquinClass, Set<string>>();
-    BOTIQUIN_CLASSES.forEach((cls) => sets.set(cls, new Set<string>()));
-    kitCatalog.forEach((k) => {
-      const cls = getEffectiveClass(k.clasificacion);
-      const key = (k.registroPlaca || k.ubicacion || k.id).trim().toLowerCase();
-      sets.get(cls)?.add(key);
-    });
-    inspections.forEach((ins) => {
-      const cls = getEffectiveClass(ins.clasificacion);
-      const key = (ins.registroPlaca || ins.ubicacion || ins.id)
-        .trim()
-        .toLowerCase();
-      sets.get(cls)?.add(key);
-    });
-    const counts: Record<BotiquinClass, number> = {
-      'BOTIQUINES FIJOS': 0,
-      SHELTER: 0,
-      PROYECTOS: 0,
-      CABEZALES: 0,
-      CAMIONETAS: 0,
-      CAMIONES: 0,
-      'M. PESADA': 0,
-      'VEHICULARES ENAP': 0,
-    };
-    BOTIQUIN_CLASSES.forEach((cls) => {
-      counts[cls] = sets.get(cls)?.size || 0;
-    });
-    return counts;
-  }, [kitCatalog, inspections]);
-
   // Dashboard metrics
   const dashMetrics = useMemo(() => {
     const filtered = inspections.filter((ins) => {
@@ -1619,73 +1588,6 @@ export function BotiquinesView({
       {/* ==================== VISTA 1: DASHBOARD ANALÍTICO ==================== */}
       {subTab === 'dashboard' && (
         <div className="space-y-6">
-          {/* Selector de Clasificación Principal */}
-          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Clasificación Principal de Botiquines
-              </span>
-              {dashClass !== 'ALL' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDashClass('ALL');
-                    setDashKitPlaca('ALL');
-                  }}
-                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  Ver todas las clasificaciones
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setDashClass('ALL');
-                  setDashKitPlaca('ALL');
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                  dashClass === 'ALL'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                    : 'bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-500/50'
-                }`}
-              >
-                TODAS ({Object.values(classKitCounts).reduce((a, b) => a + b, 0)})
-              </button>
-              {BOTIQUIN_CLASSES.map((cls) => {
-                const active = dashClass === cls;
-                const count = classKitCounts[cls] || 0;
-                return (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => {
-                      setDashClass(cls);
-                      setDashKitPlaca('ALL');
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
-                      active
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                        : 'bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-500/50'
-                    }`}
-                  >
-                    <span>{cls}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                        active
-                          ? 'bg-white/20 text-white'
-                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <div>

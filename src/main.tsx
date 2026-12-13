@@ -6,13 +6,27 @@ import './index.css';
 if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker
     .getRegistrations()
-    .then((registrations) => {
-      registrations.forEach((registration) => {
-        const scriptUrl = registration.active?.scriptURL || registration.installing?.scriptURL || '';
-        if (scriptUrl.includes('dev-sw.js')) {
-          void registration.unregister();
+    .then(async (registrations) => {
+      let unregistered = false;
+      for (const registration of registrations) {
+        const scriptUrl =
+          registration.active?.scriptURL ||
+          registration.installing?.scriptURL ||
+          registration.waiting?.scriptURL ||
+          '';
+        if (scriptUrl.includes('dev-sw.js') || scriptUrl.includes('sw.js')) {
+          const ok = await registration.unregister();
+          if (ok) unregistered = true;
         }
-      });
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      if (unregistered && !sessionStorage.getItem('dev_sw_cleaned')) {
+        sessionStorage.setItem('dev_sw_cleaned', '1');
+        window.location.reload();
+      }
     })
     .catch(() => {
       // ignore service worker cleanup errors
