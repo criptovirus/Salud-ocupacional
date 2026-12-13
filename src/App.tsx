@@ -42,10 +42,12 @@ import {
   PRIMARY_OWNER_EMAIL,
   ROLE_LABELS,
   type AppTab,
+  type BotiquinCatalogItem,
   type BotiquinInspection,
   type CertificateRecord,
   type CompanyAreasItem,
   type Md19Record,
+  type Md19VaccineDetail,
   type OpenWorkerTarget,
   type PendQuickNote,
   type PendSection,
@@ -60,8 +62,16 @@ import {
   type WorkerProfile,
 } from './types/sso';
 import {
+  getWorkerVaccineDoseDetails,
+  getWorkerVaccineDoses,
+  setWorkerVaccineDoseDetails,
+  setWorkerVaccineDoses,
+} from './utils/vaccineScheme';
+import {
+  BOTIQUINES_CATALOG_KEY,
   BOTIQUINES_INSPECTIONS_KEY,
   BOTIQUINES_LOCATIONS_KEY,
+  BOTIQUINES_PEND_SECTION_ID,
   BOTIQUINES_RESPONSABLES_KEY,
   buildAreasCloudOp,
   buildBotiquinesCloudBatchOps,
@@ -75,6 +85,7 @@ import {
   COMPANIES_STORAGE_KEY,
   flattenCompanyAreas,
   IMM_STORAGE_KEY,
+  loadInitialBotiquinCatalog,
   loadInitialBotiquinInspections,
   loadInitialBotiquinLocations,
   loadInitialBotiquinResponsables,
@@ -89,6 +100,7 @@ import {
   loadInitialTeamUsers,
   loadInitialVaccineScheme,
   MORB_STORAGE_KEY,
+  normalizeBotiquinCatalogList,
   normalizeBotiquinInspection,
   normalizeCompanyAreasList,
   normalizeCompanyName,
@@ -110,6 +122,7 @@ import {
   PRIORITY_DIAGNOSIS_CATALOG_KEY,
   PRIORITY_GROUPS_CATALOG_KEY,
   PRIORITY_STORAGE_KEY,
+  saveBotiquinCatalogToLocal,
   saveBotiquinInspectionsToLocal,
   saveBotiquinLocationsToLocal,
   saveBotiquinResponsablesToLocal,
@@ -123,10 +136,14 @@ import {
   savePriorityWorkersToLocal,
   saveTeamUsersToLocal,
   saveVaccineSchemeToLocal,
+  syncBotiquinesIntoPendSections,
   TEAM_USERS_STORAGE_KEY,
   type MorbidityCloudDoc,
 } from './utils/clinicalCloudSync';
-import { buildClinicalReminders } from './utils/clinicalReminders';
+import {
+  buildClinicalReminders,
+  buildRetiredPersonnelLookup,
+} from './utils/clinicalReminders';
 import { LoginScreen } from './components/LoginScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
@@ -294,6 +311,22 @@ export default function App() {
       // ignore
     }
   }, [isDark]);
+
+  // Seguimiento pasivo del puntero para iluminar dinámicamente pestañas recogidas/desplegables en toda la app
+  useEffect(() => {
+    const handlePointerMove = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tabEl = target?.closest?.('[data-collapsible-tab]') as HTMLElement | null;
+      if (!tabEl) return;
+      const rect = tabEl.getBoundingClientRect();
+      tabEl.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      tabEl.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    };
+    document.addEventListener('mousemove', handlePointerMove, { passive: true });
+    return () => {
+      document.removeEventListener('mousemove', handlePointerMove);
+    };
+  }, []);
 
   // Global font-size adjuster (ported from Botiquines, applied to entire project)
   const [fontSizePx, setFontSizePx] = useState<number>(() => {
@@ -491,9 +524,30 @@ export default function App() {
   const [diagnosisCatalog, setDiagnosisCatalog] = useState<string[]>(() =>
     loadInitialPriorityDiagnosisCatalog()
   );
-  const [pendSections, setPendSections] = useState<PendSection[]>(() =>
-    loadInitialPendSections()
-  );
+  const [pendSections, setPendSections] = useState<PendSection[]>(() => {
+    const initialSections = loadInitialPendSections();
+    const existingBotSec = initialSections.find(
+      (s) =>
+        s.id === BOTIQUINES_PEND_SECTION_ID ||
+        s.name.trim().toLowerCase() === 'botiquines'
+    );
+    const hasLegacyFragmented = Boolean(
+      existingBotSec?.subsections.some((sb) =>
+        sb.activities.some(
+          (a) =>
+            a.id.startsWith('act_kit_') && !a.id.endsWith('_reposicion_total')
+        )
+      )
+    );
+    if (!existingBotSec || hasLegacyFragmented) {
+      return syncBotiquinesIntoPendSections(
+        initialSections,
+        loadInitialBotiquinInspections(),
+        loadInitialBotiquinCatalog()
+      ).sections;
+    }
+    return initialSections;
+  });
   const [pendQuickNotes, setPendQuickNotes] = useState<PendQuickNote[]>(() =>
     loadInitialPendNotes()
   );
@@ -508,6 +562,9 @@ export default function App() {
   );
   const [botiquinResponsables, setBotiquinResponsables] = useState<string[]>(
     () => loadInitialBotiquinResponsables()
+  );
+  const [botiquinCatalog, setBotiquinCatalog] = useState<BotiquinCatalogItem[]>(
+    () => loadInitialBotiquinCatalog()
   );
   const [companyAreas, setCompanyAreas] = useState<CompanyAreasItem[]>(() =>
     loadInitialCompanyAreas()
@@ -533,6 +590,7 @@ export default function App() {
   );
   const botiquinLocationsRef = useRef<string[]>(botiquinLocations);
   const botiquinResponsablesRef = useRef<string[]>(botiquinResponsables);
+  const botiquinCatalogRef = useRef<BotiquinCatalogItem[]>(botiquinCatalog);
   const companyAreasRef = useRef<CompanyAreasItem[]>(companyAreas);
   const operationalAreasRef = useRef<string[]>(operationalAreas);
   const immChunkCountRef = useRef<number>(0);
@@ -545,6 +603,7 @@ export default function App() {
   const pendNotesMigratedRef = useRef<boolean>(false);
   const teamUsersMigratedRef = useRef<boolean>(false);
   const botiquinesMigratedRef = useRef<boolean>(false);
+  const botiquinesPendSeededRef = useRef<boolean>(false);
   const areasMigratedRef = useRef<boolean>(false);
   const cleanupNonDirRanRef = useRef<boolean>(false);
   const workersCloudSeenRef = useRef<boolean>(false);
@@ -563,6 +622,7 @@ export default function App() {
   botiquinInspectionsRef.current = botiquinInspections;
   botiquinLocationsRef.current = botiquinLocations;
   botiquinResponsablesRef.current = botiquinResponsables;
+  botiquinCatalogRef.current = botiquinCatalog;
   companyAreasRef.current = companyAreas;
   operationalAreasRef.current = operationalAreas;
   const [protocolTemplates, setProtocolTemplates] = useState<ProtocolTemplates>(
@@ -743,6 +803,11 @@ export default function App() {
             setBotiquinResponsables(
               parsed.map((s) => String(s).trim()).filter(Boolean)
             );
+          }
+        } else if (ev.key === BOTIQUINES_CATALOG_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setBotiquinCatalog(normalizeBotiquinCatalogList(parsed));
           }
         } else if (ev.key === STORAGE_KEYS.FONT_SIZE) {
           const parsed = parseInt(ev.newValue, 10);
@@ -1195,14 +1260,70 @@ export default function App() {
               }
 
               const pendParsed = parsePendFromCloudDocs(cloudDocs);
+              const botiquinesParsed = parseBotiquinesFromCloudDocs(cloudDocs);
+
+              const effectiveBotiquinInspections = botiquinesParsed.initialized
+                ? botiquinesParsed.inspections
+                : botiquinInspectionsRef.current;
+              const effectiveBotiquinCatalog =
+                botiquinesParsed.initialized && botiquinesParsed.kitCatalog
+                  ? botiquinesParsed.kitCatalog
+                  : botiquinCatalogRef.current;
+
               if (pendParsed.sectionsInitialized) {
                 pendDataMigratedRef.current = true;
-                setPendSections(pendParsed.sections);
-                savePendSectionsToLocal(pendParsed.sections);
+                const existingBotSec = pendParsed.sections.find(
+                  (s) =>
+                    s.id === BOTIQUINES_PEND_SECTION_ID ||
+                    s.name.trim().toLowerCase() === 'botiquines'
+                );
+                const hasLegacyFragmented = Boolean(
+                  existingBotSec?.subsections.some((sb) =>
+                    sb.activities.some(
+                      (a) =>
+                        a.id.startsWith('act_kit_') &&
+                        !a.id.endsWith('_reposicion_total')
+                    )
+                  )
+                );
+                const needsBotiquinesSeed =
+                  !existingBotSec ||
+                  hasLegacyFragmented ||
+                  (existingBotSec.subsections.length === 0 &&
+                    (effectiveBotiquinInspections.length > 0 ||
+                      effectiveBotiquinCatalog.length > 0));
+
+                if (needsBotiquinesSeed && !botiquinesPendSeededRef.current) {
+                  botiquinesPendSeededRef.current = true;
+                  const { sections: seededSections, changed } =
+                    syncBotiquinesIntoPendSections(
+                      pendParsed.sections,
+                      effectiveBotiquinInspections,
+                      effectiveBotiquinCatalog
+                    );
+                  setPendSections(seededSections);
+                  savePendSectionsToLocal(seededSections);
+                  if (changed && isEditor) {
+                    void fb.commitCloudBatch([
+                      buildPendSectionsCloudOp(seededSections, userEmail),
+                    ]);
+                  }
+                } else {
+                  setPendSections(pendParsed.sections);
+                  savePendSectionsToLocal(pendParsed.sections);
+                }
               } else if (isEditor && !pendDataMigratedRef.current) {
                 pendDataMigratedRef.current = true;
+                const { sections: seededSections } =
+                  syncBotiquinesIntoPendSections(
+                    pendSectionsRef.current,
+                    effectiveBotiquinInspections,
+                    effectiveBotiquinCatalog
+                  );
+                setPendSections(seededSections);
+                savePendSectionsToLocal(seededSections);
                 void fb.commitCloudBatch([
-                  buildPendSectionsCloudOp(pendSectionsRef.current, userEmail),
+                  buildPendSectionsCloudOp(seededSections, userEmail),
                 ]);
               }
 
@@ -1262,7 +1383,6 @@ export default function App() {
               }
 
               // Botiquines Fijos (PECS-RE-SSA-09 A)
-              const botiquinesParsed = parseBotiquinesFromCloudDocs(cloudDocs);
               if (botiquinesParsed.initialized) {
                 botiquinesMigratedRef.current = true;
                 botiquinesChunkCountRef.current = botiquinesParsed.chunkCount;
@@ -1281,6 +1401,10 @@ export default function App() {
                     botiquinesParsed.responsables
                   );
                 }
+                if (botiquinesParsed.kitCatalog) {
+                  setBotiquinCatalog(botiquinesParsed.kitCatalog);
+                  saveBotiquinCatalogToLocal(botiquinesParsed.kitCatalog);
+                }
               } else if (isEditor && !botiquinesMigratedRef.current) {
                 botiquinesMigratedRef.current = true;
                 const { ops, newChunkCount } = buildBotiquinesCloudBatchOps(
@@ -1288,7 +1412,8 @@ export default function App() {
                   0,
                   userEmail,
                   botiquinLocationsRef.current,
-                  botiquinResponsablesRef.current
+                  botiquinResponsablesRef.current,
+                  botiquinCatalogRef.current
                 );
                 botiquinesChunkCountRef.current = newChunkCount;
                 if (ops.length > 0) {
@@ -2190,14 +2315,29 @@ export default function App() {
     async (
       nextInspections: BotiquinInspection[],
       nextLocations: string[],
-      nextResponsables: string[]
+      nextResponsables: string[],
+      nextCatalog?: BotiquinCatalogItem[]
     ) => {
+      const resolvedCatalog = nextCatalog ?? botiquinCatalogRef.current;
       setBotiquinInspections(nextInspections);
       setBotiquinLocations(nextLocations);
       setBotiquinResponsables(nextResponsables);
+      setBotiquinCatalog(resolvedCatalog);
       saveBotiquinInspectionsToLocal(nextInspections);
       saveBotiquinLocationsToLocal(nextLocations);
       saveBotiquinResponsablesToLocal(nextResponsables);
+      saveBotiquinCatalogToLocal(resolvedCatalog);
+
+      const { sections: syncedPendSections, changed: pendChanged } =
+        syncBotiquinesIntoPendSections(
+          pendSectionsRef.current,
+          nextInspections,
+          resolvedCatalog
+        );
+      if (pendChanged) {
+        setPendSections(syncedPendSections);
+        savePendSectionsToLocal(syncedPendSections);
+      }
 
       if (!currentUser || currentUser.role === 'supervisor') return;
       const fb = await import('./services/firebase');
@@ -2206,11 +2346,21 @@ export default function App() {
         botiquinesChunkCountRef.current,
         currentUser.email || currentUser.uid,
         nextLocations,
-        nextResponsables
+        nextResponsables,
+        resolvedCatalog
       );
       botiquinesChunkCountRef.current = newChunkCount;
-      if (ops.length > 0) {
-        const res = await fb.commitCloudBatch(ops);
+      const allOps = pendChanged
+        ? [
+            ...ops,
+            buildPendSectionsCloudOp(
+              syncedPendSections,
+              currentUser.email || currentUser.uid
+            ),
+          ]
+        : ops;
+      if (allOps.length > 0) {
+        const res = await fb.commitCloudBatch(allOps);
         if (!res.ok) {
           notify(
             `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
@@ -2221,6 +2371,27 @@ export default function App() {
     },
     [currentUser, notify]
   );
+
+  const handleSyncBotiquinesSection = useCallback(async () => {
+    const { sections: syncedPendSections, changed } =
+      syncBotiquinesIntoPendSections(
+        pendSectionsRef.current,
+        botiquinInspectionsRef.current,
+        botiquinCatalogRef.current
+      );
+    if (!changed) {
+      notify(
+        'La sección Botiquines en Pendientes ya está sincronizada con todas las placas y novedades.',
+        'info'
+      );
+      return;
+    }
+    await handleSavePendSections(syncedPendSections);
+    notify(
+      'Sección Botiquines y subsecciones por placa sincronizadas en Pendientes.',
+      'success'
+    );
+  }, [handleSavePendSections, notify]);
 
   const handleSaveCompanyAreas = useCallback(
     async (nextCompanies: CompanyAreasItem[]) => {
@@ -2252,41 +2423,99 @@ export default function App() {
       hep?: boolean;
       tet?: boolean;
       tif?: boolean;
+      inf?: boolean;
+      vaccineDetails?: Record<string, Md19VaccineDetail>;
     }) => {
       const cleanName = payload.workerName.trim().toUpperCase();
       const fecha = (payload.fecha || '').trim();
       if (!cleanName || !fecha) return;
-      if (!payload.hep && !payload.tet && !payload.tif) return;
+      if (!payload.hep && !payload.tet && !payload.tif && !payload.inf) return;
 
       const list = immunizationRef.current;
       const idx = list.findIndex((w) => w.nombre.trim().toUpperCase() === cleanName);
       if (idx < 0) return;
 
-      const target = { ...list[idx] };
+      let target: VaccineWorkerRecord = { ...list[idx] };
       let changed = false;
 
-      const fillNextSlot = (arr: string[]) => {
-        const copy = [...arr];
-        if (copy.some((v) => v.trim() === fecha)) return copy;
-        const emptyIdx = copy.findIndex((v) => !v || !v.trim());
-        if (emptyIdx >= 0) {
-          copy[emptyIdx] = fecha;
-          changed = true;
+      const applyVaccineSync = (vacKey: 'hep' | 'tet' | 'tif' | 'inf', enabled?: boolean) => {
+        if (!enabled) return;
+        const schemeVac: VaccineCatalogItem = vaccineScheme.find((v) => v.key === vacKey) || {
+          key: vacKey,
+          name: vacKey,
+          shortName: vacKey,
+          isBuiltIn: true,
+          includeInAlerts: vacKey !== 'inf',
+          doses: [{ label: '1ra Dosis', offsetAmount: 0, offsetUnit: 'days' }],
+        };
+        const currentDoses = getWorkerVaccineDoses(target, schemeVac);
+        const detail = payload.vaccineDetails?.[vacKey];
+        const targetDosisLabel = (detail?.dosisLabel || '').trim();
+        let slotIdx = currentDoses.findIndex((v) => v.trim() === fecha);
+
+        if (slotIdx < 0 && targetDosisLabel) {
+          const byLabel = schemeVac.doses.findIndex(
+            (d) => d.label.trim().toUpperCase() === targetDosisLabel.toUpperCase()
+          );
+          if (byLabel >= 0) {
+            slotIdx = byLabel;
+          }
         }
-        return copy;
+        if (slotIdx < 0) {
+          const emptyIdx = currentDoses.findIndex((v) => !v || !v.trim());
+          if (emptyIdx >= 0) {
+            slotIdx = emptyIdx;
+          } else if (vacKey === 'inf') {
+            slotIdx = 0;
+          }
+        }
+
+        if (slotIdx >= 0) {
+          if ((currentDoses[slotIdx] || '').trim() !== fecha) {
+            const nextDoses = [...currentDoses];
+            while (nextDoses.length <= slotIdx) nextDoses.push('');
+            nextDoses[slotIdx] = fecha;
+            target = setWorkerVaccineDoses(target, vacKey, nextDoses);
+            changed = true;
+          }
+
+          if (detail && (detail.lote || detail.aplicadoPor || detail.institucion)) {
+            const existingDetails = getWorkerVaccineDoseDetails(target, schemeVac);
+            const nextDetails = [...existingDetails];
+            while (nextDetails.length <= slotIdx) {
+              nextDetails.push({ lote: '', aplicadoPor: '', institucion: '' });
+            }
+            const curDet = nextDetails[slotIdx] || {};
+            const mergedDet = {
+              lote: (detail.lote || curDet.lote || '').trim(),
+              aplicadoPor: (detail.aplicadoPor || curDet.aplicadoPor || '').trim(),
+              institucion: (detail.institucion || curDet.institucion || '').trim(),
+            };
+            if (
+              mergedDet.lote !== (curDet.lote || '') ||
+              mergedDet.aplicadoPor !== (curDet.aplicadoPor || '') ||
+              mergedDet.institucion !== (curDet.institucion || '')
+            ) {
+              nextDetails[slotIdx] = mergedDet;
+              target = setWorkerVaccineDoseDetails(target, vacKey, nextDetails);
+              changed = true;
+            }
+          }
+        }
       };
 
-      if (payload.hep) target.hep = fillNextSlot(target.hep);
-      if (payload.tet) target.tet = fillNextSlot(target.tet);
-      if (payload.tif) target.tif = fillNextSlot(target.tif);
+      applyVaccineSync('hep', payload.hep);
+      applyVaccineSync('tet', payload.tet);
+      applyVaccineSync('tif', payload.tif);
+      applyVaccineSync('inf', payload.inf);
 
       if (!changed) return;
 
       const nextList = list.map((w, i) => (i === idx ? target : w));
       await handleSaveImmunizationWorkers(nextList);
-      notify(`Vacuna de ${cleanName} sincronizada también en Inmunizaciones.`, 'info');
+      notify(`Vacuna y detalles de ${cleanName} sincronizados en Inmunizaciones.`, 'info');
     },
-    [handleSaveImmunizationWorkers, notify]
+    [handleSaveImmunizationWorkers, notify, vaccineScheme]
   );
 
   const handleDeleteWorker = async (workerId: string) => {
@@ -2563,10 +2792,16 @@ export default function App() {
   };
 
   const pendingAlertsBadgeCount = useMemo(() => {
+    const retiredLookup = buildRetiredPersonnelLookup(
+      workers,
+      priorityWorkers,
+      immunizationWorkers
+    );
     const clinical = buildClinicalReminders(
       priorityWorkers,
       immunizationWorkers,
-      30
+      30,
+      workers
     );
     const now = new Date();
     let manualUrgent = 0;
@@ -2574,6 +2809,7 @@ export default function App() {
       sec.subsections.forEach((sub) => {
         sub.activities.forEach((act) => {
           if (act.progress >= 100 || !act.dueDate) return;
+          if (retiredLookup.isActivityForRetiredPersonnel(act)) return;
           const due = new Date(act.dueDate);
           if (!Number.isNaN(due.getTime()) && (due.getTime() - now.getTime()) / 3600000 <= 24) {
             manualUrgent += 1;
@@ -2582,7 +2818,7 @@ export default function App() {
       });
     });
     return clinical.overdueCount + clinical.upcomingCount + manualUrgent;
-  }, [priorityWorkers, immunizationWorkers, pendSections]);
+  }, [priorityWorkers, immunizationWorkers, pendSections, workers]);
 
   const navItems: Array<{
     id: AppTab;
@@ -3124,6 +3360,7 @@ export default function App() {
                 sharedWorkers={workers}
                 operationalAreas={operationalAreas}
                 immunizationWorkers={immunizationWorkers}
+                vaccineScheme={vaccineScheme}
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveRecords={handleSaveMorbidityRecords}
@@ -3211,12 +3448,14 @@ export default function App() {
                 quickNotes={pendQuickNotes}
                 priorityWorkers={priorityWorkers}
                 immunizationWorkers={immunizationWorkers}
+                sharedWorkers={workers}
                 currentUser={currentUser}
                 teamUsers={teamUsers}
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveSections={handleSavePendSections}
                 onSaveQuickNotes={handleSavePendNotes}
+                onSyncBotiquinesSection={handleSyncBotiquinesSection}
                 onNavigateTab={(tab, workerTarget) => {
                   if (
                     workerTarget &&
@@ -3242,6 +3481,7 @@ export default function App() {
                 inspections={botiquinInspections}
                 locations={botiquinLocations}
                 responsables={botiquinResponsables}
+                kitCatalog={botiquinCatalog}
                 currentUser={currentUser}
                 canEdit={canEdit}
                 isDark={isDark}
@@ -3342,6 +3582,7 @@ export default function App() {
                   });
                   setActiveTab(tab);
                 }}
+                onNotify={notify}
               />
             )}
 

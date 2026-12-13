@@ -38,6 +38,7 @@ import {
   recordFieldPhrases,
   removeFieldPhrase,
 } from '../utils/fieldSuggestions';
+import { buildRetiredPersonnelLookup } from '../utils/clinicalReminders';
 
 Chart.register(...registerables);
 
@@ -477,10 +478,16 @@ export function ImmunizationsView({
   const analysis = useMemo(() => {
     const today = getTodayLocal();
     const windowEnd = addDays(today, windowDays);
+    const retiredLookup = buildRetiredPersonnelLookup(sharedWorkers, [], workers);
 
-    const retiredCount = workers.filter((w) => !w.activo || w.empresa === 'RETIRADOS').length;
+    const isWorkerRetired = (w: VaccineWorkerRecord) =>
+      !w.activo ||
+      w.empresa === 'RETIRADOS' ||
+      retiredLookup.isPersonRetired(w.nombre, w.cedula);
+
+    const retiredCount = workers.filter(isWorkerRetired).length;
     const activeWorkers = workers.filter((w) => {
-      if (!w.activo || w.empresa === 'RETIRADOS') return false;
+      if (isWorkerRetired(w)) return false;
       if (companyFilter !== 'ACTIVOS') {
         return (w.empresa || '').toUpperCase() === companyFilter.toUpperCase();
       }
@@ -597,7 +604,7 @@ export function ImmunizationsView({
       compliancePct,
       countsByVac,
     };
-  }, [workers, windowDays, companyFilter, alertVaccines]);
+  }, [workers, sharedWorkers, windowDays, companyFilter, alertVaccines]);
 
   const filteredOrderItems = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -3668,18 +3675,19 @@ export function ImmunizationsView({
                                 {/* Pestaña desplegable debajo de la fecha de la dosis */}
                                 <button
                                   type="button"
+                                  data-collapsible-tab="true"
                                   onClick={() =>
                                     setExpandedDoseKeys((prev) => ({
                                       ...prev,
                                       [doseKey]: !prev[doseKey],
                                     }))
                                   }
-                                  className={`cursor-pointer w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                                  className={`collapsible-tab-trigger cursor-pointer w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-[11px] font-semibold border transition ${
                                     isOpen
                                       ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-400 text-sky-700 dark:text-sky-300'
                                       : hasDet
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
-                                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
+                                        ? 'collapsible-tab-collapsed bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                                        : 'collapsible-tab-collapsed bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
                                   }`}
                                 >
                                   <span className="truncate">

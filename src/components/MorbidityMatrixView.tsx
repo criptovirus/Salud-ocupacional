@@ -15,6 +15,8 @@ import {
   MD19_AREAS,
   MD19_MONTHS,
   type Md19Record,
+  type Md19VaccineDetail,
+  type VaccineCatalogItem,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
@@ -26,6 +28,10 @@ import {
   recordFieldPhrases,
   removeFieldPhrase,
 } from '../utils/fieldSuggestions';
+import {
+  DEFAULT_VACCINE_SCHEME,
+  getWorkerVaccineDoses,
+} from '../utils/vaccineScheme';
 
 Chart.register(...registerables);
 
@@ -90,6 +96,8 @@ const VAC_LABELS = [
   'Influenza',
 ] as const;
 
+const VAC_KEYS = ['hep', 'tet', 'tif', 'inf'] as const;
+
 const VAC_BADGE_LABELS = ['Hep A/B', 'Tétanos', 'Tifoidea', 'Influenza'] as const;
 
 interface WorkerQuickInfo {
@@ -105,6 +113,7 @@ interface MorbidityMatrixViewProps {
   sharedWorkers: WorkerProfile[];
   operationalAreas: string[];
   immunizationWorkers?: VaccineWorkerRecord[];
+  vaccineScheme?: VaccineCatalogItem[];
   canEdit: boolean;
   isDark: boolean;
   onSaveRecords: (nextRecords: Md19Record[], forceAllMonths?: boolean) => Promise<void> | void;
@@ -117,6 +126,8 @@ interface MorbidityMatrixViewProps {
     hep?: boolean;
     tet?: boolean;
     tif?: boolean;
+    inf?: boolean;
+    vaccineDetails?: Record<string, Md19VaccineDetail>;
   }) => Promise<void>;
   onRequestConfirm: (
     title: string,
@@ -239,6 +250,7 @@ interface RecordFormState {
   accDias: string;
   med: string;
   pat: number[];
+  vaccineDetails: Record<string, Md19VaccineDetail>;
 }
 
 function createEmptyFormState(defaultMes: string): RecordFormState {
@@ -264,6 +276,7 @@ function createEmptyFormState(defaultMes: string): RecordFormState {
     accDias: '0',
     med: '',
     pat: new Array(17).fill(0),
+    vaccineDetails: {},
   };
 }
 
@@ -272,6 +285,7 @@ export function MorbidityMatrixView({
   sharedWorkers,
   operationalAreas,
   immunizationWorkers = [],
+  vaccineScheme = [],
   canEdit,
   isDark,
   onSaveRecords,
@@ -283,6 +297,11 @@ export function MorbidityMatrixView({
   const AREAS = useMemo(
     () => (operationalAreas.length > 0 ? operationalAreas : [...BASE_AREAS]),
     [operationalAreas]
+  );
+
+  const activeVaccineScheme = useMemo(
+    () => (vaccineScheme.length > 0 ? vaccineScheme : DEFAULT_VACCINE_SCHEME),
+    [vaccineScheme]
   );
 
   const [templateWorkbookBase64, setTemplateWorkbookBase64] = useState<string | null>(() =>
@@ -420,6 +439,75 @@ export function MorbidityMatrixView({
       ),
     [fieldHistory, records]
   );
+
+  const loteSuggestions = useMemo(() => {
+    const collected: string[] = [];
+    immunizationWorkers.forEach((w) => {
+      if (!w.doseDetails) return;
+      Object.values(w.doseDetails).forEach((arr) => {
+        arr?.forEach((d) => {
+          if (d?.lote) collected.push(d.lote);
+        });
+      });
+    });
+    records.forEach((r) => {
+      if (!r.vaccineDetails) return;
+      Object.values(r.vaccineDetails).forEach((d) => {
+        if (d?.lote) collected.push(d.lote);
+      });
+    });
+    return mergeUniquePhrases(fieldHistory['imm.lote'] || [], collected);
+  }, [fieldHistory, immunizationWorkers, records]);
+
+  const aplicadorSuggestions = useMemo(() => {
+    const collected: string[] = [];
+    immunizationWorkers.forEach((w) => {
+      if (!w.doseDetails) return;
+      Object.values(w.doseDetails).forEach((arr) => {
+        arr?.forEach((d) => {
+          if (d?.aplicadoPor) collected.push(d.aplicadoPor);
+        });
+      });
+    });
+    records.forEach((r) => {
+      if (!r.vaccineDetails) return;
+      Object.values(r.vaccineDetails).forEach((d) => {
+        if (d?.aplicadoPor) collected.push(d.aplicadoPor);
+      });
+    });
+    return mergeUniquePhrases(fieldHistory['imm.aplicadoPor'] || [], collected);
+  }, [fieldHistory, immunizationWorkers, records]);
+
+  const institucionSuggestions = useMemo(() => {
+    const collected: string[] = [];
+    immunizationWorkers.forEach((w) => {
+      if (!w.doseDetails) return;
+      Object.values(w.doseDetails).forEach((arr) => {
+        arr?.forEach((d) => {
+          if (d?.institucion) collected.push(d.institucion);
+        });
+      });
+    });
+    records.forEach((r) => {
+      if (!r.vaccineDetails) return;
+      Object.values(r.vaccineDetails).forEach((d) => {
+        if (d?.institucion) collected.push(d.institucion);
+      });
+    });
+    return mergeUniquePhrases(
+      ['MINISTERIO DE SALUD PÚBLICA (MSP)', 'IESS', 'CRUZ ROJA ECUATORIANA'],
+      fieldHistory['imm.institucion'] || [],
+      collected
+    );
+  }, [fieldHistory, immunizationWorkers, records]);
+
+  const matchedImmWorker = useMemo(() => {
+    const clean = formState.nombre.trim().toUpperCase();
+    if (!clean) return undefined;
+    return immunizationWorkers.find(
+      (w) => w.nombre.trim().toUpperCase() === clean
+    );
+  }, [immunizationWorkers, formState.nombre]);
 
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
@@ -1306,6 +1394,11 @@ export function MorbidityMatrixView({
       accDias: String((r.acc || [])[2] || 0),
       med: r.med || '',
       pat: Array.from({ length: 17 }, (_, i) => ((r.pat || [])[i] > 0 ? 1 : 0)),
+      vaccineDetails: r.vaccineDetails
+        ? Object.fromEntries(
+            Object.entries(r.vaccineDetails).map(([k, v]) => [k, { ...v }])
+          )
+        : {},
     });
     setModalOpen(true);
   };
@@ -1355,6 +1448,33 @@ export function MorbidityMatrixView({
 
     const selectedAreaLabel = AREAS[formState.areaIdx] || '';
 
+    const cleanedVacDetails: Record<string, Md19VaccineDetail> = {};
+    const vacPhrasesToRecord: Array<{ key: string; value: string }> = [];
+    VAC_KEYS.forEach((vacKey, i) => {
+      if (formState.inmun[i] <= 0) return;
+      const raw = formState.vaccineDetails[vacKey];
+      if (!raw) return;
+      const dosisLabel = (raw.dosisLabel || '').trim();
+      const lote = (raw.lote || '').trim().toUpperCase();
+      const aplicadoPor = (raw.aplicadoPor || '').trim();
+      const institucion = (raw.institucion || '').trim();
+      if (dosisLabel || lote || aplicadoPor || institucion) {
+        cleanedVacDetails[vacKey] = {
+          ...(dosisLabel ? { dosisLabel } : {}),
+          ...(lote ? { lote } : {}),
+          ...(aplicadoPor ? { aplicadoPor } : {}),
+          ...(institucion ? { institucion } : {}),
+        };
+        if (lote) vacPhrasesToRecord.push({ key: 'imm.lote', value: lote });
+        if (aplicadoPor) {
+          vacPhrasesToRecord.push({ key: 'imm.aplicadoPor', value: aplicadoPor });
+        }
+        if (institucion) {
+          vacPhrasesToRecord.push({ key: 'imm.institucion', value: institucion });
+        }
+      }
+    });
+
     const payload: Md19Record = {
       id: formState.id || `R-${Date.now()}`,
       mes: formState.mes,
@@ -1382,6 +1502,9 @@ export function MorbidityMatrixView({
       ],
       med: cleanMed,
       pat: [...formState.pat],
+      ...(Object.keys(cleanedVacDetails).length > 0
+        ? { vaccineDetails: cleanedVacDetails }
+        : {}),
     };
 
     const nextRecords = formState.id
@@ -1395,6 +1518,7 @@ export function MorbidityMatrixView({
         { key: 'morb.cargo', value: cleanCargo },
         { key: 'morb.cie10', value: cleanDx },
         { key: 'morb.medicacion', value: cleanMed },
+        ...vacPhrasesToRecord,
       ])
     );
 
@@ -1417,7 +1541,10 @@ export function MorbidityMatrixView({
     if (
       onSyncVaccineFromMorbidity &&
       formState.fecha &&
-      (formState.inmun[0] > 0 || formState.inmun[1] > 0 || formState.inmun[2] > 0)
+      (formState.inmun[0] > 0 ||
+        formState.inmun[1] > 0 ||
+        formState.inmun[2] > 0 ||
+        formState.inmun[3] > 0)
     ) {
       void onSyncVaccineFromMorbidity({
         workerName: cleanName,
@@ -1427,6 +1554,10 @@ export function MorbidityMatrixView({
         hep: formState.inmun[0] > 0,
         tet: formState.inmun[1] > 0,
         tif: formState.inmun[2] > 0,
+        inf: formState.inmun[3] > 0,
+        ...(Object.keys(cleanedVacDetails).length > 0
+          ? { vaccineDetails: cleanedVacDetails }
+          : {}),
       });
     }
 
@@ -1925,16 +2056,28 @@ export function MorbidityMatrixView({
                           </td>
                           <td className="px-2.5 py-2">
                             <div className="flex flex-wrap gap-1">
-                              {(r.inmun || []).map((v, i) =>
-                                v > 0 ? (
+                              {(r.inmun || []).map((v, i) => {
+                                if (v <= 0) return null;
+                                const vacKey = VAC_KEYS[i];
+                                const det = vacKey ? r.vaccineDetails?.[vacKey] : undefined;
+                                const metaParts = [
+                                  det?.dosisLabel,
+                                  det?.lote ? `Lote ${det.lote}` : '',
+                                  det?.aplicadoPor,
+                                  det?.institucion,
+                                ].filter(Boolean);
+                                return (
                                   <span
                                     key={`v-${i}`}
+                                    title={metaParts.join(' · ') || VAC_LABELS[i]}
                                     className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold"
                                   >
                                     💉 {VAC_BADGE_LABELS[i]}
+                                    {det?.dosisLabel ? ` (${det.dosisLabel})` : ''}
+                                    {det?.lote ? ` · L:${det.lote}` : ''}
                                   </span>
-                                ) : null
-                              )}
+                                );
+                              })}
                               {r.enf[0] > 0 && (
                                 <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-700 dark:text-blue-400 font-semibold">
                                   Enf. Común
@@ -2296,7 +2439,7 @@ export function MorbidityMatrixView({
 
               {/* SECCIÓN 3: INMUNIZACIONES Y MOTIVO DE ATENCIÓN */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2.5">
                   <div className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center justify-between gap-2">
                     <span>💉 Inmunización Aplicada</span>
                     <button
@@ -2313,24 +2456,213 @@ export function MorbidityMatrixView({
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    {VAC_LABELS.map((label, i) => (
-                      <label key={label} className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formState.inmun[i] > 0}
-                          onChange={(e) =>
-                            setFormState((p) => {
-                              const next = [...p.inmun];
-                              next[i] = e.target.checked ? 1 : 0;
-                              return { ...p, inmun: next };
-                            })
-                          }
-                          className="rounded text-emerald-600"
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
+                    {VAC_LABELS.map((label, i) => {
+                      const vacKey = VAC_KEYS[i];
+                      return (
+                        <label key={label} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={formState.inmun[i] > 0}
+                            onChange={(e) =>
+                              setFormState((p) => {
+                                const checked = e.target.checked;
+                                const next = [...p.inmun];
+                                next[i] = checked ? 1 : 0;
+                                const nextDetails = { ...p.vaccineDetails };
+                                if (checked && !nextDetails[vacKey]?.dosisLabel) {
+                                  const schemeVac = activeVaccineScheme.find(
+                                    (sv) => sv.key === vacKey
+                                  );
+                                  let suggestedLabel =
+                                    schemeVac?.doses[0]?.label || '1ra Dosis';
+                                  if (matchedImmWorker && schemeVac) {
+                                    const currentDoses = getWorkerVaccineDoses(
+                                      matchedImmWorker,
+                                      schemeVac
+                                    );
+                                    const emptyIdx = currentDoses.findIndex(
+                                      (d) => !d || !d.trim()
+                                    );
+                                    if (
+                                      emptyIdx >= 0 &&
+                                      schemeVac.doses[emptyIdx]
+                                    ) {
+                                      suggestedLabel =
+                                        schemeVac.doses[emptyIdx].label;
+                                    }
+                                  }
+                                  nextDetails[vacKey] = {
+                                    ...(nextDetails[vacKey] || {}),
+                                    dosisLabel: suggestedLabel,
+                                  };
+                                }
+                                return {
+                                  ...p,
+                                  inmun: next,
+                                  vaccineDetails: nextDetails,
+                                };
+                              })
+                            }
+                            className="rounded text-emerald-600"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      );
+                    })}
                   </div>
+
+                  {formState.inmun.some((v) => v > 0) && (
+                    <div className="pt-2 border-t border-emerald-500/20 space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                        Detalles de la Vacuna Administrada (sincroniza con Inmunizaciones)
+                      </div>
+                      {VAC_KEYS.map((vacKey, i) => {
+                        if (formState.inmun[i] <= 0) return null;
+                        const schemeVac = activeVaccineScheme.find(
+                          (sv) => sv.key === vacKey
+                        );
+                        const existingDoses =
+                          matchedImmWorker && schemeVac
+                            ? getWorkerVaccineDoses(matchedImmWorker, schemeVac)
+                            : [];
+                        const det = formState.vaccineDetails[vacKey] || {};
+                        const updateVacDet = (
+                          field: keyof Md19VaccineDetail,
+                          val: string
+                        ) =>
+                          setFormState((p) => ({
+                            ...p,
+                            vaccineDetails: {
+                              ...p.vaccineDetails,
+                              [vacKey]: {
+                                ...(p.vaccineDetails[vacKey] || {}),
+                                [field]: val,
+                              },
+                            },
+                          }));
+                        const doseOptions = schemeVac?.doses || [
+                          { label: '1ra Dosis' },
+                          { label: 'Refuerzo' },
+                        ];
+
+                        return (
+                          <div
+                            key={vacKey}
+                            className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-500/25 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                💉 {VAC_LABELS[i]}
+                              </span>
+                              {matchedImmWorker && (
+                                <span className="text-[10px] text-slate-400">
+                                  Ficha encontrada en Inmunizaciones
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Dosis aplicada
+                                </label>
+                                <select
+                                  value={det.dosisLabel || ''}
+                                  onChange={(e) =>
+                                    updateVacDet('dosisLabel', e.target.value)
+                                  }
+                                  className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-medium"
+                                >
+                                  <option value="">-- Seleccionar dosis --</option>
+                                  {doseOptions.map((d, dIdx) => {
+                                    const appliedDate = (
+                                      existingDoses[dIdx] || ''
+                                    ).trim();
+                                    return (
+                                      <option key={d.label} value={d.label}>
+                                        {d.label}
+                                        {appliedDate
+                                          ? ` (Aplicada: ${appliedDate})`
+                                          : ''}
+                                      </option>
+                                    );
+                                  })}
+                                  {det.dosisLabel &&
+                                    !doseOptions.some(
+                                      (d) => d.label === det.dosisLabel
+                                    ) && (
+                                      <option value={det.dosisLabel}>
+                                        {det.dosisLabel}
+                                      </option>
+                                    )}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                  N° de Lote colocado
+                                </label>
+                                <AutocompleteInput
+                                  value={det.lote || ''}
+                                  onValueChange={(v) => updateVacDet('lote', v)}
+                                  suggestions={loteSuggestions}
+                                  onRemoveSuggestion={(phrase) =>
+                                    setFieldHistory(
+                                      removeFieldPhrase('imm.lote', phrase)
+                                    )
+                                  }
+                                  placeholder="Ej. LOT-2026-A1"
+                                  className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-mono uppercase"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Persona que lo colocó
+                                </label>
+                                <AutocompleteInput
+                                  value={det.aplicadoPor || ''}
+                                  onValueChange={(v) =>
+                                    updateVacDet('aplicadoPor', v)
+                                  }
+                                  suggestions={aplicadorSuggestions}
+                                  onRemoveSuggestion={(phrase) =>
+                                    setFieldHistory(
+                                      removeFieldPhrase(
+                                        'imm.aplicadoPor',
+                                        phrase
+                                      )
+                                    )
+                                  }
+                                  placeholder="Nombre del vacunador / médico"
+                                  className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Institución encargada
+                                </label>
+                                <AutocompleteInput
+                                  value={det.institucion || ''}
+                                  onValueChange={(v) =>
+                                    updateVacDet('institucion', v)
+                                  }
+                                  suggestions={institucionSuggestions}
+                                  onRemoveSuggestion={(phrase) =>
+                                    setFieldHistory(
+                                      removeFieldPhrase(
+                                        'imm.institucion',
+                                        phrase
+                                      )
+                                    )
+                                  }
+                                  placeholder="Ej. MSP / IESS / Dispensario"
+                                  className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">

@@ -261,8 +261,31 @@ export interface BotiquinItemEntry {
   isExtra: boolean;
 }
 
+export const BOTIQUIN_CLASSES = [
+  'BOTIQUINES FIJOS',
+  'SHELTER',
+  'PROYECTOS',
+  'CABEZALES',
+  'CAMIONETAS',
+  'CAMIONES',
+  'M. PESADA',
+  'VEHICULARES ENAP',
+] as const;
+
+export type BotiquinClass = (typeof BOTIQUIN_CLASSES)[number];
+
+export interface BotiquinCatalogItem {
+  id: string;
+  clasificacion?: BotiquinClass;
+  registroPlaca: string;
+  ubicacion?: string;
+  responsable?: string;
+}
+
 export interface BotiquinInspection {
   id: string;
+  clasificacion?: BotiquinClass;
+  registroPlaca?: string;
   responsable: string;
   ubicacion: string;
   fecha: string;
@@ -414,6 +437,13 @@ export const MD19_AREAS = [
   'CSI-GAV',
 ] as const;
 
+export interface Md19VaccineDetail {
+  lote?: string;
+  aplicadoPor?: string;
+  institucion?: string;
+  dosisLabel?: string;
+}
+
 export interface Md19Record {
   id: string;
   mes: string;
@@ -433,6 +463,7 @@ export interface Md19Record {
   acc: number[];
   med: string;
   pat: number[];
+  vaccineDetails?: Record<string, Md19VaccineDetail>;
 }
 
 export interface VaccineDoseConfig {

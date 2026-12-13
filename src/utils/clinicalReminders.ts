@@ -1,6 +1,9 @@
 import type {
+  PendActivity,
+  PendQuickNote,
   PriorityWorkerRecord,
   VaccineWorkerRecord,
+  WorkerProfile,
 } from '../types/sso';
 
 export interface ClinicalReminderItem {
@@ -17,6 +20,121 @@ export interface ClinicalReminderItem {
   title: string;
   subtitle: string;
   timeLabel: string;
+}
+
+export function normalizeRetiredPersonKey(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export interface RetiredPersonnelLookup {
+  retiredCedulas: Set<string>;
+  retiredNames: Set<string>;
+  isPersonRetired: (name?: string, cedula?: string) => boolean;
+  isTextAboutRetiredPersonnel: (text?: string) => boolean;
+  isActivityForRetiredPersonnel: (act: PendActivity) => boolean;
+  isQuickNoteForRetiredPersonnel: (note: PendQuickNote) => boolean;
+}
+
+export function buildRetiredPersonnelLookup(
+  sharedWorkers: WorkerProfile[] = [],
+  priorityWorkers: PriorityWorkerRecord[] = [],
+  immunizationWorkers: VaccineWorkerRecord[] = []
+): RetiredPersonnelLookup {
+  const retiredCedulas = new Set<string>();
+  const retiredNames = new Set<string>();
+
+  const registerRetired = (name?: string, cedula?: string) => {
+    const cleanCed = String(cedula || '').trim().toLowerCase();
+    if (cleanCed) retiredCedulas.add(cleanCed);
+    const normName = normalizeRetiredPersonKey(name);
+    if (normName) retiredNames.add(normName);
+  };
+
+  sharedWorkers.forEach((w) => {
+    if (w && w.estado === 'Retirado') {
+      registerRetired(w.workerName, w.workerId);
+    }
+  });
+
+  priorityWorkers.forEach((w) => {
+    if (w && w.estado === 'Retirado') {
+      registerRetired(w.nombre, w.cedula);
+    }
+  });
+
+  immunizationWorkers.forEach((w) => {
+    if (w && (w.activo === false || w.empresa === 'RETIRADOS')) {
+      registerRetired(w.nombre, w.cedula);
+    }
+  });
+
+  const phraseRegexes: RegExp[] = [];
+  retiredNames.forEach((normName) => {
+    const tokens = normName.split(' ').filter(Boolean);
+    if (tokens.length >= 2 || normName.length >= 8) {
+      phraseRegexes.push(new RegExp(`(^|\\s)${escapeRegExp(normName)}($|\\s)`, 'i'));
+    }
+  });
+
+  const cedulaRegexes: RegExp[] = [];
+  retiredCedulas.forEach((ced) => {
+    if (ced.length >= 6) {
+      cedulaRegexes.push(new RegExp(`(^|\\D)${escapeRegExp(ced)}($|\\D)`, 'i'));
+    }
+  });
+
+  const isPersonRetired = (name?: string, cedula?: string): boolean => {
+    const cleanCed = String(cedula || '').trim().toLowerCase();
+    if (cleanCed && retiredCedulas.has(cleanCed)) return true;
+    const normName = normalizeRetiredPersonKey(name);
+    if (normName && retiredNames.has(normName)) return true;
+    return false;
+  };
+
+  const isTextAboutRetiredPersonnel = (text?: string): boolean => {
+    const raw = String(text || '');
+    if (!raw.trim()) return false;
+    if (cedulaRegexes.some((rx) => rx.test(raw))) return true;
+    const norm = normalizeRetiredPersonKey(raw);
+    if (!norm) return false;
+    return phraseRegexes.some((rx) => rx.test(norm));
+  };
+
+  const isActivityForRetiredPersonnel = (act: PendActivity): boolean => {
+    if (retiredCedulas.size === 0 && retiredNames.size === 0) return false;
+    const resps = Array.isArray(act.responsibles)
+      ? act.responsibles.filter((r) => String(r?.name || '').trim() !== '')
+      : [];
+    if (resps.length > 0 && resps.every((r) => isPersonRetired(r.name))) {
+      return true;
+    }
+    return isTextAboutRetiredPersonnel(`${act.title || ''} ${act.desc || ''}`);
+  };
+
+  const isQuickNoteForRetiredPersonnel = (note: PendQuickNote): boolean => {
+    if (retiredCedulas.size === 0 && retiredNames.size === 0) return false;
+    return isTextAboutRetiredPersonnel(note.text);
+  };
+
+  return {
+    retiredCedulas,
+    retiredNames,
+    isPersonRetired,
+    isTextAboutRetiredPersonnel,
+    isActivityForRetiredPersonnel,
+    isQuickNoteForRetiredPersonnel,
+  };
 }
 
 const LABELS = {
@@ -94,7 +212,8 @@ function formatRelativeLabel(diffDays: number, dateStr: string): string {
 export function buildClinicalReminders(
   priorityWorkers: PriorityWorkerRecord[],
   immunizationWorkers: VaccineWorkerRecord[],
-  vaccineWindowDays = 30
+  vaccineWindowDays = 30,
+  sharedWorkers: WorkerProfile[] = []
 ): {
   reminders: ClinicalReminderItem[];
   overdueCount: number;
@@ -110,11 +229,18 @@ export function buildClinicalReminders(
     today.getDate() + vaccineWindowDays
   );
 
+  const retiredLookup = buildRetiredPersonnelLookup(
+    sharedWorkers,
+    priorityWorkers,
+    immunizationWorkers
+  );
+
   const reminders: ClinicalReminderItem[] = [];
 
-  // 1. Próximas citas médicas desde Grupos Prioritarios
+  // 1. Próximas citas médicas desde Grupos Prioritarios (solo personal activo)
   priorityWorkers.forEach((w) => {
     if (!w || w.estado === 'Retirado') return;
+    if (retiredLookup.isPersonRetired(w.nombre, w.cedula)) return;
 
     // Tomar proximaCita explícita del trabajador o de la última evolución si existe
     let appointmentDateStr = (w.proximaCita || '').trim();
@@ -172,7 +298,7 @@ export function buildClinicalReminders(
     });
   });
 
-  // 2. Próximas vacunas y dosis vencidas desde Inmunizaciones
+  // 2. Próximas vacunas y dosis vencidas desde Inmunizaciones (solo personal activo)
   let unstartedVaccinesCount = 0;
   const vacTypes: Array<{
     key: 'hep' | 'tet' | 'tif' | 'fa';
@@ -187,6 +313,7 @@ export function buildClinicalReminders(
 
   immunizationWorkers.forEach((w) => {
     if (!w || w.activo === false || w.empresa === 'RETIRADOS') return;
+    if (retiredLookup.isPersonRetired(w.nombre, w.cedula)) return;
     vacTypes.forEach((vt) => {
       const arr = w[vt.key] || [];
       const hasAnyEntry = arr.some((v) => v && String(v).trim() !== '');

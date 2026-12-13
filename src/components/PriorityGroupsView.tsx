@@ -260,7 +260,7 @@ export function PriorityGroupsView({
   const [filterDateTo, setFilterDateTo] = useState('');
 
   // Bottom drawer state
-  const [statsDrawerOpen, setStatsDrawerOpen] = useState(true);
+  const [statsDrawerOpen, setStatsDrawerOpen] = useState(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'charts' | 'morbidity'>('charts');
   const [morbiditySearch, setMorbiditySearch] = useState('');
 
@@ -2305,8 +2305,11 @@ export function PriorityGroupsView({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-collapsible-tab="true"
               onClick={() => setStatsDrawerOpen((prev) => !prev)}
-              className="px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg border-b-2 border-emerald-500 text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 flex items-center gap-2 cursor-pointer"
+              className={`collapsible-tab-trigger px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-t-lg border-b-2 border-emerald-500 text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 flex items-center gap-2 cursor-pointer ${
+                !statsDrawerOpen ? 'collapsible-tab-collapsed' : ''
+              }`}
             >
               <BarChart3 className="w-3.5 h-3.5" />
               <span>Estadística Epidemiológica</span>

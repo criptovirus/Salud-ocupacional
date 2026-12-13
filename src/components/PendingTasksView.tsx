@@ -18,6 +18,7 @@ import {
   Bell,
   BellPlus,
   Briefcase,
+  BriefcaseMedical,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -73,6 +74,7 @@ import {
   type TeamMemberDirectoryItem,
   type UserAccount,
   type VaccineWorkerRecord,
+  type WorkerProfile,
 } from '../types/sso';
 import {
   buildDefaultPendSections,
@@ -81,6 +83,7 @@ import {
 } from '../utils/clinicalCloudSync';
 import {
   buildClinicalReminders,
+  buildRetiredPersonnelLookup,
   type ClinicalReminderItem,
 } from '../utils/clinicalReminders';
 
@@ -136,12 +139,14 @@ interface PendingTasksViewProps {
   quickNotes: PendQuickNote[];
   priorityWorkers: PriorityWorkerRecord[];
   immunizationWorkers: VaccineWorkerRecord[];
+  sharedWorkers?: WorkerProfile[];
   currentUser: UserAccount;
   teamUsers: TeamMemberDirectoryItem[];
   canEdit: boolean;
   isDark: boolean;
   onSaveSections: (next: PendSection[]) => Promise<void> | void;
   onSaveQuickNotes: (next: PendQuickNote[]) => Promise<void> | void;
+  onSyncBotiquinesSection?: () => void;
   onNavigateTab: (
     tab: AppTab,
     workerTarget?: {
@@ -246,6 +251,8 @@ function renderSectionIcon(iconName: string, className = 'w-5 h-5') {
       return <Cpu className={className} />;
     case 'heart-pulse':
       return <HeartPulse className={className} />;
+    case 'briefcase-medical':
+      return <BriefcaseMedical className={className} />;
     case 'target':
       return <Target className={className} />;
     case 'folder-kanban':
@@ -438,12 +445,14 @@ export function PendingTasksView({
   quickNotes,
   priorityWorkers,
   immunizationWorkers,
+  sharedWorkers = [],
   currentUser,
   teamUsers,
   canEdit,
   isDark,
   onSaveSections,
   onSaveQuickNotes,
+  onSyncBotiquinesSection,
   onNavigateTab,
   onRequestConfirm,
   onNotify,
@@ -452,7 +461,7 @@ export function PendingTasksView({
   const [searchQuery, setSearchQuery] = useState('');
   const [clinicalFilter, setClinicalFilter] = useState<ClinicalFilter>('all');
   const [clinicalSearch, setClinicalSearch] = useState('');
-  const [clinicalCollapsed, setClinicalCollapsed] = useState(false);
+  const [clinicalCollapsed, setClinicalCollapsed] = useState(true);
 
   const [alertMenuOpen, setAlertMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -467,7 +476,7 @@ export function PendingTasksView({
   const [newNoteText, setNewNoteText] = useState('');
   const [newNoteAlarm, setNewNoteAlarm] = useState('');
   const [newNoteUrgent, setNewNoteUrgent] = useState(false);
-  const [showClinicalInDrawer, setShowClinicalInDrawer] = useState(true);
+  const [showClinicalInDrawer, setShowClinicalInDrawer] = useState(false);
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
   const [bubbleTop, setBubbleTop] = useState<number | null>(() => {
     try {
@@ -551,10 +560,26 @@ export function PendingTasksView({
     suppressNextClick: false,
   });
 
-  // Clinical reminders computed live from Grupos Prioritarios + Inmunizaciones
+  const retiredLookup = useMemo(
+    () =>
+      buildRetiredPersonnelLookup(
+        sharedWorkers,
+        priorityWorkers,
+        immunizationWorkers
+      ),
+    [sharedWorkers, priorityWorkers, immunizationWorkers]
+  );
+
+  // Clinical reminders computed live from Grupos Prioritarios + Inmunizaciones (excluyendo personal retirado)
   const clinicalData = useMemo(
-    () => buildClinicalReminders(priorityWorkers, immunizationWorkers, 30),
-    [priorityWorkers, immunizationWorkers]
+    () =>
+      buildClinicalReminders(
+        priorityWorkers,
+        immunizationWorkers,
+        30,
+        sharedWorkers
+      ),
+    [priorityWorkers, immunizationWorkers, sharedWorkers]
   );
 
   const filteredClinicalReminders = useMemo(() => {
@@ -614,8 +639,10 @@ export function PendingTasksView({
             completedCount += 1;
           } else {
             inProgressOrPendingCount += 1;
-            if (info.isOverdue) overdueList.push({ sec, sub, act, info });
-            else if (info.isUpcoming) upcomingList.push({ sec, sub, act, info });
+            if (!retiredLookup.isActivityForRetiredPersonnel(act)) {
+              if (info.isOverdue) overdueList.push({ sec, sub, act, info });
+              else if (info.isUpcoming) upcomingList.push({ sec, sub, act, info });
+            }
           }
         });
       });
@@ -635,7 +662,7 @@ export function PendingTasksView({
       overdueList,
       upcomingList,
     };
-  }, [sections]);
+  }, [sections, retiredLookup]);
 
   const urgentClinicalReminders = useMemo(
     () =>
@@ -658,10 +685,15 @@ export function PendingTasksView({
 
   const hasTriggeredQuickAlarm = useMemo(
     () =>
-      quickNotes.some((n) => !n.done && getQuickNoteAlarmInfo(n).isTriggered) ||
+      quickNotes.some(
+        (n) =>
+          !n.done &&
+          !retiredLookup.isQuickNoteForRetiredPersonnel(n) &&
+          getQuickNoteAlarmInfo(n).isTriggered
+      ) ||
       clinicalData.overdueCount > 0 ||
       clinicalData.reminders.some((r) => r.urgency === 'today'),
-    [quickNotes, clinicalData]
+    [quickNotes, clinicalData, retiredLookup]
   );
 
   // Close dropdowns on outside click
@@ -706,6 +738,7 @@ export function PendingTasksView({
       sections.forEach((sec) =>
         sec.subsections.forEach((sub) =>
           sub.activities.forEach((act) => {
+            if (retiredLookup.isActivityForRetiredPersonnel(act)) return;
             const info = getActivityStatusInfo(act);
             if (
               (info.isOverdue || info.isUpcoming) &&
@@ -739,7 +772,7 @@ export function PendingTasksView({
         }
       }
     },
-    [sections]
+    [sections, retiredLookup]
   );
 
   const checkQuickNoteAlarms = useCallback(
@@ -750,6 +783,7 @@ export function PendingTasksView({
 
       quickNotes.forEach((note) => {
         if (note.done || !note.alarmDate) return;
+        if (retiredLookup.isQuickNoteForRetiredPersonnel(note)) return;
         const info = getQuickNoteAlarmInfo(note);
         if (info.isTriggered && !notifiedNoteIds.current.has(note.id)) {
           notifiedNoteIds.current.add(note.id);
@@ -785,7 +819,7 @@ export function PendingTasksView({
         playSoftChime();
       }
     },
-    [quickNotes]
+    [quickNotes, retiredLookup]
   );
 
   useEffect(() => {
@@ -1316,9 +1350,28 @@ export function PendingTasksView({
       };
     });
 
+    const isRetiredDraft = retiredLookup.isActivityForRetiredPersonnel({
+      id: actEditId || 'draft',
+      title: actTitle.trim(),
+      desc: actDesc.trim(),
+      dueDate: actDue,
+      priority: actPriority,
+      progress: clampedPct,
+      responsibles: actResponsibles.length > 0 ? actResponsibles : undefined,
+    });
+
     void onSaveSections(next);
     setActModalOpen(false);
-    onNotify(actEditId ? 'Actividad actualizada.' : 'Actividad creada.', 'success');
+    if (isRetiredDraft) {
+      onNotify(
+        actEditId
+          ? 'Actividad actualizada (sin notificaciones por personal retirado).'
+          : 'Actividad creada (sin notificaciones por personal retirado).',
+        'info'
+      );
+    } else {
+      onNotify(actEditId ? 'Actividad actualizada.' : 'Actividad creada.', 'success');
+    }
   };
 
   const updateActivityProgress = (
@@ -1675,8 +1728,9 @@ export function PendingTasksView({
         return false;
       }
       if (currentFilter === 'pending' && info.pct !== 0) return false;
-      if (currentFilter === 'overdue' && !info.isOverdue) return false;
-      if (currentFilter === 'upcoming' && !info.isUpcoming) return false;
+      const isRetiredAct = retiredLookup.isActivityForRetiredPersonnel(act);
+      if (currentFilter === 'overdue' && (!info.isOverdue || isRetiredAct)) return false;
+      if (currentFilter === 'upcoming' && (!info.isUpcoming || isRetiredAct)) return false;
 
       if (searchQuery.trim() !== '') {
         const q = searchQuery.toLowerCase();
@@ -1688,7 +1742,7 @@ export function PendingTasksView({
       }
       return true;
     },
-    [currentFilter, searchQuery, currentUser]
+    [currentFilter, searchQuery, currentUser, retiredLookup]
   );
 
   const isFiltering = currentFilter !== 'all' || searchQuery.trim() !== '';
@@ -1740,6 +1794,17 @@ export function PendingTasksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 no-print">
+          {canEdit && onSyncBotiquinesSection && (
+            <button
+              type="button"
+              onClick={onSyncBotiquinesSection}
+              title="Actualizar sección Botiquines con las subsecciones por placa y alertas vigentes"
+              className="px-2.5 py-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+            >
+              <BriefcaseMedical className="w-4 h-4" />
+              <span className="hidden xl:inline">Sincronizar Botiquines</span>
+            </button>
+          )}
           {/* Alertas de escritorio */}
           <button
             type="button"
@@ -2112,8 +2177,11 @@ export function PendingTasksView({
                 className={`bg-white dark:bg-slate-900 rounded-2xl border ${c.border} shadow-sm overflow-hidden`}
               >
                 <div
-                  className={`px-4 sm:px-5 py-3.5 ${c.bg} ${
-                    !sec.collapsed ? `border-b ${c.border}` : ''
+                  data-collapsible-tab="true"
+                  className={`collapsible-tab-trigger px-4 sm:px-5 py-3.5 ${c.bg} ${
+                    !sec.collapsed
+                      ? `border-b ${c.border}`
+                      : 'collapsible-tab-collapsed rounded-2xl'
                   } flex flex-wrap items-center justify-between gap-3`}
                 >
                   <button
@@ -2237,10 +2305,11 @@ export function PendingTasksView({
                             className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 overflow-hidden print-break-inside"
                           >
                             <div
-                              className={`px-4 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 ${
+                              data-collapsible-tab="true"
+                              className={`collapsible-tab-trigger px-4 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 ${
                                 !sub.collapsed
                                   ? 'border-b border-slate-200 dark:border-slate-800'
-                                  : ''
+                                  : 'collapsible-tab-collapsed rounded-xl'
                               } flex flex-wrap items-center justify-between gap-2`}
                             >
                               <button
@@ -2330,6 +2399,8 @@ export function PendingTasksView({
                                 ) : (
                                   acts.map((act) => {
                                     const info = getActivityStatusInfo(act);
+                                    const isRetiredActivity =
+                                      retiredLookup.isActivityForRetiredPersonnel(act);
                                     const barColor = getProgressBarColor(info.pct);
                                     const pctTextColor = getProgressTextColor(
                                       info.pct
@@ -2340,10 +2411,10 @@ export function PendingTasksView({
 
                                     let rowBorder =
                                       'border-slate-200/80 dark:border-slate-800';
-                                    if (info.isOverdue) {
+                                    if (!isRetiredActivity && info.isOverdue) {
                                       rowBorder =
                                         'border-rose-300 dark:border-rose-900/80 bg-rose-50/30 dark:bg-rose-950/10';
-                                    } else if (info.isUpcoming) {
+                                    } else if (!isRetiredActivity && info.isUpcoming) {
                                       rowBorder =
                                         'border-amber-300 dark:border-amber-900/80 bg-amber-50/30 dark:bg-amber-950/10';
                                     }
@@ -2379,16 +2450,24 @@ export function PendingTasksView({
                                             >
                                               {act.priority}
                                             </span>
-                                            {info.isOverdue && (
+                                            {!isRetiredActivity && info.isOverdue && (
                                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white flex items-center gap-1">
                                                 <AlertCircle className="w-3 h-3" />
                                                 <span>Vencida</span>
                                               </span>
                                             )}
-                                            {info.isUpcoming && (
+                                            {!isRetiredActivity && info.isUpcoming && (
                                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500 text-white flex items-center gap-1">
                                                 <Clock className="w-3 h-3" />
                                                 <span>Próxima</span>
+                                              </span>
+                                            )}
+                                            {isRetiredActivity && info.pct < 100 && (
+                                              <span
+                                                title="El personal vinculado está retirado: no se generan notificaciones ni alertas para esta actividad"
+                                                className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                                              >
+                                                Personal retirado · sin notificaciones
                                               </span>
                                             )}
                                             {info.pct >= 100 && (
@@ -2423,15 +2502,15 @@ export function PendingTasksView({
                                             )}
                                           </div>
                                           {act.desc && (
-                                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 whitespace-pre-line">
                                               {act.desc}
                                             </p>
                                           )}
                                           <div
                                             className={`flex flex-wrap items-center gap-3 text-[11px] ${
-                                              info.isOverdue
+                                              !isRetiredActivity && info.isOverdue
                                                 ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                                                : info.isUpcoming
+                                                : !isRetiredActivity && info.isUpcoming
                                                   ? 'text-amber-600 dark:text-amber-400 font-semibold'
                                                   : 'text-slate-400'
                                             }`}
@@ -2578,8 +2657,11 @@ export function PendingTasksView({
       {/* RECORDATORIOS CLÍNICOS AUTOMÁTICOS (CITAS MÉDICAS Y VACUNAS) */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden print-break-inside">
         <div
-          className={`px-4 sm:px-5 py-3.5 bg-gradient-to-r from-sky-50/90 via-white to-amber-50/60 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-800/60 ${
-            !clinicalCollapsed ? 'border-b border-slate-200 dark:border-slate-800' : ''
+          data-collapsible-tab="true"
+          className={`collapsible-tab-trigger px-4 sm:px-5 py-3.5 bg-gradient-to-r from-sky-50/90 via-white to-amber-50/60 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-800/60 ${
+            !clinicalCollapsed
+              ? 'border-b border-slate-200 dark:border-slate-800'
+              : 'collapsible-tab-collapsed rounded-2xl'
           } flex flex-wrap items-center justify-between gap-3`}
         >
           <button
@@ -3013,8 +3095,11 @@ export function PendingTasksView({
                 <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/20 p-2.5 space-y-1.5">
                   <button
                     type="button"
+                    data-collapsible-tab="true"
                     onClick={() => setShowClinicalInDrawer((prev) => !prev)}
-                    className="w-full flex items-center justify-between text-[11px] font-bold text-sky-800 dark:text-sky-300 cursor-pointer"
+                    className={`collapsible-tab-trigger w-full px-1.5 py-1 rounded-lg flex items-center justify-between text-[11px] font-bold text-sky-800 dark:text-sky-300 cursor-pointer ${
+                      !showClinicalInDrawer ? 'collapsible-tab-collapsed' : ''
+                    }`}
                   >
                     <span className="flex items-center gap-1.5">
                       <CalendarClock className="w-3.5 h-3.5" />
@@ -3073,11 +3158,16 @@ export function PendingTasksView({
               ) : (
                 quickNotes.map((note) => {
                   const alarm = getQuickNoteAlarmInfo(note);
+                  const isRetiredNote =
+                    retiredLookup.isQuickNoteForRetiredPersonnel(note);
                   let cardStyle =
                     'bg-amber-50/60 dark:bg-amber-950/15 border-amber-200/80 dark:border-amber-900/50';
                   if (note.done) {
                     cardStyle =
                       'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-70';
+                  } else if (isRetiredNote) {
+                    cardStyle =
+                      'bg-slate-50/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700';
                   } else if (alarm.isTriggered) {
                     cardStyle =
                       'bg-rose-100/90 dark:bg-rose-950/50 border-rose-400 dark:border-rose-700 ring-2 ring-rose-500/60';
@@ -3122,7 +3212,7 @@ export function PendingTasksView({
                           {alarm.hasAlarm && (
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                                note.done
+                                note.done || isRetiredNote
                                   ? 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                                   : alarm.isTriggered
                                     ? 'bg-rose-600 text-white'
@@ -3135,9 +3225,14 @@ export function PendingTasksView({
                               <span>{alarm.label}</span>
                             </span>
                           )}
-                          {note.urgent && !note.done && (
+                          {note.urgent && !note.done && !isRetiredNote && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">
                               Urgente
+                            </span>
+                          )}
+                          {isRetiredNote && !note.done && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              Personal retirado · sin alerta
                             </span>
                           )}
                         </div>
@@ -3247,6 +3342,7 @@ export function PendingTasksView({
                     <option value="wallet">Finanzas / Presupuesto</option>
                     <option value="cpu">Sistemas / Desarrollo</option>
                     <option value="heart-pulse">Salud / Bienestar</option>
+                    <option value="briefcase-medical">Botiquines / Emergencia</option>
                     <option value="target">Objetivos / Metas</option>
                   </select>
                 </div>

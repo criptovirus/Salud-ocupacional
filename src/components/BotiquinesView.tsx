@@ -37,24 +37,34 @@ import {
   BOTIQUINES_DEFAULT_ITEMS,
   EMBEDDED_LOGO_B64,
 } from '../data/botiquinesLogo';
-import type {
-  BotiquinInspection,
-  BotiquinItemEntry,
-  BotiquinItemStatus,
-  ToastItem,
-  UserAccount,
+import {
+  BOTIQUIN_CLASSES,
+  type BotiquinCatalogItem,
+  type BotiquinClass,
+  type BotiquinInspection,
+  type BotiquinItemEntry,
+  type BotiquinItemStatus,
+  type ToastItem,
+  type UserAccount,
 } from '../types/sso';
 import {
   arrayBufferToBase64,
   buildBotiquinTSV,
   evaluateBotiquinExpiry,
   exportAllConsolidatedBotiquinesExcel,
+  exportBotiquinAlertsExcel,
   exportBotiquinInspectionExcel,
+  formatBotiquinDateDMY,
+  generateBotiquinAlertsPdf,
   generateBotiquinOfficialPdf,
+  groupAlertsByBotiquin,
+  type BotiquinAlertRecord,
 } from '../utils/botiquinesExport';
 import {
   BOTIQUINES_DEFAULT_LOCATIONS,
   BOTIQUINES_TEMPLATE_KEY,
+  normalizeBotiquinCatalogList,
+  normalizeBotiquinClass,
   normalizeBotiquinInspection,
 } from '../utils/clinicalCloudSync';
 
@@ -66,13 +76,15 @@ interface BotiquinesViewProps {
   inspections: BotiquinInspection[];
   locations: string[];
   responsables: string[];
+  kitCatalog: BotiquinCatalogItem[];
   currentUser: UserAccount;
   canEdit: boolean;
   isDark: boolean;
   onSaveBotiquines: (
     nextInspections: BotiquinInspection[],
     nextLocations: string[],
-    nextResponsables: string[]
+    nextResponsables: string[],
+    nextCatalog?: BotiquinCatalogItem[]
   ) => Promise<void> | void;
   onRequestConfirm: (
     title: string,
@@ -124,10 +136,68 @@ function formatPeriodLabel(dateStr: string): string {
   return `${MONTHS_ES[monthIdx] || m} ${y}`;
 }
 
+function getEffectiveClass(cls?: string): BotiquinClass {
+  return normalizeBotiquinClass(cls) || 'BOTIQUINES FIJOS';
+}
+
+function isVehicularClass(cls?: BotiquinClass): boolean {
+  return (
+    cls === 'CABEZALES' ||
+    cls === 'CAMIONETAS' ||
+    cls === 'CAMIONES' ||
+    cls === 'M. PESADA' ||
+    cls === 'VEHICULARES ENAP'
+  );
+}
+
+function getClassPlacaPlaceholder(cls?: BotiquinClass): string {
+  if (!cls) return 'Ej. Botiquín N° 1 o Placa PBA-1234';
+  switch (cls) {
+    case 'CABEZALES':
+      return 'Ej. Placa Cabezal / Cód. C-01';
+    case 'CAMIONETAS':
+      return 'Ej. Placa Camioneta (PBA-1234)';
+    case 'CAMIONES':
+      return 'Ej. Placa Camión / Botiquín CAM-01';
+    case 'M. PESADA':
+      return 'Ej. Cód. Maquinaria / Placa MP-01';
+    case 'VEHICULARES ENAP':
+      return 'Ej. Placa Vehículo ENAP / N° Botiquín';
+    case 'SHELTER':
+      return 'Ej. Shelter N° 1 / Botiquín SH-01';
+    case 'PROYECTOS':
+      return 'Ej. Proyecto / Botiquín PRY-01';
+    default:
+      return 'Ej. Botiquín N° 1 o BOT-001';
+  }
+}
+
+function getClassBadgeClasses(cls: BotiquinClass): string {
+  switch (cls) {
+    case 'BOTIQUINES FIJOS':
+      return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+    case 'SHELTER':
+      return 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30';
+    case 'PROYECTOS':
+      return 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30';
+    case 'CABEZALES':
+      return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30';
+    case 'CAMIONETAS':
+      return 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30';
+    case 'CAMIONES':
+      return 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30';
+    case 'M. PESADA':
+      return 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30';
+    case 'VEHICULARES ENAP':
+      return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30';
+  }
+}
+
 export function BotiquinesView({
   inspections,
   locations,
   responsables,
+  kitCatalog,
   currentUser,
   canEdit,
   isDark,
@@ -138,15 +208,27 @@ export function BotiquinesView({
   const [subTab, setSubTab] = useState<BotiquinSubTab>('dashboard');
 
   // Dashboard filters
+  const [dashClass, setDashClass] = useState<'ALL' | BotiquinClass>('ALL');
   const [dashLocation, setDashLocation] = useState<string>('ALL');
+  const [dashKitPlaca, setDashKitPlaca] = useState<string>('ALL');
   const [dashMonth, setDashMonth] = useState<string>('');
 
   // History filters
+  const [histClass, setHistClass] = useState<'ALL' | BotiquinClass>('ALL');
   const [histSearch, setHistSearch] = useState<string>('');
   const [histMonth, setHistMonth] = useState<string>('');
 
   // Config / Catalog state
   const [newKitName, setNewKitName] = useState<string>('');
+  const [catalogClassFilter, setCatalogClassFilter] = useState<
+    'ALL' | BotiquinClass
+  >('ALL');
+  const [catalogClassInput, setCatalogClassInput] =
+    useState<BotiquinClass>('BOTIQUINES FIJOS');
+  const [catalogPlacaInput, setCatalogPlacaInput] = useState<string>('');
+  const [catalogUbicacionInput, setCatalogUbicacionInput] = useState<string>('');
+  const [catalogResponsableInput, setCatalogResponsableInput] = useState<string>('');
+  const [editingCatalogId, setEditingCatalogId] = useState<string>('');
   const [hasStoredTemplate, setHasStoredTemplate] = useState<boolean>(() => {
     try {
       return Boolean(localStorage.getItem(BOTIQUINES_TEMPLATE_KEY));
@@ -157,6 +239,9 @@ export function BotiquinesView({
 
   // Form state
   const [editingId, setEditingId] = useState<string>('');
+  const [clasificacion, setClasificacion] =
+    useState<BotiquinClass>('BOTIQUINES FIJOS');
+  const [registroPlaca, setRegistroPlaca] = useState<string>('');
   const [responsable, setResponsable] = useState<string>('');
   const [ubicacion, setUbicacion] = useState<string>('');
   const [fecha, setFecha] = useState<string>(getTodayISO);
@@ -186,39 +271,119 @@ export function BotiquinesView({
     const set = new Set<string>(
       locations.length > 0 ? locations : BOTIQUINES_DEFAULT_LOCATIONS
     );
+    kitCatalog.forEach((k) => {
+      if (k.ubicacion) set.add(k.ubicacion);
+    });
     inspections.forEach((ins) => {
       if (ins.ubicacion) set.add(ins.ubicacion);
     });
     return Array.from(set);
-  }, [locations, inspections]);
+  }, [locations, kitCatalog, inspections]);
 
   const mergedResponsables = useMemo(() => {
     const set = new Set<string>(responsables);
+    kitCatalog.forEach((k) => {
+      if (k.responsable) set.add(k.responsable);
+    });
     inspections.forEach((ins) => {
       if (ins.responsable) set.add(ins.responsable);
     });
     return Array.from(set);
-  }, [responsables, inspections]);
+  }, [responsables, kitCatalog, inspections]);
+
+  const allPlacaOptions = useMemo(() => {
+    const set = new Set<string>();
+    kitCatalog.forEach((k) => {
+      if (k.registroPlaca) set.add(k.registroPlaca);
+    });
+    inspections.forEach((ins) => {
+      if (ins.registroPlaca) set.add(ins.registroPlaca);
+    });
+    return Array.from(set);
+  }, [kitCatalog, inspections]);
+
+  const dashPlacaOptions = useMemo(() => {
+    const set = new Set<string>();
+    kitCatalog.forEach((k) => {
+      if (dashClass !== 'ALL' && getEffectiveClass(k.clasificacion) !== dashClass) {
+        return;
+      }
+      if (k.registroPlaca) set.add(k.registroPlaca);
+    });
+    inspections.forEach((ins) => {
+      if (
+        dashClass !== 'ALL' &&
+        getEffectiveClass(ins.clasificacion) !== dashClass
+      ) {
+        return;
+      }
+      if (ins.registroPlaca) set.add(ins.registroPlaca);
+    });
+    return Array.from(set);
+  }, [kitCatalog, inspections, dashClass]);
+
+  const classKitCounts = useMemo(() => {
+    const sets = new Map<BotiquinClass, Set<string>>();
+    BOTIQUIN_CLASSES.forEach((cls) => sets.set(cls, new Set<string>()));
+    kitCatalog.forEach((k) => {
+      const cls = getEffectiveClass(k.clasificacion);
+      const key = (k.registroPlaca || k.ubicacion || k.id).trim().toLowerCase();
+      sets.get(cls)?.add(key);
+    });
+    inspections.forEach((ins) => {
+      const cls = getEffectiveClass(ins.clasificacion);
+      const key = (ins.registroPlaca || ins.ubicacion || ins.id)
+        .trim()
+        .toLowerCase();
+      sets.get(cls)?.add(key);
+    });
+    const counts: Record<BotiquinClass, number> = {
+      'BOTIQUINES FIJOS': 0,
+      SHELTER: 0,
+      PROYECTOS: 0,
+      CABEZALES: 0,
+      CAMIONETAS: 0,
+      CAMIONES: 0,
+      'M. PESADA': 0,
+      'VEHICULARES ENAP': 0,
+    };
+    BOTIQUIN_CLASSES.forEach((cls) => {
+      counts[cls] = sets.get(cls)?.size || 0;
+    });
+    return counts;
+  }, [kitCatalog, inspections]);
 
   // Dashboard metrics
   const dashMetrics = useMemo(() => {
     const filtered = inspections.filter((ins) => {
+      if (
+        dashClass !== 'ALL' &&
+        getEffectiveClass(ins.clasificacion) !== dashClass
+      ) {
+        return false;
+      }
       if (dashLocation !== 'ALL' && ins.ubicacion !== dashLocation) return false;
+      if (dashKitPlaca !== 'ALL' && (ins.registroPlaca || '') !== dashKitPlaca) {
+        return false;
+      }
       if (dashMonth && !(ins.fecha || '').startsWith(dashMonth)) return false;
       return true;
     });
-
-    const uniqueKits = new Set(
-      filtered.map((i) => i.ubicacion).filter(Boolean)
-    ).size;
 
     const latestByLocation: Record<string, BotiquinInspection> = {};
     [...filtered]
       .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
       .forEach((ins) => {
-        const key = ins.ubicacion || 'Sin ubicación';
+        const cls = getEffectiveClass(ins.clasificacion);
+        const placa = (ins.registroPlaca || '').trim();
+        const loc = (ins.ubicacion || 'Sin ubicación').trim();
+        const baseLabel = placa ? `${placa} · ${loc}` : loc;
+        const key =
+          dashClass === 'ALL' ? `${baseLabel} [${cls}]` : baseLabel;
         if (!latestByLocation[key]) latestByLocation[key] = ins;
       });
+
+    const uniqueKits = Object.keys(latestByLocation).length;
 
     let totalItems = 0;
     let okItems = 0;
@@ -226,14 +391,10 @@ export function BotiquinesView({
     let expiredCount = 0;
     let urgentKits = 0;
     const missingCounter: Record<string, number> = {};
-    const alerts: Array<{
-      type: 'CADUCADO' | 'PRÓXIMO A VENCER' | 'REPOSICIÓN';
-      ubicacion: string;
-      item: string;
-      detail: string;
-    }> = [];
+    const alerts: BotiquinAlertRecord[] = [];
 
     Object.values(latestByLocation).forEach((ins) => {
+      const cls = getEffectiveClass(ins.clasificacion);
       let kitHasIssue = ins.mantenimiento === 'SÍ';
       ins.items.forEach((item) => {
         totalItems += 1;
@@ -250,17 +411,35 @@ export function BotiquinesView({
           expiringCount += 1;
           alerts.push({
             type: 'CADUCADO',
+            clasificacion: cls,
+            placa: ins.registroPlaca || '',
             ubicacion: ins.ubicacion,
+            responsable: ins.responsable || '',
+            fechaInspeccion: ins.fecha || '',
             item: item.name,
+            minQty: item.minQty,
+            actualQty: item.actualQty,
+            missingQty: Math.max(0, item.minQty - item.actualQty),
+            expiryDate: item.expiryDate || '',
             detail: `Venció el ${item.expiryDate}`,
+            observation: item.observation || '',
           });
         } else if (expState === 'EXPIRING_SOON') {
           expiringCount += 1;
           alerts.push({
             type: 'PRÓXIMO A VENCER',
+            clasificacion: cls,
+            placa: ins.registroPlaca || '',
             ubicacion: ins.ubicacion,
+            responsable: ins.responsable || '',
+            fechaInspeccion: ins.fecha || '',
             item: item.name,
+            minQty: item.minQty,
+            actualQty: item.actualQty,
+            missingQty: Math.max(0, item.minQty - item.actualQty),
+            expiryDate: item.expiryDate || '',
             detail: `Caduca el ${item.expiryDate}`,
+            observation: item.observation || '',
           });
         }
 
@@ -268,9 +447,18 @@ export function BotiquinesView({
           const diff = item.minQty - item.actualQty;
           alerts.push({
             type: 'REPOSICIÓN',
+            clasificacion: cls,
+            placa: ins.registroPlaca || '',
             ubicacion: ins.ubicacion,
+            responsable: ins.responsable || '',
+            fechaInspeccion: ins.fecha || '',
             item: item.name,
+            minQty: item.minQty,
+            actualQty: item.actualQty,
+            missingQty: diff,
+            expiryDate: item.expiryDate || '',
             detail: `Faltan ${diff} unid. (Stock: ${item.actualQty}/${item.minQty})`,
+            observation: item.observation || '',
           });
         }
       });
@@ -280,6 +468,27 @@ export function BotiquinesView({
     const pctCompliance = totalItems
       ? Math.round((okItems / totalItems) * 100)
       : 0;
+
+    const filterParts: string[] = [];
+    if (dashClass !== 'ALL') filterParts.push(`Clasificación: ${dashClass}`);
+    if (dashKitPlaca !== 'ALL') filterParts.push(`Placa/N°: ${dashKitPlaca}`);
+    if (dashLocation !== 'ALL') filterParts.push(`Ubicación: ${dashLocation}`);
+    if (dashMonth) filterParts.push(`Periodo: ${dashMonth}`);
+    const activeFilterLabel = filterParts.join(' · ') || 'Todos los botiquines';
+
+    const groupedAlerts = groupAlertsByBotiquin(alerts);
+    const kitMetaByKey: Record<
+      string,
+      { mantenimiento: 'NO' | 'SÍ'; obsGenerales: string }
+    > = {};
+    Object.values(latestByLocation).forEach((ins) => {
+      const cls = getEffectiveClass(ins.clasificacion);
+      const k = `${cls.toLowerCase()}__${(ins.registroPlaca || '').trim().toLowerCase()}__${(ins.ubicacion || '').trim().toLowerCase()}`;
+      kitMetaByKey[k] = {
+        mantenimiento: ins.mantenimiento,
+        obsGenerales: ins.obsGenerales || '',
+      };
+    });
 
     return {
       totalInspections: filtered.length,
@@ -293,8 +502,90 @@ export function BotiquinesView({
       latestByLocation,
       missingCounter,
       alerts,
+      groupedAlerts,
+      kitMetaByKey,
+      activeFilterLabel,
     };
-  }, [inspections, dashLocation, dashMonth]);
+  }, [inspections, dashClass, dashLocation, dashKitPlaca, dashMonth]);
+
+  const dashboardKitRows = useMemo(() => {
+    const latestValues = Object.values(dashMetrics.latestByLocation);
+    const seenKeys = new Set<string>();
+    const rows: Array<{
+      key: string;
+      clasificacion: BotiquinClass;
+      placa: string;
+      ubicacion: string;
+      fecha: string;
+      responsable: string;
+      pct: number | null;
+      okCount: number;
+      totalCount: number;
+      mantenimiento: 'NO' | 'SÍ' | null;
+      latestRecord: BotiquinInspection | null;
+    }> = [];
+
+    latestValues.forEach((ins) => {
+      const cls = getEffectiveClass(ins.clasificacion);
+      const placa = (ins.registroPlaca || '').trim();
+      if (placa) seenKeys.add(`${cls.toLowerCase()}__${placa.toLowerCase()}`);
+      const okCount = ins.items.filter((i) => i.status === 'OK').length;
+      const totalCount = ins.items.length || 0;
+      const pct = totalCount ? Math.round((okCount / totalCount) * 100) : 0;
+      rows.push({
+        key: ins.id,
+        clasificacion: cls,
+        placa: placa || 'Sin #/placa',
+        ubicacion: ins.ubicacion,
+        fecha: ins.fecha,
+        responsable: ins.responsable,
+        pct,
+        okCount,
+        totalCount,
+        mantenimiento: ins.mantenimiento,
+        latestRecord: ins,
+      });
+    });
+
+    if (dashMonth === '') {
+      kitCatalog.forEach((kit) => {
+        const cls = getEffectiveClass(kit.clasificacion);
+        if (dashClass !== 'ALL' && cls !== dashClass) return;
+        if (dashKitPlaca !== 'ALL' && kit.registroPlaca !== dashKitPlaca) return;
+        if (
+          dashLocation !== 'ALL' &&
+          kit.ubicacion &&
+          kit.ubicacion !== dashLocation
+        ) {
+          return;
+        }
+        if (!seenKeys.has(`${cls.toLowerCase()}__${kit.registroPlaca.toLowerCase()}`)) {
+          rows.push({
+            key: `cat_${kit.id}`,
+            clasificacion: cls,
+            placa: kit.registroPlaca,
+            ubicacion: kit.ubicacion || 'Sin ubicación asignada',
+            fecha: '',
+            responsable: kit.responsable || '-',
+            pct: null,
+            okCount: 0,
+            totalCount: 0,
+            mantenimiento: null,
+            latestRecord: null,
+          });
+        }
+      });
+    }
+
+    return rows;
+  }, [
+    dashMetrics.latestByLocation,
+    kitCatalog,
+    dashClass,
+    dashKitPlaca,
+    dashLocation,
+    dashMonth,
+  ]);
 
   // Render Charts on Dashboard
   useEffect(() => {
@@ -551,14 +842,22 @@ export function BotiquinesView({
   };
 
   // Form actions
-  const openNewInspection = () => {
+  const openNewInspection = (presetKit?: BotiquinCatalogItem) => {
     if (!canEdit) {
       onNotify('Tu rol es de Solo Consulta.', 'info');
       return;
     }
     setEditingId('');
-    setResponsable('');
-    setUbicacion('');
+    setClasificacion(
+      presetKit
+        ? getEffectiveClass(presetKit.clasificacion)
+        : dashClass !== 'ALL'
+          ? dashClass
+          : 'BOTIQUINES FIJOS'
+    );
+    setRegistroPlaca(presetKit?.registroPlaca || '');
+    setResponsable(presetKit?.responsable || '');
+    setUbicacion(presetKit?.ubicacion || '');
     setFecha(getTodayISO());
     setMantenimiento('NO');
     setObsGenerales('');
@@ -574,6 +873,8 @@ export function BotiquinesView({
       return;
     }
     setEditingId(record.id);
+    setClasificacion(getEffectiveClass(record.clasificacion));
+    setRegistroPlaca(record.registroPlaca || '');
     setResponsable(record.responsable || '');
     setUbicacion(record.ubicacion || '');
     setFecha(record.fecha || getTodayISO());
@@ -587,6 +888,16 @@ export function BotiquinesView({
         : createDefaultItems()
     );
     setSubTab('form');
+  };
+
+  const handleSelectCatalogKitInForm = (selectedId: string) => {
+    if (!selectedId) return;
+    const found = kitCatalog.find((k) => k.id === selectedId);
+    if (!found) return;
+    setClasificacion(getEffectiveClass(found.clasificacion));
+    setRegistroPlaca(found.registroPlaca);
+    if (found.ubicacion) setUbicacion(found.ubicacion);
+    if (found.responsable) setResponsable(found.responsable);
   };
 
   const handleFechaChange = (nextDate: string) => {
@@ -704,6 +1015,8 @@ export function BotiquinesView({
 
   const collectCurrentFormObject = (): BotiquinInspection => ({
     id: editingId || `insp_${Date.now()}`,
+    clasificacion,
+    ...(registroPlaca.trim() ? { registroPlaca: registroPlaca.trim() } : {}),
     responsable: responsable.trim(),
     ubicacion: ubicacion.trim(),
     fecha,
@@ -739,7 +1052,12 @@ export function BotiquinesView({
         ? inspections.map((i, idx) => (idx === existingIdx ? record : i))
         : [record, ...inspections];
 
-    await onSaveBotiquines(nextInspections, nextLocations, nextResponsables);
+    await onSaveBotiquines(
+      nextInspections,
+      nextLocations,
+      nextResponsables,
+      kitCatalog
+    );
     onNotify('Inspección de botiquín guardada correctamente.', 'success');
 
     if (andExportExcel) {
@@ -761,7 +1079,12 @@ export function BotiquinesView({
       `¿Eliminar el registro del botiquín "${ins.ubicacion}" (${ins.fecha})?`,
       async () => {
         const next = inspections.filter((i) => i.id !== ins.id);
-        await onSaveBotiquines(next, mergedLocations, mergedResponsables);
+        await onSaveBotiquines(
+          next,
+          mergedLocations,
+          mergedResponsables,
+          kitCatalog
+        );
         onNotify('Inspección eliminada.', 'info');
       },
       'Eliminar'
@@ -812,6 +1135,42 @@ export function BotiquinesView({
       onNotify('PDF oficial PECS-RE-SSA-09 A descargado.', 'success');
     } catch {
       onNotify('Error al generar el PDF oficial.', 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportAlertsExcel = async () => {
+    if (dashMetrics.alerts.length === 0) {
+      onNotify('No hay alertas activas para exportar.', 'info');
+      return;
+    }
+    setIsExporting(true);
+    try {
+      await exportBotiquinAlertsExcel(dashMetrics.alerts, {
+        filterLabel: dashMetrics.activeFilterLabel,
+      });
+      onNotify('Excel de Alertas de Botiquines descargado.', 'success');
+    } catch {
+      onNotify('Error al generar el Excel de alertas.', 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportAlertsPdf = async () => {
+    if (dashMetrics.alerts.length === 0) {
+      onNotify('No hay alertas activas para exportar.', 'info');
+      return;
+    }
+    setIsExporting(true);
+    try {
+      await generateBotiquinAlertsPdf(dashMetrics.alerts, {
+        filterLabel: dashMetrics.activeFilterLabel,
+      });
+      onNotify('PDF de Alertas de Botiquines descargado.', 'success');
+    } catch {
+      onNotify('Error al generar el PDF de alertas.', 'error');
     } finally {
       setIsExporting(false);
     }
@@ -874,6 +1233,7 @@ export function BotiquinesView({
       inspections,
       locations: mergedLocations,
       responsables: mergedResponsables,
+      kitCatalog,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -908,7 +1268,10 @@ export function BotiquinesView({
               .map((s: unknown) => String(s).trim())
               .filter(Boolean)
           : mergedResponsables;
-        await onSaveBotiquines(nextInspections, nextLocs, nextResps);
+        const nextCat = Array.isArray(data.kitCatalog)
+          ? normalizeBotiquinCatalogList(data.kitCatalog)
+          : kitCatalog;
+        await onSaveBotiquines(nextInspections, nextLocs, nextResps, nextCat);
         onNotify('Respaldo JSON restaurado con éxito.', 'success');
       } catch {
         onNotify('Archivo JSON inválido.', 'error');
@@ -934,6 +1297,8 @@ export function BotiquinesView({
 
     const demo1: BotiquinInspection = {
       id: `demo_${Date.now()}_1`,
+      clasificacion: 'BOTIQUINES FIJOS',
+      registroPlaca: 'Botiquín N° 1',
       responsable: 'Ing. Carlos Mendoza',
       ubicacion: 'Base El Coca - Enfermería',
       fecha: dateStr,
@@ -956,6 +1321,8 @@ export function BotiquinesView({
 
     const demo2: BotiquinInspection = {
       id: `demo_${Date.now()}_2`,
+      clasificacion: 'SHELTER',
+      registroPlaca: 'Botiquín N° 2',
       responsable: 'Tnlgo. Luis Vargas',
       ubicacion: 'Bloque 61 - Dayuma (Campamento)',
       fecha: dateStr,
@@ -981,10 +1348,29 @@ export function BotiquinesView({
       updatedAt: new Date().toISOString(),
     };
 
+    const seededCatalog = normalizeBotiquinCatalogList([
+      ...kitCatalog,
+      {
+        id: 'kit_demo_1',
+        clasificacion: 'BOTIQUINES FIJOS',
+        registroPlaca: 'Botiquín N° 1',
+        ubicacion: 'Base El Coca - Enfermería',
+        responsable: 'Ing. Carlos Mendoza',
+      },
+      {
+        id: 'kit_demo_2',
+        clasificacion: 'SHELTER',
+        registroPlaca: 'Botiquín N° 2',
+        ubicacion: 'Bloque 61 - Dayuma (Campamento)',
+        responsable: 'Tnlgo. Luis Vargas',
+      },
+    ]);
+
     await onSaveBotiquines(
       [demo1, demo2, ...inspections],
       mergedLocations,
-      mergedResponsables
+      mergedResponsables,
+      seededCatalog
     );
     onNotify('Datos de demostración cargados.', 'success');
   };
@@ -997,7 +1383,8 @@ export function BotiquinesView({
       await onSaveBotiquines(
         inspections,
         [...mergedLocations, val],
-        mergedResponsables
+        mergedResponsables,
+        kitCatalog
       );
       onNotify('Ubicación agregada al catálogo.', 'success');
     }
@@ -1007,8 +1394,112 @@ export function BotiquinesView({
   const handleRemoveKitLocation = async (loc: string) => {
     if (!canEdit) return;
     const next = mergedLocations.filter((l) => l !== loc);
-    await onSaveBotiquines(inspections, next, mergedResponsables);
+    await onSaveBotiquines(inspections, next, mergedResponsables, kitCatalog);
     onNotify('Ubicación removida del catálogo.', 'info');
+  };
+
+  const handleSaveCatalogKit = async () => {
+    if (!canEdit) return;
+    const cls = catalogClassInput;
+    const placa = catalogPlacaInput.trim();
+    const ubi = catalogUbicacionInput.trim();
+    const resp = catalogResponsableInput.trim();
+    if (!placa) {
+      onNotify('Ingresa el número de botiquín o placa.', 'error');
+      return;
+    }
+
+    const dup = kitCatalog.find(
+      (k) =>
+        getEffectiveClass(k.clasificacion) === cls &&
+        k.registroPlaca.toLowerCase() === placa.toLowerCase() &&
+        k.id !== editingCatalogId
+    );
+    if (dup) {
+      onNotify(
+        `Ya existe un botiquín en "${cls}" registrado con "${placa}".`,
+        'error'
+      );
+      return;
+    }
+
+    let nextCatalog: BotiquinCatalogItem[];
+    if (editingCatalogId) {
+      nextCatalog = kitCatalog.map((k) =>
+        k.id === editingCatalogId
+          ? {
+              ...k,
+              clasificacion: cls,
+              registroPlaca: placa,
+              ...(ubi ? { ubicacion: ubi } : { ubicacion: undefined }),
+              ...(resp ? { responsable: resp } : { responsable: undefined }),
+            }
+          : k
+      );
+      onNotify('Botiquín actualizado en el catálogo.', 'success');
+    } else {
+      nextCatalog = [
+        ...kitCatalog,
+        {
+          id: `kit_${Date.now()}`,
+          clasificacion: cls,
+          registroPlaca: placa,
+          ...(ubi ? { ubicacion: ubi } : {}),
+          ...(resp ? { responsable: resp } : {}),
+        },
+      ];
+      onNotify('Botiquín agregado al catálogo.', 'success');
+    }
+
+    const nextLocs =
+      ubi && !mergedLocations.includes(ubi)
+        ? [...mergedLocations, ubi]
+        : mergedLocations;
+    const nextResps =
+      resp && !mergedResponsables.includes(resp)
+        ? [...mergedResponsables, resp]
+        : mergedResponsables;
+
+    await onSaveBotiquines(inspections, nextLocs, nextResps, nextCatalog);
+    setEditingCatalogId('');
+    setCatalogPlacaInput('');
+    setCatalogUbicacionInput('');
+    setCatalogResponsableInput('');
+  };
+
+  const handleEditCatalogKit = (item: BotiquinCatalogItem) => {
+    setEditingCatalogId(item.id);
+    setCatalogClassInput(getEffectiveClass(item.clasificacion));
+    setCatalogPlacaInput(item.registroPlaca);
+    setCatalogUbicacionInput(item.ubicacion || '');
+    setCatalogResponsableInput(item.responsable || '');
+  };
+
+  const handleCancelEditCatalogKit = () => {
+    setEditingCatalogId('');
+    setCatalogPlacaInput('');
+    setCatalogUbicacionInput('');
+    setCatalogResponsableInput('');
+  };
+
+  const handleDeleteCatalogKit = (item: BotiquinCatalogItem) => {
+    if (!canEdit) return;
+    onRequestConfirm(
+      'Eliminar del catálogo',
+      `¿Eliminar el botiquín "${item.registroPlaca}" (${getEffectiveClass(item.clasificacion)}) del catálogo?`,
+      async () => {
+        const nextCat = kitCatalog.filter((k) => k.id !== item.id);
+        await onSaveBotiquines(
+          inspections,
+          mergedLocations,
+          mergedResponsables,
+          nextCat
+        );
+        if (editingCatalogId === item.id) handleCancelEditCatalogKit();
+        onNotify('Botiquín eliminado del catálogo.', 'info');
+      },
+      'Eliminar'
+    );
   };
 
   const formOkCount = useMemo(
@@ -1022,15 +1513,26 @@ export function BotiquinesView({
   const filteredHistory = useMemo(() => {
     const q = histSearch.trim().toLowerCase();
     return inspections.filter((ins) => {
+      const cls = getEffectiveClass(ins.clasificacion);
+      if (histClass !== 'ALL' && cls !== histClass) return false;
       const matchText =
         !q ||
+        cls.toLowerCase().includes(q) ||
+        (ins.registroPlaca || '').toLowerCase().includes(q) ||
         (ins.ubicacion || '').toLowerCase().includes(q) ||
         (ins.responsable || '').toLowerCase().includes(q) ||
         (ins.revisadoPor || '').toLowerCase().includes(q);
       const matchMonth = !histMonth || (ins.fecha || '').startsWith(histMonth);
       return matchText && matchMonth;
     });
-  }, [inspections, histSearch, histMonth]);
+  }, [inspections, histClass, histSearch, histMonth]);
+
+  const filteredCatalog = useMemo(() => {
+    if (catalogClassFilter === 'ALL') return kitCatalog;
+    return kitCatalog.filter(
+      (k) => getEffectiveClass(k.clasificacion) === catalogClassFilter
+    );
+  }, [kitCatalog, catalogClassFilter]);
 
   return (
     <div className="space-y-6">
@@ -1043,14 +1545,14 @@ export function BotiquinesView({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                Inspección de Botiquines Fijos
+                Gestión e Inspección de Botiquines
               </h1>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-bold">
                 PECS-RE-SSA-09 A
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              PECKSAMBIENTE S.A. · Salud y Seguridad Ocupacional · Rev. 04
+              PECKSAMBIENTE S.A. · Fijos, Shelter, Proyectos y Vehiculares · Rev. 04
             </p>
           </div>
         </div>
@@ -1117,8 +1619,112 @@ export function BotiquinesView({
       {/* ==================== VISTA 1: DASHBOARD ANALÍTICO ==================== */}
       {subTab === 'dashboard' && (
         <div className="space-y-6">
+          {/* Selector de Clasificación Principal */}
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Clasificación Principal de Botiquines
+              </span>
+              {dashClass !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashClass('ALL');
+                    setDashKitPlaca('ALL');
+                  }}
+                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Ver todas las clasificaciones
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDashClass('ALL');
+                  setDashKitPlaca('ALL');
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  dashClass === 'ALL'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                    : 'bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-500/50'
+                }`}
+              >
+                TODAS ({Object.values(classKitCounts).reduce((a, b) => a + b, 0)})
+              </button>
+              {BOTIQUIN_CLASSES.map((cls) => {
+                const active = dashClass === cls;
+                const count = classKitCounts[cls] || 0;
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => {
+                      setDashClass(cls);
+                      setDashKitPlaca('ALL');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                        : 'bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-500/50'
+                    }`}
+                  >
+                    <span>{cls}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Clasificación
+                </label>
+                <select
+                  value={dashClass}
+                  onChange={(e) => {
+                    setDashClass(e.target.value as 'ALL' | BotiquinClass);
+                    setDashKitPlaca('ALL');
+                  }}
+                  className="mt-0.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-sm font-medium"
+                >
+                  <option value="ALL">Todas las clases</option>
+                  {BOTIQUIN_CLASSES.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  # Botiquín / Placa
+                </label>
+                <select
+                  value={dashKitPlaca}
+                  onChange={(e) => setDashKitPlaca(e.target.value)}
+                  className="mt-0.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-sm"
+                >
+                  <option value="ALL">Todos los registros</option>
+                  {dashPlacaOptions.map((placa) => (
+                    <option key={placa} value={placa}>
+                      {placa}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                   Ubicación Botiquín
@@ -1150,7 +1756,9 @@ export function BotiquinesView({
               <button
                 type="button"
                 onClick={() => {
+                  setDashClass('ALL');
                   setDashLocation('ALL');
+                  setDashKitPlaca('ALL');
                   setDashMonth('');
                 }}
                 className="self-end px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer inline-flex items-center gap-1"
@@ -1163,7 +1771,7 @@ export function BotiquinesView({
             {canEdit && (
               <button
                 type="button"
-                onClick={openNewInspection}
+                onClick={() => openNewInspection()}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -1292,7 +1900,7 @@ export function BotiquinesView({
 
           {/* Centro de Alertas */}
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h3 className="font-bold text-base flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
@@ -1302,47 +1910,300 @@ export function BotiquinesView({
                   Detalle exacto de unidades faltantes, ítems caducados o próximos a vencer (≤ 30 días)
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-500">
-                {dashMetrics.alerts.length} alertas
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExportAlertsPdf()}
+                  disabled={isExporting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition shadow-sm"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF Alertas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportAlertsExcel()}
+                  disabled={isExporting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold transition shadow-sm"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Excel Alertas
+                </button>
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-500">
+                  {dashMetrics.groupedAlerts.length} botiquines · {dashMetrics.alerts.length} alertas
+                </span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-y-auto pr-1 custom-scroll">
-              {dashMetrics.alerts.length === 0 ? (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 max-h-[34rem] overflow-y-auto pr-1 custom-scroll">
+              {dashMetrics.groupedAlerts.length === 0 ? (
                 <div className="col-span-full text-center py-6 text-xs text-slate-400">
                   No hay novedades pendientes de reposición o caducidad en el periodo seleccionado.
                 </div>
               ) : (
-                dashMetrics.alerts.map((a, idx) => {
-                  const badgeColor =
-                    a.type === 'CADUCADO'
-                      ? 'bg-rose-500 text-white'
-                      : a.type === 'REPOSICIÓN'
-                        ? 'bg-orange-500 text-white'
-                        : 'bg-amber-400 text-slate-950';
+                dashMetrics.groupedAlerts.map((group) => {
+                  const kitMeta = dashMetrics.kitMetaByKey[group.kitKey];
                   return (
                     <div
-                      key={`${a.ubicacion}_${a.item}_${idx}`}
-                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex flex-col justify-between gap-1"
+                      key={group.kitKey}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 overflow-hidden flex flex-col"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeColor}`}
-                        >
-                          {a.type}
-                        </span>
-                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                          {a.ubicacion}
-                        </span>
+                      <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              {group.clasificacion}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-sm font-bold">
+                              <BriefcaseMedical className="w-4 h-4 text-teal-400 shrink-0" />
+                              {group.placa}
+                            </span>
+                            <span className="text-xs text-slate-300 truncate">
+                              · {group.ubicacion}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-300 mt-0.5">
+                            Resp.: {group.responsable} · Insp.:{' '}
+                            {formatBotiquinDateDMY(group.fechaInspeccion) || '-'}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {group.expiredCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">
+                              {group.expiredCount} caduc.
+                            </span>
+                          )}
+                          {group.restockCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-500 text-white">
+                              {group.restockCount} repos. ({group.totalMissingUnits} unid.)
+                            </span>
+                          )}
+                          {group.expiringCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-950">
+                              {group.expiringCount} próx.
+                            </span>
+                          )}
+                          {kitMeta?.mantenimiento === 'SÍ' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-fuchsia-500 text-white">
+                              Mant. físico
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="font-bold text-xs mt-1">{a.item}</div>
-                      <div className="text-xs text-slate-600 dark:text-slate-300">
-                        {a.detail}
+
+                      <div className="divide-y divide-slate-200 dark:divide-slate-700/70">
+                        {group.alerts.map((a, idx) => {
+                          const badgeColor =
+                            a.type === 'CADUCADO'
+                              ? 'bg-rose-500 text-white'
+                              : a.type === 'REPOSICIÓN'
+                                ? 'bg-orange-500 text-white'
+                                : 'bg-amber-400 text-slate-950';
+                          return (
+                            <div
+                              key={`${group.kitKey}_${a.type}_${a.item}_${idx}`}
+                              className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${badgeColor}`}
+                                  >
+                                    {a.type}
+                                  </span>
+                                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                                    {a.item}
+                                  </span>
+                                </div>
+                                <div className="text-slate-600 dark:text-slate-300">
+                                  {a.detail}
+                                  {a.observation ? ` · Obs: ${a.observation}` : ''}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                                <div>
+                                  Stock: {a.actualQty}/{a.minQty}
+                                </div>
+                                {a.expiryDate && (
+                                  <div className="text-[10px]">
+                                    Venc: {formatBotiquinDateDMY(a.expiryDate)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
+
+                      {kitMeta?.obsGenerales && (
+                        <div className="px-4 py-2 bg-slate-100 dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-700/70 text-[11px] text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold">Obs. generales:</span>{' '}
+                          {kitMeta.obsGenerales}
+                        </div>
+                      )}
                     </div>
                   );
                 })
               )}
+            </div>
+          </div>
+
+          {/* Estado por Botiquín (# Registro/Placa) */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-base">
+                  Estado por Botiquín (N° Registro / Placa)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Seguimiento individual por placa/código del catálogo y última inspección registrada
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                {dashboardKitRows.length} botiquines
+              </span>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-800 text-xs uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-2.5 px-3">Clasificación</th>
+                    <th className="py-2.5 px-3"># Botiquín / Placa</th>
+                    <th className="py-2.5 px-3">Ubicación</th>
+                    <th className="py-2.5 px-3">Última Inspección</th>
+                    <th className="py-2.5 px-3">Responsable</th>
+                    <th className="py-2.5 px-3 text-center">Cumplimiento</th>
+                    <th className="py-2.5 px-3 text-center">Mantenimiento</th>
+                    <th className="py-2.5 px-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {dashboardKitRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={8}
+                        className="py-6 text-center text-xs text-slate-400"
+                      >
+                        Sin botiquines para mostrar. Registra botiquines en &quot;Plantilla &amp; Datos&quot; o crea una inspección.
+                      </td>
+                    </tr>
+                  ) : (
+                    dashboardKitRows.map((row) => (
+                      <tr
+                        key={row.key}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="py-2.5 px-3 text-[11px] font-bold whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border ${getClassBadgeClasses(row.clasificacion)}`}
+                          >
+                            {row.clasificacion}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-xs whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                            {row.placa}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-xs font-medium">
+                          {row.ubicacion}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap">
+                          {row.fecha ? formatBotiquinDateDMY(row.fecha) : 'Pendiente'}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs">
+                          {row.responsable}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {row.pct !== null ? (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                                row.pct === 100
+                                  ? 'bg-emerald-500/15 text-emerald-500'
+                                  : row.pct >= 80
+                                    ? 'bg-amber-500/15 text-amber-500'
+                                    : 'bg-rose-500/15 text-rose-500'
+                              }`}
+                            >
+                              {row.okCount}/{row.totalCount} ({row.pct}%)
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">
+                              Sin inspección
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-xs">
+                          {row.mantenimiento ? (
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold ${
+                                row.mantenimiento === 'SÍ'
+                                  ? 'bg-rose-500/20 text-rose-500'
+                                  : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {row.mantenimiento}
+                            </span>
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+                          {row.latestRecord ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOfficialModalRecord(row.latestRecord)
+                                }
+                                className="px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-500 hover:bg-indigo-500/25 text-xs font-semibold cursor-pointer"
+                              >
+                                Ver / PDF
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isExporting}
+                                onClick={() =>
+                                  row.latestRecord &&
+                                  void handleExportSingleExcel(row.latestRecord)
+                                }
+                                className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 text-xs font-semibold cursor-pointer"
+                              >
+                                Excel
+                              </button>
+                            </>
+                          ) : (
+                            canEdit && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openNewInspection({
+                                    id: row.key,
+                                    clasificacion: row.clasificacion,
+                                    registroPlaca: row.placa,
+                                    ubicacion:
+                                      row.ubicacion !== 'Sin ubicación asignada'
+                                        ? row.ubicacion
+                                        : undefined,
+                                    responsable:
+                                      row.responsable !== '-'
+                                        ? row.responsable
+                                        : undefined,
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                Inspeccionar
+                              </button>
+                            )
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1358,8 +2219,8 @@ export function BotiquinesView({
               </span>
               <h2 className="text-xl font-bold mt-0.5">
                 {editingId
-                  ? `Editando Inspección · ${ubicacion || 'Botiquín'}`
-                  : 'Nueva Inspección Mensual de Botiquín Fijo'}
+                  ? `Editando Inspección · ${clasificacion} · ${registroPlaca ? `${registroPlaca} · ` : ''}${ubicacion || 'Botiquín'}`
+                  : `Nueva Inspección Mensual · ${clasificacion}`}
               </h2>
             </div>
 
@@ -1393,6 +2254,93 @@ export function BotiquinesView({
                 <FileText className="w-3.5 h-3.5" />
                 <span>PDF Formato Excel</span>
               </button>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">
+                Clasificación Principal *
+              </label>
+              <select
+                value={clasificacion}
+                onChange={(e) => setClasificacion(e.target.value as BotiquinClass)}
+                className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/30 px-3 py-2 text-sm font-bold focus:outline-none focus:border-emerald-500"
+              >
+                {BOTIQUIN_CLASSES.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  Seleccionar del Catálogo
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('config')}
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Gestionar catálogo →
+                </button>
+              </div>
+              <select
+                value={
+                  kitCatalog.find(
+                    (k) =>
+                      getEffectiveClass(k.clasificacion) === clasificacion &&
+                      k.registroPlaca.toLowerCase() ===
+                        registroPlaca.trim().toLowerCase()
+                  )?.id || ''
+                }
+                onChange={(e) => handleSelectCatalogKitInForm(e.target.value)}
+                className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/30 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              >
+                <option value="">
+                  {kitCatalog.length > 0
+                    ? '-- Seleccionar botiquín registrado --'
+                    : '-- No hay botiquines en catálogo --'}
+                </option>
+                {[...kitCatalog]
+                  .sort((a, b) => {
+                    const aMatch =
+                      getEffectiveClass(a.clasificacion) === clasificacion ? 0 : 1;
+                    const bMatch =
+                      getEffectiveClass(b.clasificacion) === clasificacion ? 0 : 1;
+                    return aMatch - bMatch;
+                  })
+                  .map((kit) => (
+                    <option key={kit.id} value={kit.id}>
+                      [{getEffectiveClass(kit.clasificacion)}] {kit.registroPlaca}
+                      {kit.ubicacion ? ` — ${kit.ubicacion}` : ''}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">
+                {isVehicularClass(clasificacion)
+                  ? 'Placa o # de Botiquín (impreso en Excel)'
+                  : '# de Botiquín o Placa (impreso en Excel)'}
+              </label>
+              <input
+                type="text"
+                list="botiquines-list-placas"
+                value={registroPlaca}
+                onChange={(e) => setRegistroPlaca(e.target.value)}
+                placeholder={getClassPlacaPlaceholder(clasificacion)}
+                className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/30 px-3 py-2 text-sm font-semibold focus:outline-none focus:border-emerald-500"
+              />
+              <datalist id="botiquines-list-placas">
+                {allPlacaOptions.map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
             </div>
           </div>
 
@@ -1786,13 +2734,27 @@ export function BotiquinesView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={histClass}
+                onChange={(e) =>
+                  setHistClass(e.target.value as 'ALL' | BotiquinClass)
+                }
+                className="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-sm font-medium"
+              >
+                <option value="ALL">Todas las clasificaciones</option>
+                {BOTIQUIN_CLASSES.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls}
+                  </option>
+                ))}
+              </select>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={histSearch}
                   onChange={(e) => setHistSearch(e.target.value)}
-                  placeholder="Buscar ubicación o responsable..."
+                  placeholder="Buscar #, placa, ubicación..."
                   className="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-8 pr-3 py-1.5 text-sm"
                 />
               </div>
@@ -1819,6 +2781,8 @@ export function BotiquinesView({
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-xs uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
                   <th className="py-3 px-4">Fecha</th>
+                  <th className="py-3 px-4">Clasificación</th>
+                  <th className="py-3 px-4"># Botiquín / Placa</th>
                   <th className="py-3 px-4">Ubicación Botiquín</th>
                   <th className="py-3 px-4">Responsable</th>
                   <th className="py-3 px-4 text-center">Cumplimiento</th>
@@ -1831,7 +2795,7 @@ export function BotiquinesView({
                 {filteredHistory.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={9}
                       className="py-8 text-center text-xs text-slate-400"
                     >
                       No se encontraron inspecciones registradas.
@@ -1839,6 +2803,7 @@ export function BotiquinesView({
                   </tr>
                 ) : (
                   filteredHistory.map((ins) => {
+                    const cls = getEffectiveClass(ins.clasificacion);
                     const okCount = ins.items.filter(
                       (i) => i.status === 'OK'
                     ).length;
@@ -1858,6 +2823,22 @@ export function BotiquinesView({
                       >
                         <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">
                           {ins.fecha}
+                        </td>
+                        <td className="py-3 px-4 text-[11px] font-bold whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border ${getClassBadgeClasses(cls)}`}
+                          >
+                            {cls}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-bold whitespace-nowrap">
+                          {ins.registroPlaca ? (
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                              {ins.registroPlaca}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-normal">-</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-semibold">
                           {ins.ubicacion}
@@ -2027,6 +3008,225 @@ export function BotiquinesView({
                   </>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Catálogo de Botiquines (# Registro / Placa) */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <BriefcaseMedical className="w-4 h-4 text-emerald-500" />
+                  <span>
+                    Catálogo por Clasificación (# de Botiquín o Placa)
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Registra cada botiquín dentro de su clasificación principal (Fijos, Shelter, Proyectos, Vehiculares o Maquinaria)
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                {filteredCatalog.length} de {kitCatalog.length} registrados
+              </span>
+            </div>
+
+            {canEdit && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    Clasificación Principal *
+                  </label>
+                  <select
+                    value={catalogClassInput}
+                    onChange={(e) =>
+                      setCatalogClassInput(e.target.value as BotiquinClass)
+                    }
+                    className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm font-semibold"
+                  >
+                    {BOTIQUIN_CLASSES.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    {isVehicularClass(catalogClassInput)
+                      ? 'Placa o # de Botiquín *'
+                      : '# de Botiquín o Placa *'}
+                  </label>
+                  <input
+                    type="text"
+                    value={catalogPlacaInput}
+                    onChange={(e) => setCatalogPlacaInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSaveCatalogKit();
+                      }
+                    }}
+                    placeholder={getClassPlacaPlaceholder(catalogClassInput)}
+                    className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    Ubicación asignada (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    list="botiquines-cat-ubicaciones"
+                    value={catalogUbicacionInput}
+                    onChange={(e) => setCatalogUbicacionInput(e.target.value)}
+                    placeholder="Ej. CSSFD ZDC / Bloque 61"
+                    className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm"
+                  />
+                  <datalist id="botiquines-cat-ubicaciones">
+                    {mergedLocations.map((loc) => (
+                      <option key={loc} value={loc} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    Responsable habitual (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    list="botiquines-cat-responsables"
+                    value={catalogResponsableInput}
+                    onChange={(e) => setCatalogResponsableInput(e.target.value)}
+                    placeholder="Ej. Ana Gabriela Galván"
+                    className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm"
+                  />
+                  <datalist id="botiquines-cat-responsables">
+                    {mergedResponsables.map((r) => (
+                      <option key={r} value={r} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveCatalogKit()}
+                    className="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {editingCatalogId ? 'Guardar Cambios' : '+ Agregar Botiquín'}
+                  </button>
+                  {editingCatalogId && (
+                    <button
+                      type="button"
+                      onClick={handleCancelEditCatalogKit}
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Filtro rápido por clasificación en el catálogo */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCatalogClassFilter('ALL')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  catalogClassFilter === 'ALL'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                TODAS ({kitCatalog.length})
+              </button>
+              {BOTIQUIN_CLASSES.map((cls) => {
+                const cnt = kitCatalog.filter(
+                  (k) => getEffectiveClass(k.clasificacion) === cls
+                ).length;
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => {
+                      setCatalogClassFilter(cls);
+                      if (!editingCatalogId) setCatalogClassInput(cls);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      catalogClassFilter === cls
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {cls} ({cnt})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {filteredCatalog.length === 0 ? (
+                <div className="col-span-full py-5 text-center text-xs text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+                  {kitCatalog.length === 0
+                    ? 'Aún no hay botiquines ingresados en el catálogo. Agrega la clasificación y su número o placa arriba.'
+                    : `No hay botiquines registrados en la clasificación "${catalogClassFilter}".`}
+                </div>
+              ) : (
+                filteredCatalog.map((kit) => {
+                  const cls = getEffectiveClass(kit.clasificacion);
+                  return (
+                    <div
+                      key={kit.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${getClassBadgeClasses(cls)}`}
+                          >
+                            {cls}
+                          </span>
+                          <span className="font-bold text-sm text-emerald-700 dark:text-emerald-300 truncate">
+                            {kit.registroPlaca}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {kit.ubicacion || 'Sin ubicación fija'}
+                          {kit.responsable ? ` · ${kit.responsable}` : ''}
+                        </div>
+                      </div>
+                      {canEdit && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openNewInspection(kit)}
+                            title="Inspeccionar este botiquín"
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Insp.
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditCatalogKit(kit)}
+                            title="Editar botiquín"
+                            className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCatalogKit(kit)}
+                            title="Eliminar botiquín"
+                            className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -2206,7 +3406,7 @@ export function BotiquinesView({
                       <td colSpan={8} />
                     </tr>
 
-                    {/* Filas 5 a 7: Datos generales */}
+                    {/* Filas 5 y 6: Datos generales (2 columnas: Responsable/Fecha y Ubicación/N° Registro/Placa) */}
                     <tr style={{ height: '21px' }}>
                       <td colSpan={2} className="font-bold text-[9px] b-none">
                         Responsable:
@@ -2217,7 +3417,15 @@ export function BotiquinesView({
                       >
                         {officialModalRecord.responsable || ''}
                       </td>
-                      <td colSpan={3} className="b-none" />
+                      <td className="font-bold text-[8.5px] b-none pl-2 whitespace-nowrap">
+                        Fecha inspección:
+                      </td>
+                      <td
+                        colSpan={2}
+                        className="b-thin-b text-center font-semibold text-[9px]"
+                      >
+                        {formatBotiquinDateDMY(officialModalRecord.fecha)}
+                      </td>
                     </tr>
                     <tr style={{ height: '21px' }}>
                       <td colSpan={2} className="font-bold text-[9px] b-none">
@@ -2229,22 +3437,23 @@ export function BotiquinesView({
                       >
                         {officialModalRecord.ubicacion || ''}
                       </td>
-                      <td colSpan={3} className="b-none" />
-                    </tr>
-                    <tr style={{ height: '21px' }}>
-                      <td colSpan={2} className="font-bold text-[9px] b-none">
-                        Fecha inspección:
+                      <td className="font-bold text-[8.5px] b-none pl-2 whitespace-nowrap">
+                        N° Registro/Placa:
                       </td>
                       <td
-                        colSpan={3}
-                        className="b-thin-b b-thin-t text-center font-semibold text-[9px]"
+                        colSpan={2}
+                        className="b-thin-b b-thin-t text-center font-semibold text-[8.5px]"
                       >
-                        {officialModalRecord.fecha || ''}
+                        {[
+                          officialModalRecord.registroPlaca || '',
+                          getEffectiveClass(officialModalRecord.clasificacion),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </td>
-                      <td colSpan={3} className="b-none" />
                     </tr>
 
-                    {/* Fila 8: Separador */}
+                    {/* Fila 7-8: Separador */}
                     <tr className="row-spacer">
                       <td colSpan={8} />
                     </tr>

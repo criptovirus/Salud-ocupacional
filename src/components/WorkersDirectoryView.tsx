@@ -1179,7 +1179,7 @@ export function WorkersDirectoryView({
             aria-label="Filtrar por Tipo de Sangre"
             className="px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-medium"
           >
-            <option value="ALL">Todos los Tipos de Sangre</option>
+            <option value="ALL">Tipo de sangre</option>
             {BLOOD_TYPES.map((bt) => (
               <option key={bt} value={bt}>
                 Sangre {bt}
@@ -1277,7 +1277,7 @@ export function WorkersDirectoryView({
                         )}
                       </div>
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs tabular-nums">
+                    <td className="py-3 px-4 font-mono font-bold text-xs tabular-nums text-slate-900 dark:text-white">
                       {w.workerId}
                     </td>
                     <td className="py-3 px-4 text-xs space-y-1.5 min-w-[180px]">
@@ -1323,7 +1323,7 @@ export function WorkersDirectoryView({
                               )
                             }
                             aria-label={`Área operativa de ${w.workerName}`}
-                            className="w-full px-2 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 font-semibold border border-blue-200 dark:border-blue-800 text-[11px] cursor-pointer"
+                            className="w-full px-2 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 font-bold border border-blue-200 dark:border-blue-800 text-[11px] cursor-pointer"
                           >
                             <option value="">— Sin área operativa —</option>
                             {Array.from(
@@ -1350,22 +1350,22 @@ export function WorkersDirectoryView({
                           </div>
                           {areaLabel ? (
                             <div>
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-semibold">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-bold">
                                 {areaLabel}
                               </span>
                             </div>
                           ) : (
-                            <div className="text-slate-400">Sin área</div>
+                            <div className="text-slate-400 font-bold">Sin área</div>
                           )}
                         </>
                       )}
                     </td>
                     <td className="py-3 px-4 text-xs tabular-nums whitespace-nowrap">
-                      <div className="font-bold text-slate-800 dark:text-slate-200">
+                      <div className="font-bold text-slate-900 dark:text-white">
                         {liveAge} años
                       </div>
                       {birthDisplay ? (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                           {birthDisplay}
                         </div>
                       ) : (
@@ -1376,7 +1376,7 @@ export function WorkersDirectoryView({
                     </td>
                     <td className="py-3 px-4 text-xs font-mono font-bold whitespace-nowrap">
                       {w.bloodType ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold">
                           {w.bloodType}
                         </span>
                       ) : (
@@ -1384,16 +1384,16 @@ export function WorkersDirectoryView({
                       )}
                     </td>
                     <td className="py-3 px-4 text-xs">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="font-bold text-slate-900 dark:text-white">
                         {w.workerRole}
                       </div>
                       {w.phone && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                        <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 font-mono">
                           Tel: {w.phone}
                         </div>
                       )}
                       {w.fechaInicio && (
-                        <div className="text-[11px] text-slate-400 tabular-nums">
+                        <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 tabular-nums">
                           Ing: {formatBirthDateDisplay(w.fechaInicio)}
                         </div>
                       )}

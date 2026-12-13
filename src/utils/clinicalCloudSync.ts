@@ -1,12 +1,16 @@
 import { COLLECTIONS, type CloudBatchOp } from '../services/firebase';
 import {
+  BOTIQUIN_CLASSES,
   MD19_AREAS,
   MD19_MONTHS,
+  type BotiquinCatalogItem,
+  type BotiquinClass,
   type BotiquinInspection,
   type BotiquinItemEntry,
   type BotiquinItemStatus,
   type CompanyAreasItem,
   type Md19Record,
+  type Md19VaccineDetail,
   type PendActivity,
   type PendColor,
   type PendPriority,
@@ -38,6 +42,7 @@ export const TEAM_USERS_STORAGE_KEY = 'pecs_team_users_dir_v1';
 export const BOTIQUINES_INSPECTIONS_KEY = 'pecs_botiquines_inspections_v1';
 export const BOTIQUINES_LOCATIONS_KEY = 'pecs_botiquines_locations_v1';
 export const BOTIQUINES_RESPONSABLES_KEY = 'pecs_botiquines_responsables_v1';
+export const BOTIQUINES_CATALOG_KEY = 'pecs_botiquines_catalog_v1';
 export const BOTIQUINES_TEMPLATE_KEY = 'pecs_botiquines_template_b64_v1';
 export const AREAS_STORAGE_KEY = 'pecs_ssa_operational_areas_v1';
 export const COMPANIES_STORAGE_KEY = 'pecs_ssa_companies_areas_v1';
@@ -114,6 +119,25 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
             ? 1
             : 2
         : 0;
+  const vaccineDetails: Record<string, Md19VaccineDetail> = {};
+  if (r.vaccineDetails && typeof r.vaccineDetails === 'object') {
+    Object.entries(r.vaccineDetails).forEach(([k, val]) => {
+      if (!val || typeof val !== 'object') return;
+      const d = val as Md19VaccineDetail;
+      const lote = String(d.lote || '').trim();
+      const aplicadoPor = String(d.aplicadoPor || '').trim();
+      const institucion = String(d.institucion || '').trim();
+      const dosisLabel = String(d.dosisLabel || '').trim();
+      if (lote || aplicadoPor || institucion || dosisLabel) {
+        vaccineDetails[k] = {
+          ...(lote ? { lote } : {}),
+          ...(aplicadoPor ? { aplicadoPor } : {}),
+          ...(institucion ? { institucion } : {}),
+          ...(dosisLabel ? { dosisLabel } : {}),
+        };
+      }
+    });
+  }
   return {
     id: String(r.id || `R-${Date.now()}-${fallbackIdx}`),
     mes: String(r.mes || 'DICIEMBRE').toUpperCase(),
@@ -143,6 +167,7 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
     pat: Array.isArray(r.pat)
       ? Array.from({ length: 17 }, (_, i) => Number(r.pat?.[i]) || 0)
       : new Array(17).fill(0),
+    ...(Object.keys(vaccineDetails).length > 0 ? { vaccineDetails } : {}),
   };
 }
 
@@ -296,6 +321,7 @@ export interface MorbidityCloudDoc {
   members?: unknown[];
   locations?: unknown[];
   responsables?: unknown[];
+  kitCatalog?: unknown[];
   areas?: unknown[];
   companies?: unknown[];
   initialized?: boolean;
@@ -1023,6 +1049,14 @@ export function buildDefaultPendSections(): PendSection[] {
         },
       ],
     },
+    {
+      id: 'sec_botiquines',
+      name: 'Botiquines',
+      color: 'cyan',
+      icon: 'briefcase-medical',
+      collapsed: false,
+      subsections: [],
+    },
   ];
 }
 
@@ -1433,13 +1467,82 @@ export function normalizeBotiquinItem(raw: unknown, idx: number): BotiquinItemEn
   };
 }
 
+export function normalizeBotiquinClass(raw: unknown): BotiquinClass | undefined {
+  const clean = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  if (!clean) return undefined;
+  const exact = BOTIQUIN_CLASSES.find((c) => c === clean);
+  if (exact) return exact;
+  if (clean.includes('BOTIUIN') || clean.includes('BOTIQUIN') || clean === 'FIJO' || clean === 'FIJOS') {
+    return 'BOTIQUINES FIJOS';
+  }
+  if (clean.includes('SHELTER')) return 'SHELTER';
+  if (clean.includes('PROYECTO')) return 'PROYECTOS';
+  if (clean.includes('CABEZAL')) return 'CABEZALES';
+  if (clean.includes('CAMIONETA')) return 'CAMIONETAS';
+  if (clean.includes('CAMION')) return 'CAMIONES';
+  if (clean.includes('PESAD') || clean === 'M PESADA') return 'M. PESADA';
+  if (clean.includes('ENAP') || clean.includes('VEHICULAR')) return 'VEHICULARES ENAP';
+  return undefined;
+}
+
+export function normalizeBotiquinCatalogItem(
+  raw: unknown,
+  idx: number
+): BotiquinCatalogItem | null {
+  if (typeof raw === 'string') {
+    const clean = raw.trim();
+    if (!clean) return null;
+    return {
+      id: `kit_${idx}_${clean.toLowerCase().replace(/\s+/g, '_')}`,
+      clasificacion: 'BOTIQUINES FIJOS',
+      registroPlaca: clean,
+    };
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<BotiquinCatalogItem>;
+  const registroPlaca = String(obj.registroPlaca || '').trim();
+  if (!registroPlaca) return null;
+  const clasificacion = normalizeBotiquinClass(obj.clasificacion) || 'BOTIQUINES FIJOS';
+  const ubicacion = String(obj.ubicacion || '').trim();
+  const responsable = String(obj.responsable || '').trim();
+  return {
+    id: String(obj.id || `kit_${Date.now()}_${idx}`),
+    clasificacion,
+    registroPlaca,
+    ...(ubicacion ? { ubicacion } : {}),
+    ...(responsable ? { responsable } : {}),
+  };
+}
+
+export function normalizeBotiquinCatalogList(raw: unknown): BotiquinCatalogItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: BotiquinCatalogItem[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item, idx) => {
+    const norm = normalizeBotiquinCatalogItem(item, idx);
+    if (!norm) return;
+    const key = `${(norm.clasificacion || 'BOTIQUINES FIJOS').toUpperCase()}__${norm.registroPlaca.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(norm);
+  });
+  return result;
+}
+
 export function normalizeBotiquinInspection(
   raw: unknown,
   idx: number
 ): BotiquinInspection {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<BotiquinInspection>;
+  const registroPlaca = String(r.registroPlaca || '').trim();
+  const clasificacion = normalizeBotiquinClass(r.clasificacion);
   return {
     id: String(r.id || `insp_${Date.now()}_${idx}`),
+    ...(clasificacion ? { clasificacion } : {}),
+    ...(registroPlaca ? { registroPlaca } : {}),
     responsable: String(r.responsable || '').trim(),
     ubicacion: String(r.ubicacion || '').trim(),
     fecha: String(r.fecha || ''),
@@ -1523,11 +1626,33 @@ export function saveBotiquinResponsablesToLocal(list: string[]): void {
   }
 }
 
+export function loadInitialBotiquinCatalog(): BotiquinCatalogItem[] {
+  try {
+    const raw = localStorage.getItem(BOTIQUINES_CATALOG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return normalizeBotiquinCatalogList(parsed);
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveBotiquinCatalogToLocal(list: BotiquinCatalogItem[]): void {
+  try {
+    localStorage.setItem(BOTIQUINES_CATALOG_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
 export function parseBotiquinesFromCloudDocs(docs: MorbidityCloudDoc[]): {
   initialized: boolean;
   inspections: BotiquinInspection[];
   locations?: string[];
   responsables?: string[];
+  kitCatalog?: BotiquinCatalogItem[];
   chunkCount: number;
 } {
   const bDocs = docs.filter((d) => d.id.startsWith('botiquines_'));
@@ -1567,6 +1692,9 @@ export function parseBotiquinesFromCloudDocs(docs: MorbidityCloudDoc[]): {
     responsables: Array.isArray(metaDoc?.responsables)
       ? metaDoc.responsables.map((s) => String(s).trim()).filter(Boolean)
       : undefined,
+    kitCatalog: Array.isArray(metaDoc?.kitCatalog)
+      ? normalizeBotiquinCatalogList(metaDoc.kitCatalog)
+      : undefined,
     chunkCount: Math.max(activeChunkCount, chunkDocs.length),
   };
 }
@@ -1576,7 +1704,8 @@ export function buildBotiquinesCloudBatchOps(
   prevChunkCount: number,
   updatedBy: string,
   locations: string[],
-  responsables: string[]
+  responsables: string[],
+  kitCatalog: BotiquinCatalogItem[] = []
 ): { ops: CloudBatchOp[]; newChunkCount: number } {
   const ops: CloudBatchOp[] = [];
   const now = new Date().toISOString();
@@ -1622,12 +1751,280 @@ export function buildBotiquinesCloudBatchOps(
       total: nextInspections.length,
       locations,
       responsables,
+      kitCatalog,
       updatedAt: now,
       updatedBy,
     },
   });
 
   return { ops, newChunkCount };
+}
+
+export const BOTIQUINES_PEND_SECTION_ID = 'sec_botiquines';
+
+function slugifyBotiquinKey(val: string): string {
+  return (
+    val
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'botiquin'
+  );
+}
+
+function evalBotiquinExpiryForSync(
+  expiryDate?: string,
+  refDateStr?: string
+): 'VALID' | 'EXPIRING_SOON' | 'EXPIRED' {
+  if (!expiryDate) return 'VALID';
+  const ref = refDateStr ? new Date(`${refDateStr}T00:00:00`) : new Date();
+  const exp = new Date(`${expiryDate}T00:00:00`);
+  if (Number.isNaN(exp.getTime()) || Number.isNaN(ref.getTime())) return 'VALID';
+  const diffDays = Math.ceil((exp.getTime() - ref.getTime()) / 86400000);
+  if (diffDays < 0) return 'EXPIRED';
+  if (diffDays <= 30) return 'EXPIRING_SOON';
+  return 'VALID';
+}
+
+function addDaysToIsoDatetime(dateStr: string, offsetDays: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    ? new Date(`${dateStr}T09:00:00`)
+    : new Date();
+  if (Number.isNaN(base.getTime())) return '';
+  base.setDate(base.getDate() + offsetDays);
+  const offsetMs = base.getTimezoneOffset() * 60000;
+  return new Date(base.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+export function syncBotiquinesIntoPendSections(
+  sections: PendSection[],
+  inspections: BotiquinInspection[],
+  kitCatalog: BotiquinCatalogItem[]
+): { sections: PendSection[]; changed: boolean } {
+  const secIdx = sections.findIndex(
+    (s) =>
+      s.id === BOTIQUINES_PEND_SECTION_ID ||
+      s.name.trim().toLowerCase() === 'botiquines'
+  );
+  const existingSection = secIdx >= 0 ? sections[secIdx] : null;
+  let changed = secIdx < 0;
+
+  // Map latest inspection per normalized plate (or fallback location)
+  const latestByKitKey = new Map<string, BotiquinInspection>();
+  const orderedInspections = [...inspections].sort((a, b) =>
+    (b.fecha || '').localeCompare(a.fecha || '')
+  );
+  orderedInspections.forEach((ins) => {
+    const placa = (ins.registroPlaca || '').trim();
+    const label = placa || (ins.ubicacion ? `Sin placa (${ins.ubicacion})` : '');
+    if (!label) return;
+    const key = label.toLowerCase();
+    if (!latestByKitKey.has(key)) {
+      latestByKitKey.set(key, ins);
+    }
+  });
+
+  // Collect ordered list of botiquín plate subsections
+  const plateEntries: Array<{
+    name: string;
+    clasificacion: string;
+    ubicacion: string;
+    latestIns?: BotiquinInspection;
+  }> = [];
+  const seenKeys = new Set<string>();
+
+  kitCatalog.forEach((kit) => {
+    const name = kit.registroPlaca.trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const latestIns = latestByKitKey.get(key);
+    plateEntries.push({
+      name,
+      clasificacion: latestIns?.clasificacion || kit.clasificacion || '',
+      ubicacion: latestIns?.ubicacion || kit.ubicacion || '',
+      latestIns,
+    });
+  });
+
+  latestByKitKey.forEach((ins, key) => {
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const name =
+      (ins.registroPlaca || '').trim() ||
+      `Sin placa (${ins.ubicacion || 'Botiquín'})`;
+    plateEntries.push({
+      name,
+      clasificacion: ins.clasificacion || '',
+      ubicacion: ins.ubicacion || '',
+      latestIns: ins,
+    });
+  });
+
+  const nextSubsections: PendSubsection[] = existingSection
+    ? existingSection.subsections.map((sb) => ({
+        ...sb,
+        activities: [...sb.activities],
+      }))
+    : [];
+
+  plateEntries.forEach((entry) => {
+    const plateSlug = slugifyBotiquinKey(entry.name);
+    const targetSubId = `sub_botiquin_${plateSlug}`;
+    let subIdx = nextSubsections.findIndex(
+      (sb) =>
+        sb.id === targetSubId ||
+        sb.name.trim().toLowerCase() === entry.name.toLowerCase()
+    );
+
+    if (subIdx < 0) {
+      nextSubsections.push({
+        id: targetSubId,
+        name: entry.name,
+        collapsed: false,
+        activities: [],
+      });
+      subIdx = nextSubsections.length - 1;
+      changed = true;
+    }
+
+    const sub = nextSubsections[subIdx];
+    const ins = entry.latestIns;
+    if (!ins) return;
+
+    const detailLines: string[] = [];
+    let hasCritical = ins.mantenimiento === 'SÍ';
+    let totalMissingUnits = 0;
+
+    if (ins.mantenimiento === 'SÍ') {
+      detailLines.push(
+        `• [MANTENIMIENTO FÍSICO] Requiere limpieza/reparación${ins.obsGenerales ? `: ${ins.obsGenerales}` : '.'}`
+      );
+    }
+
+    ins.items.forEach((item) => {
+      const expState = evalBotiquinExpiryForSync(item.expiryDate, ins.fecha);
+      const obsSuffix = item.observation ? ` (Obs: ${item.observation})` : '';
+
+      if (expState === 'EXPIRED') {
+        hasCritical = true;
+        detailLines.push(
+          `• [CADUCADO] ${item.name}: venció el ${item.expiryDate} (Mín: ${item.minQty}, Físico: ${item.actualQty})${obsSuffix}`
+        );
+      } else if (expState === 'EXPIRING_SOON') {
+        detailLines.push(
+          `• [PRÓX. VENCER] ${item.name}: caduca el ${item.expiryDate}${obsSuffix}`
+        );
+      }
+
+      if (item.actualQty < item.minQty || (item.status === 'NO OK' && expState !== 'EXPIRED')) {
+        const diff = Math.max(0, item.minQty - item.actualQty);
+        totalMissingUnits += diff;
+        detailLines.push(
+          diff > 0
+            ? `• [REPOSICIÓN] ${item.name}: faltan ${diff} unid. (Stock: ${item.actualQty}/${item.minQty})${obsSuffix}`
+            : `• [NO OK] ${item.name}: marcado NO OK (Stock: ${item.actualQty}/${item.minQty})${obsSuffix}`
+        );
+      }
+    });
+
+    const consolidatedId = `act_kit_${plateSlug}_reposicion_total`;
+    const legacyPrefix = `act_kit_${plateSlug}_`;
+
+    // Clean up legacy per-item unstarted auto-tasks (without assigned responsibles or progress)
+    const filteredActs = sub.activities.filter((a) => {
+      if (!a.id.startsWith(legacyPrefix) || a.id === consolidatedId) return true;
+      const hasUserWork =
+        (a.responsibles && a.responsibles.length > 0) ||
+        a.progress > 0 ||
+        Boolean(a.closedBy);
+      return hasUserWork;
+    });
+    if (filteredActs.length !== sub.activities.length) {
+      sub.activities = filteredActs;
+      changed = true;
+    }
+
+    if (detailLines.length > 0) {
+      const headerLine = [
+        entry.clasificacion ? `Clase: ${entry.clasificacion}` : '',
+        entry.ubicacion ? `Ubicación: ${entry.ubicacion}` : '',
+        ins.responsable ? `Resp. insp.: ${ins.responsable}` : '',
+        ins.fecha ? `Fecha: ${ins.fecha}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const fullDesc = [
+        headerLine,
+        ...detailLines,
+        ins.obsGenerales && ins.mantenimiento !== 'SÍ'
+          ? `Obs. generales: ${ins.obsGenerales}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const summarySuffix =
+        totalMissingUnits > 0
+          ? `${detailLines.length} novedades · Faltan ${totalMissingUnits} unid.`
+          : `${detailLines.length} ${detailLines.length === 1 ? 'novedad' : 'novedades'}`;
+
+      const consolidatedTask: PendActivity = {
+        id: consolidatedId,
+        title: `Reposición y novedades: ${entry.name} (${summarySuffix})`,
+        desc: fullDesc,
+        progress: 0,
+        dueDate: addDaysToIsoDatetime(ins.fecha, hasCritical ? 1 : 3),
+        priority: hasCritical ? 'Crítica' : 'Alta',
+      };
+
+      const existingIdx = sub.activities.findIndex((a) => a.id === consolidatedId);
+      if (existingIdx < 0) {
+        sub.activities.push(consolidatedTask);
+        changed = true;
+      } else {
+        const cur = sub.activities[existingIdx];
+        if (
+          cur.desc !== consolidatedTask.desc ||
+          cur.title !== consolidatedTask.title ||
+          cur.priority !== consolidatedTask.priority
+        ) {
+          sub.activities[existingIdx] = {
+            ...cur,
+            title: consolidatedTask.title,
+            desc: consolidatedTask.desc,
+            priority: consolidatedTask.priority,
+          };
+          changed = true;
+        }
+      }
+    }
+  });
+
+  const nextSection: PendSection = existingSection
+    ? {
+        ...existingSection,
+        name: existingSection.name || 'Botiquines',
+        subsections: nextSubsections,
+      }
+    : {
+        id: BOTIQUINES_PEND_SECTION_ID,
+        name: 'Botiquines',
+        color: 'cyan',
+        icon: 'briefcase-medical',
+        collapsed: false,
+        subsections: nextSubsections,
+      };
+
+  const nextSections =
+    secIdx >= 0
+      ? sections.map((s, idx) => (idx === secIdx ? nextSection : s))
+      : [...sections, nextSection];
+
+  return { sections: nextSections, changed };
 }
 
 

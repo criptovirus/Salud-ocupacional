@@ -1,19 +1,38 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
 import {
   Activity,
   Award,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CircleDashed,
   ClipboardList,
+  Download,
+  Eye,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
+  FolderOpen,
+  HardDrive,
   HeartPulse,
+  Image as ImageIcon,
   Phone,
+  RefreshCw,
   Search,
   ShieldAlert,
   Syringe,
+  Upload,
   User,
+  X,
 } from 'lucide-react';
 import {
   calculateAgeFromBirthDate,
@@ -30,6 +49,22 @@ import {
 } from '../types/sso';
 import { normalizeCompanyName } from '../utils/clinicalCloudSync';
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
+import {
+  clearSavedDirectoryHandle,
+  detectLocalDocKind,
+  ensureDirectoryPermission,
+  formatFileSize,
+  isDirectoryPickerSupported,
+  loadSavedDirectoryHandle,
+  matchLocalDocToWorker,
+  parseExcelFilePreview,
+  saveDirectoryHandleToIndexedDB,
+  saveFileIntoWorkerLocalFolder,
+  scanDirectoryHandle,
+  scanFileListFromInput,
+  type LocalFolderDocEntry,
+  type ParsedExcelSheet,
+} from '../utils/localFolderDocs';
 
 interface ClinicalHistoryViewProps {
   workers: WorkerProfile[];
@@ -56,7 +91,23 @@ interface ClinicalHistoryViewProps {
     tab: Extract<AppTab, 'immunizations' | 'priority-groups'>,
     worker: WorkerProfile
   ) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
+
+type HistoryTabKey =
+  | 'priority'
+  | 'immunizations'
+  | 'morbidity'
+  | 'localFiles'
+  | 'certificates';
+
+const DEFAULT_CLOSED_TABS: Record<HistoryTabKey, boolean> = {
+  priority: false,
+  immunizations: false,
+  morbidity: false,
+  localFiles: false,
+  certificates: false,
+};
 
 function formatDateDisplay(iso?: string): string {
   const norm = normalizeBirthDateToISO(iso);
@@ -79,11 +130,45 @@ export function ClinicalHistoryView({
   onEvaluateWorker,
   onDownloadPdf,
   onOpenModuleForWorker,
+  onNotify,
 }: ClinicalHistoryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeId, setActiveId] = useState<string>(
     () => selectedWorkerId || workers[0]?.workerId || ''
   );
+
+  // Todas las pestañas clínicas inician recogidas (false); solo Datos Personales visibles
+  const [openTabs, setOpenTabs] =
+    useState<Record<HistoryTabKey, boolean>>(DEFAULT_CLOSED_TABS);
+
+  // Estado del conector de carpeta local PC (Cero Firebase)
+  const [rootHandle, setRootHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [savedHandleHint, setSavedHandleHint] =
+    useState<FileSystemDirectoryHandle | null>(null);
+  const [connectedFolderName, setConnectedFolderName] = useState<string>('');
+  const [connectionMode, setConnectionMode] = useState<'none' | 'fs-api' | 'input-tree'>(
+    'none'
+  );
+  const [localDocs, setLocalDocs] = useState<LocalFolderDocEntry[]>([]);
+  const [sessionDocsByWorker, setSessionDocsByWorker] = useState<
+    Record<string, LocalFolderDocEntry[]>
+  >({});
+  const [scanningFolder, setScanningFolder] = useState(false);
+  const [showAllFolderDocs, setShowAllFolderDocs] = useState(false);
+  const [localDocFilter, setLocalDocFilter] = useState('');
+  const [localStatusNote, setLocalStatusNote] = useState('');
+  const [isDraggingUpload, setIsDraggingUpload] = useState(false);
+
+  // Previsualizador integrado (PDF / Excel / Imagen)
+  const [previewDoc, setPreviewDoc] = useState<LocalFolderDocEntry | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [previewExcelSheets, setPreviewExcelSheets] = useState<ParsedExcelSheet[]>([]);
+  const [activeExcelSheetIdx, setActiveExcelSheetIdx] = useState(0);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (selectedWorkerId) {
@@ -92,6 +177,28 @@ export function ClinicalHistoryView({
       setActiveId(workers[0].workerId);
     }
   }, [selectedWorkerId, activeId, workers]);
+
+  // Cargar referencia de carpeta guardada en IndexedDB (solo local, sin Firebase)
+  useEffect(() => {
+    let active = true;
+    void loadSavedDirectoryHandle().then((h) => {
+      if (active && h) {
+        setSavedHandleHint(h);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Limpiar ObjectURL del previsualizador al cambiar o desmontar
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   const filteredWorkers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -170,9 +277,342 @@ export function ClinicalHistoryView({
     priorityWorkers,
   ]);
 
+  // Documentos locales filtrados por nombre/cédula del trabajador
+  const workerLocalDocs = useMemo(() => {
+    if (!selectedWorker) return [];
+    const sessionList = sessionDocsByWorker[selectedWorker.workerId] || [];
+    const matchedFromFolder: Array<
+      LocalFolderDocEntry & { score: number; matchedFolder?: string }
+    > = [];
+
+    localDocs.forEach((docEntry) => {
+      const m = matchLocalDocToWorker(
+        docEntry,
+        selectedWorker.workerName,
+        selectedWorker.workerId
+      );
+      if (m.matched || showAllFolderDocs) {
+        matchedFromFolder.push({
+          ...docEntry,
+          score: m.matched ? m.score : 0,
+          matchedFolder: m.matchedFolder,
+        });
+      }
+    });
+
+    matchedFromFolder.sort(
+      (a, b) => b.score - a.score || a.relativePath.localeCompare(b.relativePath)
+    );
+
+    const combined = [
+      ...sessionList.map((s) => ({ ...s, score: 200, matchedFolder: 'Cargado en sesión' })),
+      ...matchedFromFolder,
+    ];
+
+    const q = localDocFilter.trim().toLowerCase();
+    if (!q) return combined;
+    return combined.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) || d.relativePath.toLowerCase().includes(q)
+    );
+  }, [selectedWorker, localDocs, sessionDocsByWorker, showAllFolderDocs, localDocFilter]);
+
+  const matchedCountForWorker = useMemo(() => {
+    if (!selectedWorker) return 0;
+    const sessionCount = (sessionDocsByWorker[selectedWorker.workerId] || []).length;
+    const folderMatches = localDocs.filter(
+      (d) =>
+        matchLocalDocToWorker(d, selectedWorker.workerName, selectedWorker.workerId)
+          .matched
+    ).length;
+    return sessionCount + folderMatches;
+  }, [selectedWorker, localDocs, sessionDocsByWorker]);
+
   const handleChooseWorker = (workerId: string) => {
     setActiveId(workerId);
+    setOpenTabs(DEFAULT_CLOSED_TABS);
     onSelectWorkerId?.(workerId);
+  };
+
+  const toggleTab = (key: HistoryTabKey) => {
+    setOpenTabs((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const anyTabOpen = Object.values(openTabs).some(Boolean);
+  const toggleAllTabs = () => {
+    const nextVal = !anyTabOpen;
+    setOpenTabs({
+      priority: nextVal,
+      immunizations: nextVal,
+      morbidity: nextVal,
+      localFiles: nextVal,
+      certificates: nextVal,
+    });
+  };
+
+  const notifyLocal = useCallback(
+    (msg: string, type: 'success' | 'error' | 'info' = 'info') => {
+      setLocalStatusNote(msg);
+      onNotify?.(msg, type);
+    },
+    [onNotify]
+  );
+
+  const loadFromDirectoryHandle = useCallback(
+    async (handle: FileSystemDirectoryHandle) => {
+      setScanningFolder(true);
+      try {
+        const granted = await ensureDirectoryPermission(handle, 'read');
+        if (!granted) {
+          notifyLocal(
+            'Se necesita permiso de lectura sobre la carpeta seleccionada.',
+            'error'
+          );
+          return false;
+        }
+        const docs = await scanDirectoryHandle(handle);
+        setRootHandle(handle);
+        setSavedHandleHint(handle);
+        setConnectedFolderName(handle.name || 'Carpeta PC');
+        setConnectionMode('fs-api');
+        setLocalDocs(docs);
+        await saveDirectoryHandleToIndexedDB(handle);
+        notifyLocal(
+          `Carpeta "${handle.name}" conectada (${docs.length} PDF/Excel encontrados, 0 consumo Firebase).`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo leer la carpeta seleccionada.';
+        notifyLocal(msg, 'error');
+        return false;
+      } finally {
+        setScanningFolder(false);
+      }
+    },
+    [notifyLocal]
+  );
+
+  const handleConnectFolder = async () => {
+    if (isDirectoryPickerSupported()) {
+      try {
+        const picker = (
+          window as unknown as {
+            showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
+          }
+        ).showDirectoryPicker;
+        let handle: FileSystemDirectoryHandle;
+        try {
+          handle = await picker({ mode: 'readwrite' });
+        } catch (err) {
+          const domName = err instanceof DOMException ? err.name : '';
+          if (domName === 'AbortError') return;
+          if (domName === 'SecurityError') {
+            // Iframe / sandbox block -> seamless fallback to directory input
+            fallbackDirInputRef.current?.click();
+            return;
+          }
+          handle = await picker({ mode: 'read' });
+        }
+        await loadFromDirectoryHandle(handle);
+        return;
+      } catch (err) {
+        const domName = err instanceof DOMException ? err.name : '';
+        if (domName === 'AbortError') return;
+      }
+    }
+    fallbackDirInputRef.current?.click();
+  };
+
+  const handleFallbackDirectorySelected = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setScanningFolder(true);
+    try {
+      const { rootFolderName, entries } = scanFileListFromInput(files);
+      setRootHandle(null);
+      setConnectedFolderName(rootFolderName);
+      setConnectionMode('input-tree');
+      setLocalDocs(entries);
+      notifyLocal(
+        `Carpeta "${rootFolderName}" vinculada en modo lectura (${entries.length} PDF/Excel detectados, sin usar Firebase).`,
+        'success'
+      );
+    } finally {
+      setScanningFolder(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRefreshConnectedFolder = async () => {
+    if (!rootHandle) {
+      fallbackDirInputRef.current?.click();
+      return;
+    }
+    await loadFromDirectoryHandle(rootHandle);
+  };
+
+  const handleDisconnectFolder = async () => {
+    setRootHandle(null);
+    setSavedHandleHint(null);
+    setConnectedFolderName('');
+    setConnectionMode('none');
+    setLocalDocs([]);
+    setLocalStatusNote('');
+    await clearSavedDirectoryHandle();
+  };
+
+  const handleOpenPreview = async (entry: LocalFolderDocEntry) => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl('');
+    }
+    setPreviewDoc(entry);
+    setPreviewExcelSheets([]);
+    setActiveExcelSheetIdx(0);
+    setPreviewError('');
+    setPreviewLoading(true);
+
+    try {
+      const fileObj = entry.file || (entry.fileHandle ? await entry.fileHandle.getFile() : null);
+      if (!fileObj) {
+        setPreviewError('No se pudo acceder al contenido del archivo local.');
+        return;
+      }
+      if (entry.kind === 'pdf' || entry.kind === 'image') {
+        const objUrl = URL.createObjectURL(fileObj);
+        setPreviewUrl(objUrl);
+      } else if (entry.kind === 'excel') {
+        const sheets = await parseExcelFilePreview(fileObj);
+        setPreviewExcelSheets(sheets);
+      }
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : 'Error al generar vista previa del archivo.'
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleClosePreview = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setPreviewDoc(null);
+    setPreviewUrl('');
+    setPreviewExcelSheets([]);
+    setPreviewError('');
+  };
+
+  const handleDownloadLocalDoc = async (entry: LocalFolderDocEntry) => {
+    try {
+      const fileObj = entry.file || (entry.fileHandle ? await entry.fileHandle.getFile() : null);
+      if (!fileObj) return;
+      const url = URL.createObjectURL(fileObj);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = entry.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      notifyLocal('No se pudo descargar el archivo local.', 'error');
+    }
+  };
+
+  const processUploadedLocalFiles = async (fileList: FileList | File[]) => {
+    if (!selectedWorker) return;
+    const files = Array.from(fileList).filter((f) => Boolean(detectLocalDocKind(f.name)));
+    if (files.length === 0) {
+      notifyLocal(
+        'Selecciona archivos PDF, Excel (.xlsx, .xls, .csv) o imágenes válidas.',
+        'error'
+      );
+      return;
+    }
+
+    if (rootHandle && connectionMode === 'fs-api') {
+      let savedCount = 0;
+      let lastPath = '';
+      for (const file of files) {
+        const res = await saveFileIntoWorkerLocalFolder(
+          rootHandle,
+          selectedWorker.workerName,
+          selectedWorker.workerId,
+          file
+        );
+        if (res.ok) {
+          savedCount += 1;
+          lastPath = res.savedPath;
+        }
+      }
+      if (savedCount > 0) {
+        const refreshed = await scanDirectoryHandle(rootHandle);
+        setLocalDocs(refreshed);
+        notifyLocal(
+          `${savedCount} archivo(s) guardado(s) directamente en tu carpeta PC (${lastPath}) sin usar Firebase.`,
+          'success'
+        );
+        if (savedCount === 1) {
+          const found = refreshed.find((d) => d.relativePath === lastPath);
+          if (found) void handleOpenPreview(found);
+        }
+        return;
+      }
+    }
+
+    // Modo sesión local (sin Firebase y sin permisos de escritura directa en disco)
+    const addedEntries: LocalFolderDocEntry[] = [];
+    files.forEach((file, idx) => {
+      const det = detectLocalDocKind(file.name);
+      if (!det) return;
+      addedEntries.push({
+        id: `sess_${Date.now()}_${idx}_${file.name}`,
+        name: file.name,
+        relativePath: `${selectedWorker.workerName}/${file.name}`,
+        folderPath: selectedWorker.workerName,
+        kind: det.kind,
+        ext: det.ext,
+        size: file.size,
+        lastModified: file.lastModified,
+        file,
+        sessionOnly: true,
+      });
+    });
+
+    setSessionDocsByWorker((prev) => ({
+      ...prev,
+      [selectedWorker.workerId]: [
+        ...addedEntries,
+        ...(prev[selectedWorker.workerId] || []),
+      ],
+    }));
+
+    notifyLocal(
+      `${addedEntries.length} archivo(s) cargado(s) localmente para previsualización (0 recursos de Firebase). Para grabarlos directo en tu disco, conecta la carpeta con permiso de escritura desde Chrome/Edge.`,
+      'info'
+    );
+    if (addedEntries.length === 1) {
+      void handleOpenPreview(addedEntries[0]);
+    }
+  };
+
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      void processUploadedLocalFiles(e.target.files);
+    }
+    e.target.value = '';
+  };
+
+  const handleDropFiles = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingUpload(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void processUploadedLocalFiles(e.dataTransfer.files);
+    }
   };
 
   if (workers.length === 0) {
@@ -195,6 +635,8 @@ export function ClinicalHistoryView({
   const wAge = calculateAgeFromBirthDate(w.birthDate) || w.workerAge || '—';
   const wBirth = formatDateDisplay(w.birthDate) || 'Sin registrar';
   const wIngreso = formatDateDisplay(w.fechaInicio) || 'Sin registrar';
+  const wSexoLabel =
+    w.sexo === 'F' ? 'Femenino' : w.sexo === 'M' ? 'Masculino' : 'No especificado';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -205,7 +647,7 @@ export function ClinicalHistoryView({
             <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>Historia Clínica ({workers.length})</span>
           </h2>
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
             {filteredWorkers.length} coinc.
           </span>
         </div>
@@ -217,7 +659,7 @@ export function ClinicalHistoryView({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar trabajador, cédula, empresa..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+            className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
           />
         </div>
 
@@ -255,9 +697,9 @@ export function ClinicalHistoryView({
                       {item.estado === 'Retirado' ? 'Retirado' : 'Activo'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="font-mono tabular-nums">{item.workerId}</span>
-                    <span className="truncate font-semibold">{comp}</span>
+                  <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span className="font-mono font-bold tabular-nums">{item.workerId}</span>
+                    <span className="truncate font-bold">{comp}</span>
                   </div>
                 </button>
               );
@@ -266,9 +708,9 @@ export function ClinicalHistoryView({
         </div>
       </aside>
 
-      {/* Panel Derecho: Resumen / Historia Clínica Consolidada */}
+      {/* Panel Derecho: Datos Personales Visibles + Pestañas Recogidas */}
       <section className="lg:col-span-8 space-y-4">
-        {/* Cabecera del Trabajador + Acciones */}
+        {/* Cabecera del Trabajador + Datos Personales (siempre visibles, identificación en negrita) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div className="flex items-start gap-3">
@@ -292,10 +734,11 @@ export function ClinicalHistoryView({
                       : 'Activo'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  C.I. <strong className="font-mono text-slate-700 dark:text-slate-200">{w.workerId}</strong> ·{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">{wCompany}</strong> ·{' '}
-                  {wArea} · {w.workerRole}
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-bold">
+                  C.I. <span className="font-mono text-slate-900 dark:text-white">{w.workerId}</span> ·{' '}
+                  <span className="text-slate-900 dark:text-white">{wCompany}</span> ·{' '}
+                  <span className="text-slate-900 dark:text-white">{wArea}</span> ·{' '}
+                  <span className="text-slate-900 dark:text-white">{w.workerRole}</span>
                 </p>
               </div>
             </div>
@@ -322,62 +765,62 @@ export function ClinicalHistoryView({
             </div>
           </div>
 
-          {/* Ficha Demográfica y Clínica Básica */}
+          {/* Ficha Demográfica y Clínica Básica — Todos los datos de identificación en negrita */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                 Edad / Nacimiento
               </span>
-              <strong className="text-slate-900 dark:text-white tabular-nums">
+              <strong className="font-bold text-slate-900 dark:text-white tabular-nums block">
                 {wAge} años
               </strong>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              <strong className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums">
                 {wBirth}
-              </span>
+              </strong>
             </div>
 
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                 Sangre / Sexo
               </span>
-              <strong className="text-rose-700 dark:text-rose-300 font-mono">
+              <strong className="font-bold text-rose-700 dark:text-rose-300 font-mono block">
                 {w.bloodType || 'Sin registro'}
               </strong>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                {w.sexo === 'F' ? 'Femenino' : w.sexo === 'M' ? 'Masculino' : 'No especificado'}
-              </span>
+              <strong className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                {wSexoLabel}
+              </strong>
             </div>
 
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                 Fecha de Ingreso
               </span>
-              <strong className="text-slate-900 dark:text-white tabular-nums">
+              <strong className="font-bold text-slate-900 dark:text-white tabular-nums block">
                 {wIngreso}
               </strong>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <strong className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
                 {wCompany}
-              </span>
+              </strong>
             </div>
 
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
                 <Phone className="w-3 h-3" /> Contacto
               </span>
-              <strong className="text-slate-900 dark:text-white font-mono">
+              <strong className="font-bold text-slate-900 dark:text-white font-mono block">
                 {w.phone || 'Sin registrar'}
               </strong>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <strong className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
                 Emergencia
-              </span>
+              </strong>
             </div>
           </div>
 
           {w.allergies && (
             <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
               <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>
-                <strong>Alergias registradas:</strong> {w.allergies}
+              <span className="font-bold">
+                Alergias registradas: {w.allergies}
               </span>
             </div>
           )}
@@ -419,127 +862,445 @@ export function ClinicalHistoryView({
           </div>
         </div>
 
-        {/* 1. Certificados de Alto Riesgo */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Certificados Médicos de Alto Riesgo ({consolidated.certificates.length})</span>
-          </h3>
-          {consolidated.certificates.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              No registra certificados de alto riesgo emitidos.
-            </p>
-          ) : (
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-2 px-3 font-bold">N° Reg.</th>
-                    <th className="py-2 px-3 font-bold">Emisión</th>
-                    <th className="py-2 px-3 font-bold">Vigencia</th>
-                    <th className="py-2 px-3 font-bold">Riesgos</th>
-                    <th className="py-2 px-3 font-bold">Actividad</th>
-                    <th className="py-2 px-3 font-bold">Aptitud</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {consolidated.certificates.map((c) => (
-                    <tr key={c.id}>
-                      <td className="py-2 px-3 font-mono font-bold">{c.regNumber}</td>
-                      <td className="py-2 px-3 tabular-nums">{formatDateDisplay(c.issueDate) || c.issueDate}</td>
-                      <td className="py-2 px-3 tabular-nums">{formatDateDisplay(c.expiryDate) || c.expiryDate}</td>
-                      <td className="py-2 px-3 uppercase">{(c.risks || []).join(', ')}</td>
-                      <td className="py-2 px-3">{c.activityToPerform || c.projectArea || '—'}</td>
-                      <td className="py-2 px-3 font-bold">{c.aptitude}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {/* Barra de control rápido de pestañas */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+            Secciones de Historia Clínica (haz clic para desplegar o recoger)
+          </span>
+          <button
+            type="button"
+            onClick={toggleAllTabs}
+            className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+          >
+            {anyTabOpen ? 'Recoger todas las pestañas' : 'Expandir todas las pestañas'}
+          </button>
+        </div>
+
+        {/* Pestaña 1: Vigilancia en Grupos Prioritarios */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            data-collapsible-tab="true"
+            aria-expanded={openTabs.priority}
+            onClick={() => toggleTab('priority')}
+            className={`collapsible-tab-trigger ${
+              !openTabs.priority ? 'collapsible-tab-collapsed' : ''
+            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+              openTabs.priority
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <HeartPulse className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Vigilancia en Grupos Prioritarios
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {consolidated.priorityRecord
+                    ? `${consolidated.priorityRecord.grupos.join(', ') || 'Registrado'} · ${consolidated.priorityRecord.evoluciones.length} evoluciones`
+                    : 'Sin registro en Grupos Prioritarios'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                {consolidated.priorityRecord
+                  ? `${consolidated.priorityRecord.evoluciones.length} evol.`
+                  : '0'}
+              </span>
+              {openTabs.priority ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              )}
+            </div>
+          </button>
+
+          {openTabs.priority && (
+            <div className="p-5 space-y-3">
+              {consolidated.priorityRecord && onOpenModuleForWorker && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onOpenModuleForWorker('priority-groups', w)}
+                    className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Abrir ficha completa →
+                  </button>
+                </div>
+              )}
+
+              {!consolidated.priorityRecord ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No se encuentra registrado en Grupos Prioritarios.
+                </p>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Grupos:</span>{' '}
+                      <strong className="font-bold text-slate-900 dark:text-white">
+                        {consolidated.priorityRecord.grupos.join(', ') || 'Sin asignar'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Prioridad:</span>{' '}
+                      <strong className="font-bold text-rose-600 dark:text-rose-400">
+                        {consolidated.priorityRecord.prioridad}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Antecedentes:</span>{' '}
+                      <span>{consolidated.priorityRecord.antPersonales || 'Ninguno'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Próxima Cita:</span>{' '}
+                      <strong>
+                        {consolidated.priorityRecord.proximaCita
+                          ? formatDateDisplay(consolidated.priorityRecord.proximaCita) ||
+                            consolidated.priorityRecord.proximaCita
+                          : 'Sin cita programada'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {consolidated.priorityRecord.evoluciones.length > 0 && (
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                            <th className="py-2 px-3 font-bold">Fecha</th>
+                            <th className="py-2 px-3 font-bold">Motivo</th>
+                            <th className="py-2 px-3 font-bold">Diagnósticos</th>
+                            <th className="py-2 px-3 font-bold">Tratamiento</th>
+                            <th className="py-2 px-3 font-bold">Reposo</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {[...consolidated.priorityRecord.evoluciones]
+                            .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
+                            .map((ev) => (
+                              <tr key={ev.id}>
+                                <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                                  {formatDateDisplay(ev.fecha) || ev.fecha}
+                                </td>
+                                <td className="py-2 px-3">{ev.motivo || '—'}</td>
+                                <td className="py-2 px-3">
+                                  {ev.diagnosticos && ev.diagnosticos.length > 0
+                                    ? ev.diagnosticos.join(' · ')
+                                    : ev.diagnostico || '—'}
+                                </td>
+                                <td className="py-2 px-3">{ev.tratamiento || '—'}</td>
+                                <td className="py-2 px-3 tabular-nums">{ev.diasIncapacidad || 0}d</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* 2. Grupos Prioritarios */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <HeartPulse className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-              <span>Vigilancia en Grupos Prioritarios</span>
-            </h3>
-            {consolidated.priorityRecord && onOpenModuleForWorker && (
-              <button
-                type="button"
-                onClick={() => onOpenModuleForWorker('priority-groups', w)}
-                className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-              >
-                Abrir ficha completa →
-              </button>
-            )}
-          </div>
-          {!consolidated.priorityRecord ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              No se encuentra registrado en Grupos Prioritarios.
-            </p>
-          ) : (
-            <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">Grupos:</span>{' '}
-                  <strong className="text-slate-900 dark:text-white">
-                    {consolidated.priorityRecord.grupos.join(', ') || 'Sin asignar'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">Prioridad:</span>{' '}
-                  <strong className="text-rose-600 dark:text-rose-400">
-                    {consolidated.priorityRecord.prioridad}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">Antecedentes:</span>{' '}
-                  <span>{consolidated.priorityRecord.antPersonales || 'Ninguno'}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">Próxima Cita:</span>{' '}
-                  <strong>
-                    {consolidated.priorityRecord.proximaCita
-                      ? formatDateDisplay(consolidated.priorityRecord.proximaCita) ||
-                        consolidated.priorityRecord.proximaCita
-                      : 'Sin cita programada'}
-                  </strong>
-                </div>
+        {/* Pestaña 2: Control de Inmunizaciones */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            data-collapsible-tab="true"
+            aria-expanded={openTabs.immunizations}
+            onClick={() => toggleTab('immunizations')}
+            className={`collapsible-tab-trigger ${
+              !openTabs.immunizations ? 'collapsible-tab-collapsed' : ''
+            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+              openTabs.immunizations
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                : 'hover:bg-amber-50/40 dark:hover:bg-amber-950/20'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Syringe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Control de Inmunizaciones
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {consolidated.immunizationRecord?.estadoDoc
+                    ? `Estado de esquema: ${consolidated.immunizationRecord.estadoDoc}`
+                    : 'Sin ficha registrada en Inmunizaciones'}
+                </p>
               </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                {consolidated.immunizationRecord?.estadoDoc || 'Sin ficha'}
+              </span>
+              {openTabs.immunizations ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              )}
+            </div>
+          </button>
 
-              {consolidated.priorityRecord.evoluciones.length > 0 && (
+          {openTabs.immunizations && (
+            <div className="p-5 space-y-3.5">
+              {consolidated.immunizationRecord && (
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const immRec = consolidated.immunizationRecord;
+                      if (!immRec) return;
+                      void import('../utils/pdfGenerators').then(
+                        ({ generateWorkerVaccinationPdf }) =>
+                          generateWorkerVaccinationPdf(immRec, {
+                            workerProfile: w,
+                            vaccineScheme,
+                          })
+                      );
+                    }}
+                    className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    Descargar PDF Vacunación
+                  </button>
+                  {onOpenModuleForWorker && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenModuleForWorker('immunizations', w)}
+                      className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      Abrir carné de vacunas →
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!consolidated.immunizationRecord ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Sin ficha registrada en el módulo de Inmunizaciones.
+                </p>
+              ) : (
+                (() => {
+                  const breakdown = buildVaccineBreakdown(
+                    consolidated.immunizationRecord,
+                    vaccineScheme
+                  );
+                  const totals = breakdown.reduce(
+                    (acc, item) => ({
+                      applied: acc.applied + item.appliedCount,
+                      scheduled: acc.scheduled + item.scheduledCount,
+                      missing: acc.missing + item.missingCount,
+                    }),
+                    { applied: 0, scheduled: 0, missing: 0 }
+                  );
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3 font-semibold">
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Aplicada ({totals.applied})
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                            <CalendarClock className="w-3.5 h-3.5" />
+                            Programada ({totals.scheduled})
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
+                            <CircleDashed className="w-3.5 h-3.5" />
+                            Faltante ({totals.missing})
+                          </span>
+                        </div>
+                        {consolidated.immunizationRecord.estadoDoc && (
+                          <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200">
+                            Estado: {consolidated.immunizationRecord.estadoDoc}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        {breakdown.map((vac) => {
+                          const isComplete = vac.missingCount === 0 && vac.appliedCount > 0;
+                          const noneStarted =
+                            vac.appliedCount === 0 && vac.scheduledCount === 0;
+                          return (
+                            <div
+                              key={vac.key}
+                              className={`p-3 rounded-xl border space-y-2 ${
+                                isComplete
+                                  ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                                  : noneStarted
+                                    ? 'bg-rose-50/35 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
+                                    : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/70">
+                                <span className="font-extrabold text-slate-900 dark:text-white">
+                                  {vac.name}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold tabular-nums">
+                                  {vac.appliedCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                                      {vac.appliedCount} aplicada{vac.appliedCount !== 1 ? 's' : ''}
+                                    </span>
+                                  )}
+                                  {vac.scheduledCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
+                                      {vac.scheduledCount} próx.
+                                    </span>
+                                  )}
+                                  {vac.missingCount > 0 ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300">
+                                      {vac.missingCount} falta{vac.missingCount !== 1 ? 'n' : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                                      Esquema completo
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                {vac.slots.map((slot, idx) => {
+                                  const metaParts = [
+                                    slot.lote ? `Lote: ${slot.lote}` : '',
+                                    slot.aplicadoPor ? `Aplicó: ${slot.aplicadoPor}` : '',
+                                    slot.institucion ? `Inst.: ${slot.institucion}` : '',
+                                  ].filter(Boolean);
+                                  return (
+                                    <div
+                                      key={`${vac.key}-${idx}`}
+                                      className={`px-2 py-1 rounded-lg text-[11px] space-y-0.5 ${
+                                        slot.status === 'applied'
+                                          ? 'bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60'
+                                          : slot.status === 'scheduled'
+                                            ? 'bg-amber-100/75 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60'
+                                            : 'bg-white/70 dark:bg-slate-900/60 text-rose-700 dark:text-rose-300 border border-dashed border-rose-300/80 dark:border-rose-800/70'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                                          {slot.status === 'applied' ? (
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                          ) : slot.status === 'scheduled' ? (
+                                            <CalendarClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                          ) : (
+                                            <CircleDashed className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+                                          )}
+                                          <span className="truncate">{slot.label}</span>
+                                        </span>
+                                        <span className="font-mono font-bold tabular-nums shrink-0">
+                                          {slot.status === 'applied'
+                                            ? slot.displayDate
+                                            : slot.status === 'scheduled'
+                                              ? `Próx: ${slot.displayDate}`
+                                              : 'Falta'}
+                                        </span>
+                                      </div>
+                                      {metaParts.length > 0 && (
+                                        <div className="text-[10px] opacity-85 pl-5 truncate">
+                                          {metaParts.join(' · ')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Pestaña 3: Historial de Morbilidad MD-19 */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            data-collapsible-tab="true"
+            aria-expanded={openTabs.morbidity}
+            onClick={() => toggleTab('morbidity')}
+            className={`collapsible-tab-trigger ${
+              !openTabs.morbidity ? 'collapsible-tab-collapsed' : ''
+            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+              openTabs.morbidity
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                : 'hover:bg-blue-50/40 dark:hover:bg-blue-950/20'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Atenciones de Morbilidad MD-19 ({consolidated.morbidityRecords.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Consultas médicas ocupacionales, diagnósticos CIE-10 y reposos
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                {consolidated.morbidityRecords.length} reg.
+              </span>
+              {openTabs.morbidity ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              )}
+            </div>
+          </button>
+
+          {openTabs.morbidity && (
+            <div className="p-5 space-y-3">
+              {consolidated.morbidityRecords.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No registra atenciones médicas en Morbilidad MD-19.
+                </p>
+              ) : (
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <th className="py-2 px-3 font-bold">Fecha</th>
-                        <th className="py-2 px-3 font-bold">Motivo</th>
-                        <th className="py-2 px-3 font-bold">Diagnósticos</th>
-                        <th className="py-2 px-3 font-bold">Tratamiento</th>
+                        <th className="py-2 px-3 font-bold">Mes</th>
+                        <th className="py-2 px-3 font-bold">Área</th>
+                        <th className="py-2 px-3 font-bold">Diagnóstico CIE-10</th>
                         <th className="py-2 px-3 font-bold">Reposo</th>
+                        <th className="py-2 px-3 font-bold">Medicación</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {[...consolidated.priorityRecord.evoluciones]
-                        .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
-                        .map((ev) => (
-                          <tr key={ev.id}>
+                      {consolidated.morbidityRecords.map((r) => {
+                        const areaStr =
+                          r.area ||
+                          operationalAreas[r.areaIdx] ||
+                          MD19_AREAS[r.areaIdx] ||
+                          '—';
+                        const reposo = (r.enf?.[2] || 0) + (r.acc?.[2] || 0);
+                        return (
+                          <tr key={r.id}>
                             <td className="py-2 px-3 tabular-nums whitespace-nowrap">
-                              {formatDateDisplay(ev.fecha) || ev.fecha}
+                              {formatDateDisplay(r.fecha) || r.fecha || '—'}
                             </td>
-                            <td className="py-2 px-3">{ev.motivo || '—'}</td>
-                            <td className="py-2 px-3">
-                              {ev.diagnosticos && ev.diagnosticos.length > 0
-                                ? ev.diagnosticos.join(' · ')
-                                : ev.diagnostico || '—'}
-                            </td>
-                            <td className="py-2 px-3">{ev.tratamiento || '—'}</td>
-                            <td className="py-2 px-3 tabular-nums">{ev.diasIncapacidad || 0}d</td>
+                            <td className="py-2 px-3">{r.mes}</td>
+                            <td className="py-2 px-3">{areaStr}</td>
+                            <td className="py-2 px-3 font-semibold">{r.dx || '—'}</td>
+                            <td className="py-2 px-3 tabular-nums">{reposo > 0 ? `${reposo}d` : '—'}</td>
+                            <td className="py-2 px-3">{r.med || '—'}</td>
                           </tr>
-                        ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -548,232 +1309,509 @@ export function ClinicalHistoryView({
           )}
         </div>
 
-        {/* 3. Inmunizaciones */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Syringe className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              <span>Control de Inmunizaciones</span>
-            </h3>
-            <div className="flex flex-wrap items-center gap-3">
-              {consolidated.immunizationRecord && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const immRec = consolidated.immunizationRecord;
-                    if (!immRec) return;
-                    void import('../utils/pdfGenerators').then(
-                      ({ generateWorkerVaccinationPdf }) =>
-                        generateWorkerVaccinationPdf(immRec, {
-                          workerProfile: w,
-                          vaccineScheme,
-                        })
-                    );
-                  }}
-                  className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
-                >
-                  Descargar PDF Vacunación
-                </button>
-              )}
-              {consolidated.immunizationRecord && onOpenModuleForWorker && (
-                <button
-                  type="button"
-                  onClick={() => onOpenModuleForWorker('immunizations', w)}
-                  className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-                >
-                  Abrir carné de vacunas →
-                </button>
+        {/* Pestaña 4: Carpeta Local en PC (PDF y Excel sin consumir Firebase) */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            data-collapsible-tab="true"
+            aria-expanded={openTabs.localFiles}
+            onClick={() => toggleTab('localFiles')}
+            className={`collapsible-tab-trigger ${
+              !openTabs.localFiles ? 'collapsible-tab-collapsed' : ''
+            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+              openTabs.localFiles
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                : 'hover:bg-teal-50/40 dark:hover:bg-teal-950/20'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <HardDrive className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Archivos de Carpeta Local en PC (PDF / Excel)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {connectionMode !== 'none'
+                    ? `Conectado a "${connectedFolderName}" · ${matchedCountForWorker} archivo(s) de este trabajador (0 consumo Firebase)`
+                    : 'Conecta tu carpeta local para buscar por nombre del trabajador, previsualizar y cargar sin pasar por Firebase'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-teal-600 dark:text-teal-400 tabular-nums">
+                {matchedCountForWorker} arch.
+              </span>
+              {openTabs.localFiles ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
               )}
             </div>
-          </div>
-          {!consolidated.immunizationRecord ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Sin ficha registrada en el módulo de Inmunizaciones.
-            </p>
-          ) : (
-            (() => {
-              const breakdown = buildVaccineBreakdown(
-                consolidated.immunizationRecord,
-                vaccineScheme
-              );
-              const totals = breakdown.reduce(
-                (acc, item) => ({
-                  applied: acc.applied + item.appliedCount,
-                  scheduled: acc.scheduled + item.scheduledCount,
-                  missing: acc.missing + item.missingCount,
-                }),
-                { applied: 0, scheduled: 0, missing: 0 }
-              );
+          </button>
 
-              return (
-                <div className="space-y-3">
-                  {/* Leyenda y Resumen General de Dosis */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-3 font-semibold">
-                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Aplicada ({totals.applied})
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
-                        <CalendarClock className="w-3.5 h-3.5" />
-                        Programada ({totals.scheduled})
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
-                        <CircleDashed className="w-3.5 h-3.5" />
-                        Faltante ({totals.missing})
-                      </span>
-                    </div>
-                    {consolidated.immunizationRecord.estadoDoc && (
-                      <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200">
-                        Estado: {consolidated.immunizationRecord.estadoDoc}
-                      </span>
-                    )}
+          {openTabs.localFiles && (
+            <div className="p-5 space-y-4">
+              {/* Inputs ocultos de respaldo para carpeta o archivos */}
+              <input
+                ref={(el) => {
+                  fallbackDirInputRef.current = el;
+                  if (el) {
+                    el.setAttribute('webkitdirectory', '');
+                    el.setAttribute('directory', '');
+                  }
+                }}
+                type="file"
+                multiple
+                onChange={handleFallbackDirectorySelected}
+                className="hidden"
+              />
+              <input
+                ref={uploadInputRef}
+                type="file"
+                accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp"
+                multiple
+                onChange={handleFileInputChange}
+                className="hidden"
+              />
+
+              {/* Controles de conexión local */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <FolderOpen className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span className="truncate">
+                      {connectionMode !== 'none'
+                        ? `Carpeta conectada: ${connectedFolderName}`
+                        : 'Sin carpeta de PC conectada'}
+                    </span>
                   </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Lectura directa desde tu equipo · identifica subcarpetas o archivos por nombre/cédula · no usa Firebase.
+                  </p>
+                </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    {breakdown.map((vac) => {
-                      const isComplete = vac.missingCount === 0 && vac.appliedCount > 0;
-                      const noneStarted = vac.appliedCount === 0 && vac.scheduledCount === 0;
-                      return (
-                        <div
-                          key={vac.key}
-                          className={`p-3 rounded-xl border space-y-2 ${
-                            isComplete
-                              ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
-                              : noneStarted
-                                ? 'bg-rose-50/35 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
-                                : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/70">
-                            <span className="font-extrabold text-slate-900 dark:text-white">
-                              {vac.name}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold tabular-nums">
-                              {vac.appliedCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
-                                  {vac.appliedCount} aplicada{vac.appliedCount !== 1 ? 's' : ''}
-                                </span>
-                              )}
-                              {vac.scheduledCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
-                                  {vac.scheduledCount} próx.
-                                </span>
-                              )}
-                              {vac.missingCount > 0 ? (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300">
-                                  {vac.missingCount} falta{vac.missingCount !== 1 ? 'n' : ''}
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white">
-                                  Esquema completo
-                                </span>
-                              )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {connectionMode === 'none' && savedHandleHint && (
+                    <button
+                      type="button"
+                      onClick={() => void loadFromDirectoryHandle(savedHandleHint)}
+                      disabled={scanningFolder}
+                      className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Reconectar "{savedHandleHint.name}"</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectFolder()}
+                    disabled={scanningFolder}
+                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>
+                      {scanningFolder
+                        ? 'Escaneando...'
+                        : connectionMode !== 'none'
+                          ? 'Cambiar Carpeta PC'
+                          : 'Conectar Carpeta de mi PC'}
+                    </span>
+                  </button>
+
+                  {connectionMode !== 'none' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleRefreshConnectedFolder()}
+                        disabled={scanningFolder}
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                        title="Actualizar archivos de la carpeta"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Actualizar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDisconnectFolder()}
+                        className="px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold cursor-pointer transition"
+                      >
+                        Desconectar
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {localStatusNote && (
+                <div className="px-3 py-2 rounded-xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 text-xs text-teal-900 dark:text-teal-200 font-semibold">
+                  {localStatusNote}
+                </div>
+              )}
+
+              {/* Zona para cargar archivos hacia la carpeta local / visor sin Firebase */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingUpload(true);
+                }}
+                onDragLeave={() => setIsDraggingUpload(false)}
+                onDrop={handleDropFiles}
+                className={`p-3.5 rounded-xl border-2 border-dashed transition flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                  isDraggingUpload
+                    ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30'
+                    : 'border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/20'
+                }`}
+              >
+                <div className="text-xs space-y-0.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Cargar PDF o Excel para <span className="text-teal-700 dark:text-teal-400">{w.workerName}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {connectionMode === 'fs-api'
+                      ? 'Se guardará directamente en la subcarpeta del trabajador en tu PC (sin Firebase).'
+                      : 'Arrastra o selecciona archivos PDF/Excel para previsualizarlos aquí sin gastar Firebase.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Cargar PDF / Excel</span>
+                </button>
+              </div>
+
+              {/* Filtros de archivos encontrados */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={localDocFilter}
+                    onChange={(e) => setLocalDocFilter(e.target.value)}
+                    placeholder="Filtrar archivos por nombre o ruta..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                {localDocs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFolderDocs((prev) => !prev)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      showAllFolderDocs
+                        ? 'bg-teal-600 text-white border-teal-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {showAllFolderDocs
+                      ? `Viendo toda la carpeta (${localDocs.length})`
+                      : `Solo coincidencias de trabajador (${matchedCountForWorker} de ${localDocs.length})`}
+                  </button>
+                )}
+              </div>
+
+              {/* Lista de archivos PDF / Excel del trabajador */}
+              {workerLocalDocs.length === 0 ? (
+                <div className="p-6 text-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-1">
+                  <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {connectionMode === 'none'
+                      ? 'Conecta una carpeta de tu PC o carga archivos PDF/Excel arriba para previsualizarlos.'
+                      : `No se encontraron archivos PDF/Excel con el nombre "${w.workerName}" o C.I. "${w.workerId}".`}
+                  </p>
+                  {connectionMode !== 'none' && localDocs.length > 0 && !showAllFolderDocs && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllFolderDocs(true)}
+                      className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+                    >
+                      Mostrar todos los {localDocs.length} archivos de la carpeta →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-72 overflow-y-auto custom-scroll">
+                  {workerLocalDocs.map((docItem) => {
+                    const isActivePreview = previewDoc?.id === docItem.id;
+                    return (
+                      <div
+                        key={docItem.id}
+                        className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition ${
+                          isActivePreview
+                            ? 'bg-teal-50/80 dark:bg-teal-950/35'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {docItem.kind === 'pdf' ? (
+                            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                          ) : docItem.kind === 'excel' ? (
+                            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          ) : (
+                            <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-white truncate">
+                              {docItem.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {docItem.relativePath} · {formatFileSize(docItem.size)}
+                              {docItem.sessionOnly ? ' · Solo sesión local' : ''}
                             </div>
                           </div>
+                        </div>
 
-                          <div className="space-y-1">
-                            {vac.slots.map((slot, idx) => {
-                              const metaParts = [
-                                slot.lote ? `Lote: ${slot.lote}` : '',
-                                slot.aplicadoPor ? `Aplicó: ${slot.aplicadoPor}` : '',
-                                slot.institucion ? `Inst.: ${slot.institucion}` : '',
-                              ].filter(Boolean);
-                              return (
-                                <div
-                                  key={`${vac.key}-${idx}`}
-                                  className={`px-2 py-1 rounded-lg text-[11px] space-y-0.5 ${
-                                    slot.status === 'applied'
-                                      ? 'bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60'
-                                      : slot.status === 'scheduled'
-                                        ? 'bg-amber-100/75 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60'
-                                        : 'bg-white/70 dark:bg-slate-900/60 text-rose-700 dark:text-rose-300 border border-dashed border-rose-300/80 dark:border-rose-800/70'
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPreview(docItem)}
+                            className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Previsualizar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadLocalDoc(docItem)}
+                            className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            title="Descargar copia"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Visor integrado de PDF / Excel / Imagen */}
+              {previewDoc && (
+                <div className="rounded-2xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">
+                        Vista previa: {previewDoc.name}
+                      </div>
+                      <div className="text-[11px] text-slate-300 truncate">
+                        {previewDoc.relativePath}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadLocalDoc(previewDoc)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Descargar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClosePreview}
+                        className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                        title="Cerrar vista previa"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3">
+                    {previewLoading ? (
+                      <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Cargando vista previa local...
+                      </div>
+                    ) : previewError ? (
+                      <div className="py-8 text-center text-xs text-rose-600 dark:text-rose-400 font-semibold">
+                        {previewError}
+                      </div>
+                    ) : previewDoc.kind === 'pdf' && previewUrl ? (
+                      <iframe
+                        src={previewUrl}
+                        title={previewDoc.name}
+                        className="w-full h-[540px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                      />
+                    ) : previewDoc.kind === 'image' && previewUrl ? (
+                      <div className="flex justify-center bg-slate-100 dark:bg-slate-900 rounded-xl p-3">
+                        <img
+                          src={previewUrl}
+                          alt={previewDoc.name}
+                          className="max-h-[520px] object-contain rounded-lg"
+                        />
+                      </div>
+                    ) : previewDoc.kind === 'excel' ? (
+                      previewExcelSheets.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-500">
+                          Este libro Excel no contiene hojas visibles.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {previewExcelSheets.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {previewExcelSheets.map((sh, sIdx) => (
+                                <button
+                                  key={sh.name}
+                                  type="button"
+                                  onClick={() => setActiveExcelSheetIdx(sIdx)}
+                                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                    activeExcelSheetIdx === sIdx
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="inline-flex items-center gap-1.5 font-semibold truncate">
-                                      {slot.status === 'applied' ? (
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                      ) : slot.status === 'scheduled' ? (
-                                        <CalendarClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                                      ) : (
-                                        <CircleDashed className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
-                                      )}
-                                      <span className="truncate">{slot.label}</span>
-                                    </span>
-                                    <span className="font-mono font-bold tabular-nums shrink-0">
-                                      {slot.status === 'applied'
-                                        ? slot.displayDate
-                                        : slot.status === 'scheduled'
-                                          ? `Próx: ${slot.displayDate}`
-                                          : 'Falta'}
-                                    </span>
-                                  </div>
-                                  {metaParts.length > 0 && (
-                                    <div className="text-[10px] opacity-85 pl-5 truncate">
-                                      {metaParts.join(' · ')}
-                                    </div>
-                                  )}
+                                  {sh.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {(() => {
+                            const activeSheet =
+                              previewExcelSheets[activeExcelSheetIdx] ||
+                              previewExcelSheets[0];
+                            if (!activeSheet || activeSheet.rows.length === 0) {
+                              return (
+                                <div className="py-6 text-center text-xs text-slate-500">
+                                  Hoja vacía.
                                 </div>
                               );
-                            })}
-                          </div>
+                            }
+                            const maxCols = activeSheet.rows.reduce(
+                              (mx, r) => Math.max(mx, r.length),
+                              0
+                            );
+                            return (
+                              <div className="overflow-auto max-h-[460px] border border-slate-200 dark:border-slate-800 rounded-xl custom-scroll">
+                                <table className="w-full text-left text-[11px] border-collapse">
+                                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 z-10">
+                                    <tr>
+                                      <th className="py-1.5 px-2 border-b border-r border-slate-200 dark:border-slate-700 text-slate-400 font-mono w-10 text-center">
+                                        #
+                                      </th>
+                                      {Array.from({ length: maxCols }, (_, ci) => (
+                                        <th
+                                          key={ci}
+                                          className="py-1.5 px-2.5 border-b border-r border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap"
+                                        >
+                                          {activeSheet.rows[0]?.[ci] || `Col ${ci + 1}`}
+                                        </th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                    {activeSheet.rows.slice(1).map((row, rIdx) => (
+                                      <tr
+                                        key={rIdx}
+                                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                                      >
+                                        <td className="py-1 px-2 border-r border-slate-200 dark:border-slate-800 text-slate-400 font-mono text-center tabular-nums">
+                                          {rIdx + 2}
+                                        </td>
+                                        {Array.from({ length: maxCols }, (_, ci) => (
+                                          <td
+                                            key={ci}
+                                            className="py-1 px-2.5 border-r border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap"
+                                          >
+                                            {row[ci] ?? ''}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            );
+                          })()}
                         </div>
-                      );
-                    })}
+                      )
+                    ) : null}
                   </div>
                 </div>
-              );
-            })()
+              )}
+            </div>
           )}
         </div>
 
-        {/* 4. Historial de Morbilidad MD-19 */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span>Atenciones de Morbilidad MD-19 ({consolidated.morbidityRecords.length})</span>
-          </h3>
-          {consolidated.morbidityRecords.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              No registra atenciones médicas en Morbilidad MD-19.
-            </p>
-          ) : (
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-2 px-3 font-bold">Fecha</th>
-                    <th className="py-2 px-3 font-bold">Mes</th>
-                    <th className="py-2 px-3 font-bold">Área</th>
-                    <th className="py-2 px-3 font-bold">Diagnóstico CIE-10</th>
-                    <th className="py-2 px-3 font-bold">Reposo</th>
-                    <th className="py-2 px-3 font-bold">Medicación</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {consolidated.morbidityRecords.map((r) => {
-                    const areaStr =
-                      r.area ||
-                      operationalAreas[r.areaIdx] ||
-                      MD19_AREAS[r.areaIdx] ||
-                      '—';
-                    const reposo = (r.enf?.[2] || 0) + (r.acc?.[2] || 0);
-                    return (
-                      <tr key={r.id}>
-                        <td className="py-2 px-3 tabular-nums whitespace-nowrap">
-                          {formatDateDisplay(r.fecha) || r.fecha || '—'}
-                        </td>
-                        <td className="py-2 px-3">{r.mes}</td>
-                        <td className="py-2 px-3">{areaStr}</td>
-                        <td className="py-2 px-3 font-semibold">{r.dx || '—'}</td>
-                        <td className="py-2 px-3 tabular-nums">{reposo > 0 ? `${reposo}d` : '—'}</td>
-                        <td className="py-2 px-3">{r.med || '—'}</td>
+        {/* Pestaña 5 (Al Final): Certificados Médicos de Alto Riesgo */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            data-collapsible-tab="true"
+            aria-expanded={openTabs.certificates}
+            onClick={() => toggleTab('certificates')}
+            className={`collapsible-tab-trigger ${
+              !openTabs.certificates ? 'collapsible-tab-collapsed' : ''
+            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+              openTabs.certificates
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Certificados Médicos de Alto Riesgo ({consolidated.certificates.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Historial de certificados emitidos, riesgos autorizados y vigencias
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {consolidated.certificates.length} cert.
+              </span>
+              {openTabs.certificates ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              )}
+            </div>
+          </button>
+
+          {openTabs.certificates && (
+            <div className="p-5 space-y-3">
+              {consolidated.certificates.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No registra certificados de alto riesgo emitidos.
+                </p>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2 px-3 font-bold">N° Reg.</th>
+                        <th className="py-2 px-3 font-bold">Emisión</th>
+                        <th className="py-2 px-3 font-bold">Vigencia</th>
+                        <th className="py-2 px-3 font-bold">Riesgos</th>
+                        <th className="py-2 px-3 font-bold">Actividad</th>
+                        <th className="py-2 px-3 font-bold">Aptitud</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {consolidated.certificates.map((c) => (
+                        <tr key={c.id}>
+                          <td className="py-2 px-3 font-mono font-bold">{c.regNumber}</td>
+                          <td className="py-2 px-3 tabular-nums">
+                            {formatDateDisplay(c.issueDate) || c.issueDate}
+                          </td>
+                          <td className="py-2 px-3 tabular-nums">
+                            {formatDateDisplay(c.expiryDate) || c.expiryDate}
+                          </td>
+                          <td className="py-2 px-3 uppercase">{(c.risks || []).join(', ')}</td>
+                          <td className="py-2 px-3">
+                            {c.activityToPerform || c.projectArea || '—'}
+                          </td>
+                          <td className="py-2 px-3 font-bold">{c.aptitude}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

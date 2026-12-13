@@ -20,7 +20,10 @@ import {
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
-import { buildClinicalReminders } from '../utils/clinicalReminders';
+import {
+  buildClinicalReminders,
+  buildRetiredPersonnelLookup,
+} from '../utils/clinicalReminders';
 
 interface SsoDashboardProps {
   currentUser: UserAccount;
@@ -103,9 +106,25 @@ export function SsoDashboard({
   onOpenPendingTasks,
   onOpenWorkers,
 }: SsoDashboardProps) {
+  const retiredLookup = useMemo(
+    () =>
+      buildRetiredPersonnelLookup(
+        workers,
+        priorityWorkers,
+        immunizationWorkers
+      ),
+    [workers, priorityWorkers, immunizationWorkers]
+  );
+
   const clinicalReminders = useMemo(
-    () => buildClinicalReminders(priorityWorkers, immunizationWorkers, 30),
-    [priorityWorkers, immunizationWorkers]
+    () =>
+      buildClinicalReminders(
+        priorityWorkers,
+        immunizationWorkers,
+        30,
+        workers
+      ),
+    [priorityWorkers, immunizationWorkers, workers]
   );
 
   const prioritySummary = useMemo(() => {
@@ -113,14 +132,14 @@ export function SsoDashboard({
     let highRisk = 0;
     let withAppointments = 0;
     priorityWorkers.forEach((w) => {
-      if (w.estado !== 'Retirado') {
+      if (w.estado !== 'Retirado' && !retiredLookup.isPersonRetired(w.nombre, w.cedula)) {
         active += 1;
         if (w.prioridad === 'Alto') highRisk += 1;
         if ((w.proximaCita || '').trim()) withAppointments += 1;
       }
     });
     return { total: priorityWorkers.length, active, highRisk, withAppointments };
-  }, [priorityWorkers]);
+  }, [priorityWorkers, retiredLookup]);
 
   const pendSummary = useMemo(() => {
     let totalActs = 0;
@@ -181,7 +200,14 @@ export function SsoDashboard({
     const windowEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
 
     immunizationWorkers.forEach((w) => {
-      if (!w || w.activo === false || w.empresa === 'RETIRADOS') return;
+      if (
+        !w ||
+        w.activo === false ||
+        w.empresa === 'RETIRADOS' ||
+        retiredLookup.isPersonRetired(w.nombre, w.cedula)
+      ) {
+        return;
+      }
       activeWorkers += 1;
       (['hep', 'tet', 'tif', 'fa'] as const).forEach((k) => {
         const arr: string[] = Array.isArray(w[k]) ? w[k] : [];
@@ -208,7 +234,7 @@ export function SsoDashboard({
       upcoming30,
       overdue,
     };
-  }, [immunizationWorkers]);
+  }, [immunizationWorkers, retiredLookup]);
 
   const workersSummary = useMemo(() => {
     let withArea = 0;

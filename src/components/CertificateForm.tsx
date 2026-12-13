@@ -1271,8 +1271,11 @@ export function CertificateForm({
         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
           <button
             type="button"
+            data-collapsible-tab="true"
             onClick={() => toggleSection('trabajador')}
-            className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer"
+            className={`collapsible-tab-trigger w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer ${
+              !openSections.trabajador ? 'collapsible-tab-collapsed rounded-2xl' : ''
+            }`}
           >
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-navy-900 dark:text-white">
@@ -1534,8 +1537,11 @@ export function CertificateForm({
         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
           <button
             type="button"
+            data-collapsible-tab="true"
             onClick={() => toggleSection('signos')}
-            className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer"
+            className={`collapsible-tab-trigger w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer ${
+              !openSections.signos ? 'collapsible-tab-collapsed rounded-2xl' : ''
+            }`}
           >
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-navy-900 dark:text-white">
@@ -1668,8 +1674,11 @@ export function CertificateForm({
         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
           <button
             type="button"
+            data-collapsible-tab="true"
             onClick={() => toggleSection('evaluaciones')}
-            className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer"
+            className={`collapsible-tab-trigger w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer ${
+              !openSections.evaluaciones ? 'collapsible-tab-collapsed rounded-2xl' : ''
+            }`}
           >
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-navy-900 dark:text-white">
@@ -1896,8 +1905,11 @@ export function CertificateForm({
         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
           <button
             type="button"
+            data-collapsible-tab="true"
             onClick={() => toggleSection('aptitud')}
-            className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer"
+            className={`collapsible-tab-trigger w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition cursor-pointer ${
+              !openSections.aptitud ? 'collapsible-tab-collapsed rounded-2xl' : ''
+            }`}
           >
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-navy-900 dark:text-white">
@@ -2428,8 +2440,11 @@ export function CertificateForm({
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <button
             type="button"
+            data-collapsible-tab="true"
             onClick={() => setShowAnalyticsTab((prev) => !prev)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer"
+            className={`collapsible-tab-trigger w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer ${
+              !showAnalyticsTab ? 'collapsible-tab-collapsed rounded-2xl' : ''
+            }`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
