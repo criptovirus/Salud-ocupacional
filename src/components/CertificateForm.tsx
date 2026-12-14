@@ -785,7 +785,6 @@ export function CertificateForm({
   const [vSpo2, setVSpo2] = useState(initialCert?.vitals?.spo2 || '98');
   const [vGlu, setVGlu] = useState(initialCert?.vitals?.glu || '');
   const [vWeight, setVWeight] = useState(initialCert?.vitals?.weight || '');
-  const [vHeight, setVHeight] = useState(initialCert?.vitals?.height || '');
 
   // Protocol items & checks
   const [activeProtocolItems, setActiveProtocolItems] = useState<ProtocolTemplates>(() => {
@@ -960,15 +959,11 @@ export function CertificateForm({
       if (prefillWorker.workerMedications) {
         setWorkerMedications(prefillWorker.workerMedications);
       }
+      if (prefillWorker.peso !== undefined && prefillWorker.peso !== '') {
+        setVWeight((prev) => prev || String(prefillWorker.peso));
+      }
     }
   }, [prefillWorker, initialCert]);
-
-  const imcValue = (() => {
-    const w = parseFloat(vWeight);
-    const h = parseFloat(vHeight) / 100;
-    if (w > 0 && h > 0) return (w / (h * h)).toFixed(1);
-    return '';
-  })();
 
   const toggleRisk = (rk: RiskType) => {
     setRisks((prev) =>
@@ -1163,8 +1158,8 @@ export function CertificateForm({
         spo2: vSpo2,
         glu: vGlu.trim(),
         weight: vWeight.trim(),
-        height: vHeight.trim(),
-        imc: imcValue,
+        height: '',
+        imc: '',
       },
       vestibular:
         includeVestibular && risks.includes('alturas')
@@ -1549,13 +1544,10 @@ export function CertificateForm({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 PA {vSys}/{vDia} · FC {vHr} lpm · SpO₂ {vSpo2}%
-                {imcValue ? ` · IMC ${imcValue} kg/m²` : ''}
+                {vWeight.trim() ? ` · Peso ${vWeight.trim()} kg` : ''}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="hidden sm:inline text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {imcValue ? `IMC: ${imcValue} kg/m²` : 'IMC: Opcional'}
-              </span>
               {openSections.signos ? (
                 <ChevronUp className="w-4 h-4 text-slate-500" />
               ) : (
@@ -1567,10 +1559,10 @@ export function CertificateForm({
           {openSections.signos && (
             <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Glucemia, Peso y Talla son opcionales (solo aparecen en el PDF si ingresas un valor).
+                Glucemia y Peso son opcionales (solo aparecen en el PDF si ingresas un valor).
               </p>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
               PA Sistólica *
@@ -1650,18 +1642,6 @@ export function CertificateForm({
               value={vWeight}
               onChange={(e) => setVWeight(e.target.value)}
               placeholder="Ej. 72"
-              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              Talla cm (Opc.)
-            </label>
-            <input
-              type="number"
-              value={vHeight}
-              onChange={(e) => setVHeight(e.target.value)}
-              placeholder="Ej. 172"
               className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-bold tabular-nums"
             />
           </div>

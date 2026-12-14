@@ -10,12 +10,16 @@ import {
 } from 'react';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BriefcaseMedical,
   Building2,
   Check,
   ClipboardList,
   Cloud,
   FilePlus2,
+  GripVertical,
   HeartPulse,
   KeyRound,
   LayoutDashboard,
@@ -41,6 +45,7 @@ import {
   normalizeCedulaInput,
   PRIMARY_OWNER_EMAIL,
   ROLE_LABELS,
+  type AnthropometrySource,
   type AppTab,
   type BotiquinCatalogItem,
   type BotiquinInspection,
@@ -81,6 +86,7 @@ import {
   buildPendSectionsCloudOp,
   buildPriorityGroupsCloudBatchOps,
   buildTeamUsersCloudOp,
+  calculateBMIValue,
   CLEANUP_NON_DIR_CLOUD_DOC_ID,
   COMPANIES_STORAGE_KEY,
   flattenCompanyAreas,
@@ -100,16 +106,20 @@ import {
   loadInitialTeamUsers,
   loadInitialVaccineScheme,
   MORB_STORAGE_KEY,
+  normalizeAnthropometryHistory,
   normalizeBotiquinCatalogList,
   normalizeBotiquinInspection,
   normalizeCompanyAreasList,
   normalizeCompanyName,
+  normalizeHeightToCm,
   normalizeMd19Record,
   normalizePendQuickNote,
   normalizePendSection,
   normalizePriorityWorker,
   normalizeTeamMembersList,
   normalizeVaccineWorker,
+  normalizeWaistToCm,
+  parseMetricNumber,
   parseAreasFromCloudDocs,
   parseBotiquinesFromCloudDocs,
   parseImmunizationsFromCloudDocs,
@@ -138,6 +148,7 @@ import {
   saveVaccineSchemeToLocal,
   syncBotiquinesIntoPendSections,
   TEAM_USERS_STORAGE_KEY,
+  upsertAnthropometryHistory,
   type MorbidityCloudDoc,
 } from './utils/clinicalCloudSync';
 import {
@@ -247,8 +258,48 @@ const STORAGE_KEYS = {
   THEME: 'pecs_theme_mode_v1',
   FONT_SIZE: 'pecs_base_font_size_v1',
   NAV_LABELS: 'pecs_nav_labels_v1',
+  NAV_ORDER: 'pecs_nav_order_v1',
   SIDEBAR_HIDDEN: 'pecs_sidebar_hidden_v1',
 };
+
+const DEFAULT_NAV_ORDER: AppTab[] = [
+  'dashboard',
+  'certificate-form',
+  'morbidity',
+  'immunizations',
+  'priority-groups',
+  'pending-tasks',
+  'botiquines',
+  'workers',
+  'clinical-history',
+  'operational-areas',
+  'users',
+];
+
+function normalizeNavOrder(raw: unknown): AppTab[] {
+  const validSet = new Set<AppTab>(DEFAULT_NAV_ORDER);
+  const seen = new Set<AppTab>();
+  const result: AppTab[] = [];
+  if (Array.isArray(raw)) {
+    raw.forEach((item) => {
+      if (
+        typeof item === 'string' &&
+        validSet.has(item as AppTab) &&
+        !seen.has(item as AppTab)
+      ) {
+        seen.add(item as AppTab);
+        result.push(item as AppTab);
+      }
+    });
+  }
+  DEFAULT_NAV_ORDER.forEach((tab) => {
+    if (!seen.has(tab)) {
+      seen.add(tab);
+      result.push(tab);
+    }
+  });
+  return result;
+}
 
 const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   dashboard: 'Dashboard SSO',
@@ -689,6 +740,12 @@ export default function App() {
   const [isEditingNavLabels, setIsEditingNavLabels] = useState(false);
   const [draftNavLabels, setDraftNavLabels] =
     useState<Record<AppTab, string>>(navLabels);
+  const [navOrder, setNavOrder] = useState<AppTab[]>(() =>
+    normalizeNavOrder(safeReadJson<unknown>(STORAGE_KEYS.NAV_ORDER, DEFAULT_NAV_ORDER))
+  );
+  const [isReorderingNav, setIsReorderingNav] = useState(false);
+  const [draggedNavTab, setDraggedNavTab] = useState<AppTab | null>(null);
+  const [dragOverNavTab, setDragOverNavTab] = useState<AppTab | null>(null);
   const [editingCert, setEditingCert] = useState<CertificateRecord | null>(null);
   const [prefillWorker, setPrefillWorker] = useState<WorkerProfile | null>(null);
   const [selectedHistoryWorkerId, setSelectedHistoryWorkerId] = useState<string | null>(
@@ -726,6 +783,10 @@ export default function App() {
   useEffect(() => {
     safeWriteJson(STORAGE_KEYS.NAV_LABELS, navLabels);
   }, [navLabels]);
+
+  useEffect(() => {
+    safeWriteJson(STORAGE_KEYS.NAV_ORDER, navOrder);
+  }, [navOrder]);
 
   useEffect(() => {
     try {
@@ -825,6 +886,9 @@ export default function App() {
         } else if (ev.key === STORAGE_KEYS.RECORDS) {
           const parsed = JSON.parse(ev.newValue);
           if (Array.isArray(parsed)) setRecords(parsed);
+        } else if (ev.key === STORAGE_KEYS.NAV_ORDER) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setNavOrder(normalizeNavOrder(parsed));
         }
       } catch {
         // ignore parse errors
@@ -1788,7 +1852,13 @@ export default function App() {
   const mergeWorkerEntry = (
     existing: WorkerProfile | undefined,
     incoming: WorkerProfile,
-    origin: 'directory' | 'immunizations' | 'priority' | 'morbidity' | 'certificate' = 'directory'
+    origin: 'directory' | 'immunizations' | 'priority' | 'morbidity' | 'certificate' = 'directory',
+    anthropometryMeta?: {
+      source?: AnthropometrySource;
+      sourceId?: string;
+      fecha?: string;
+      replaceHistoryOnly?: boolean;
+    }
   ): WorkerProfile => {
     const cleanId = normalizeCedulaInput(incoming.workerId);
     const cleanName = incoming.workerName.trim();
@@ -1802,6 +1872,69 @@ export default function App() {
       normalizeCompanyName(incoming.company) ||
       normalizeCompanyName(existing?.company) ||
       'PECSAMBIENTE';
+
+    const incPeso = parseMetricNumber(incoming.peso);
+    const incTalla = normalizeHeightToCm(incoming.talla);
+    const incCintura = normalizeWaistToCm(incoming.cintura);
+    const exPeso = parseMetricNumber(existing?.peso);
+    const exTalla = normalizeHeightToCm(existing?.talla);
+    const exCintura = normalizeWaistToCm(existing?.cintura);
+
+    const nextPeso = isDir && incoming.peso !== undefined
+      ? incPeso
+      : incPeso ?? exPeso;
+    const nextTalla = isDir && incoming.talla !== undefined
+      ? incTalla
+      : incTalla ?? exTalla;
+    const nextCintura = isDir && incoming.cintura !== undefined
+      ? incCintura
+      : incCintura ?? exCintura;
+
+    const baseHistory = normalizeAnthropometryHistory(
+      isDir && incoming.anthropometryHistory !== undefined
+        ? incoming.anthropometryHistory
+        : existing?.anthropometryHistory
+    );
+
+    const hasIncomingAnthroValues =
+      incPeso !== null || incTalla !== null || incCintura !== null;
+    const anthroChanged =
+      nextPeso !== exPeso || nextTalla !== exTalla || nextCintura !== exCintura;
+    const defaultSource: AnthropometrySource =
+      origin === 'morbidity'
+        ? 'atenciones'
+        : origin === 'priority'
+          ? 'grupos-prioritarios'
+          : origin === 'certificate'
+            ? 'certificados'
+            : 'historia-clinica';
+
+    let nextHistory = baseHistory;
+    if (anthropometryMeta?.replaceHistoryOnly) {
+      nextHistory = baseHistory;
+    } else if (
+      hasIncomingAnthroValues &&
+      (Boolean(anthropometryMeta) || anthroChanged)
+    ) {
+      nextHistory = upsertAnthropometryHistory(baseHistory, {
+        source: anthropometryMeta?.source || defaultSource,
+        sourceId: anthropometryMeta?.sourceId,
+        fecha: anthropometryMeta?.fecha,
+        peso: nextPeso,
+        talla: nextTalla,
+        cintura: nextCintura,
+      });
+    } else if (anthropometryMeta?.sourceId && !hasIncomingAnthroValues) {
+      // Si en esa atención/evolución puntual limpiaron los datos antropométricos, limpia solo ese sourceId
+      nextHistory = upsertAnthropometryHistory(baseHistory, {
+        source: anthropometryMeta.source || defaultSource,
+        sourceId: anthropometryMeta.sourceId,
+        fecha: anthropometryMeta.fecha,
+        peso: null,
+        talla: null,
+        cintura: null,
+      });
+    }
 
     return {
       workerId: cleanId,
@@ -1832,6 +1965,10 @@ export default function App() {
       phone: isDir
         ? (incoming.phone ?? existing?.phone ?? '')
         : (incoming.phone || existing?.phone || ''),
+      ...(nextPeso !== null ? { peso: nextPeso } : {}),
+      ...(nextTalla !== null ? { talla: nextTalla } : {}),
+      ...(nextCintura !== null ? { cintura: nextCintura } : {}),
+      ...(nextHistory.length > 0 ? { anthropometryHistory: nextHistory } : {}),
       ...(nextEstado ? { estado: nextEstado } : {}),
       ...(nextFechaRetiro ? { fechaRetiro: nextFechaRetiro } : {}),
       ...(isDir && incoming.fechaInicio !== undefined
@@ -1964,7 +2101,13 @@ export default function App() {
       worker: WorkerProfile,
       silent = true,
       origin: 'directory' | 'immunizations' | 'priority' | 'morbidity' | 'certificate' = 'directory',
-      previousWorkerId: string | null = null
+      previousWorkerId: string | null = null,
+      anthropometryMeta?: {
+        source?: AnthropometrySource;
+        sourceId?: string;
+        fecha?: string;
+        replaceHistoryOnly?: boolean;
+      }
     ) => {
       const incomingId = normalizeCedulaInput(worker.workerId);
       const prevIdClean = previousWorkerId ? normalizeCedulaInput(previousWorkerId) : '';
@@ -1994,7 +2137,8 @@ export default function App() {
           workerId: cleanId,
           workerName: cleanName,
         },
-        origin
+        origin,
+        anthropometryMeta
       );
 
       const isCedulaMigrated = Boolean(prevIdClean && prevIdClean !== cleanId);
@@ -2158,6 +2302,28 @@ export default function App() {
           const nextSangre = entry.bloodType || pw.sangre;
           const nextFechaInicio = entry.fechaInicio || pw.fechaInicio;
 
+          const entryPeso = parseMetricNumber(entry.peso);
+          const entryTalla = normalizeHeightToCm(entry.talla);
+          const entryCintura = normalizeWaistToCm(entry.cintura);
+          const pwPeso = parseMetricNumber(pw.peso);
+          const pwTalla = normalizeHeightToCm(pw.talla);
+          const pwCintura = normalizeWaistToCm(pw.cintura);
+
+          const nextPeso: number | '' =
+            origin === 'directory' && anthropometryMeta?.source === 'historia-clinica'
+              ? (entryPeso ?? '')
+              : (entryPeso ?? pwPeso ?? '');
+          const nextTalla: number | '' =
+            origin === 'directory' && anthropometryMeta?.source === 'historia-clinica'
+              ? (entryTalla ?? '')
+              : (entryTalla ?? pwTalla ?? '');
+          const nextCintura: number | '' =
+            origin === 'directory' && anthropometryMeta?.source === 'historia-clinica'
+              ? (entryCintura ?? '')
+              : (entryCintura ?? pwCintura ?? '');
+          const nextImc =
+            calculateBMIValue(nextPeso, nextTalla).label || pw.imc || '';
+
           if (
             pw.estado !== targetEstado ||
             (pw.fechaRetiro || '') !== targetRetiro ||
@@ -2168,7 +2334,11 @@ export default function App() {
             (pw.fechaNac || '') !== (nextFechaNac || '') ||
             pw.edad !== nextEdad ||
             (pw.sangre || '') !== (nextSangre || '') ||
-            (pw.fechaInicio || '') !== (nextFechaInicio || '')
+            (pw.fechaInicio || '') !== (nextFechaInicio || '') ||
+            (pwPeso ?? '') !== nextPeso ||
+            (pwTalla ?? '') !== nextTalla ||
+            (pwCintura ?? '') !== nextCintura ||
+            (pw.imc || '') !== nextImc
           ) {
             pgChanged = true;
             return {
@@ -2183,6 +2353,10 @@ export default function App() {
               edad: nextEdad,
               sangre: nextSangre,
               fechaInicio: nextFechaInicio,
+              peso: nextPeso,
+              talla: nextTalla,
+              cintura: nextCintura,
+              imc: nextImc,
             };
           }
           return pw;
@@ -2646,6 +2820,9 @@ export default function App() {
       return [cert, ...prev];
     });
 
+    const certPeso = parseMetricNumber(cert.vitals?.weight);
+    const certTalla = normalizeHeightToCm(cert.vitals?.height);
+    const certCintura = normalizeWaistToCm(cert.vitals?.waist);
     await handleUpsertWorker(
       {
         workerName: cert.workerName,
@@ -2653,10 +2830,21 @@ export default function App() {
         workerAge: cert.workerAge,
         workerRole: cert.workerRole,
         workerMedications: cert.workerMedications,
+        ...(certPeso !== null ? { peso: certPeso } : {}),
+        ...(certTalla !== null ? { talla: certTalla } : {}),
+        ...(certCintura !== null ? { cintura: certCintura } : {}),
         updatedAt: new Date().toISOString(),
       },
       true,
-      'certificate'
+      'certificate',
+      null,
+      certPeso !== null || certTalla !== null || certCintura !== null
+        ? {
+            source: 'certificados',
+            sourceId: cert.id,
+            fecha: cert.issueDate,
+          }
+        : undefined
     );
 
     const fb = await import('./services/firebase');
@@ -2820,7 +3008,7 @@ export default function App() {
     return clinical.overdueCount + clinical.upcomingCount + manualUrgent;
   }, [priorityWorkers, immunizationWorkers, pendSections, workers]);
 
-  const navItems: Array<{
+  const baseNavItems: Array<{
     id: AppTab;
     label: string;
     icon: typeof LayoutDashboard;
@@ -2896,6 +3084,51 @@ export default function App() {
     },
   ];
 
+  const navItemById = new Map(baseNavItems.map((item) => [item.id, item]));
+  const navItems = navOrder
+    .map((tabId) => navItemById.get(tabId))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const visibleNavItems = navItems.filter((item) => item.visible);
+
+  const moveNavItem = (tabId: AppTab, direction: -1 | 1) => {
+    setNavOrder((prev) => {
+      const normalized = normalizeNavOrder(prev);
+      const visibleIds = normalized.filter((id) => navItemById.get(id)?.visible);
+      const visIdx = visibleIds.indexOf(tabId);
+      const targetVisIdx = visIdx + direction;
+      if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleIds.length) {
+        return normalized;
+      }
+      const targetTabId = visibleIds[targetVisIdx];
+      const fromIdx = normalized.indexOf(tabId);
+      const toIdx = normalized.indexOf(targetTabId);
+      if (fromIdx < 0 || toIdx < 0) return normalized;
+      const next = [...normalized];
+      next[fromIdx] = targetTabId;
+      next[toIdx] = tabId;
+      return next;
+    });
+  };
+
+  const reorderNavItems = (sourceId: AppTab, targetId: AppTab) => {
+    if (sourceId === targetId) return;
+    setNavOrder((prev) => {
+      const normalized = normalizeNavOrder(prev);
+      const fromIdx = normalized.indexOf(sourceId);
+      const toIdx = normalized.indexOf(targetId);
+      if (fromIdx < 0 || toIdx < 0) return normalized;
+      const next = [...normalized];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleResetNavOrder = () => {
+    setNavOrder([...DEFAULT_NAV_ORDER]);
+    notify('Orden original del menú restaurado.', 'info');
+  };
+
   const activeTabLabel =
     navItems.find((item) => item.id === activeTab)?.label || navLabels.dashboard;
 
@@ -2961,67 +3194,117 @@ export default function App() {
           aria-label="Módulos del Sistema Documental SSO"
           className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto sidebar-scroll"
         >
-          <div className="flex items-center justify-between px-2 pb-1">
+          <div className="flex items-center justify-between gap-1 px-2 pb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Módulos
             </span>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isEditingNavLabels) setIsEditingNavLabels(false);
-                  else handleStartEditNavLabels();
-                }}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 transition cursor-pointer"
-                title={
-                  isEditingNavLabels
-                    ? 'Cancelar edición de etiquetas'
-                    : 'Editar etiquetas del menú'
-                }
-              >
-                {isEditingNavLabels ? (
-                  <>
-                    <X className="w-3 h-3" />
-                    <span>Cancelar</span>
-                  </>
-                ) : (
-                  <>
-                    <Pencil className="w-3 h-3" />
-                    <span>Editar etiquetas</span>
-                  </>
-                )}
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {!isEditingNavLabels && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsReorderingNav((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold transition cursor-pointer ${
+                      isReorderingNav
+                        ? 'text-emerald-300 hover:text-emerald-200'
+                        : 'text-sky-300 hover:text-sky-200'
+                    }`}
+                    title={
+                      isReorderingNav
+                        ? 'Finalizar reordenamiento'
+                        : 'Cambiar el orden de los apartados del menú'
+                    }
+                  >
+                    {isReorderingNav ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Listo</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowUpDown className="w-3 h-3" />
+                        <span>Ordenar</span>
+                      </>
+                    )}
+                  </button>
+                  {isReorderingNav && (
+                    <button
+                      type="button"
+                      onClick={handleResetNavOrder}
+                      className="p-1 rounded bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer"
+                      title="Restaurar orden original"
+                      aria-label="Restaurar orden original del menú"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  )}
+                </>
+              )}
+              {isAdmin && !isReorderingNav && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingNavLabels) setIsEditingNavLabels(false);
+                    else {
+                      setIsReorderingNav(false);
+                      handleStartEditNavLabels();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 transition cursor-pointer"
+                  title={
+                    isEditingNavLabels
+                      ? 'Cancelar edición de etiquetas'
+                      : 'Editar etiquetas del menú'
+                  }
+                >
+                  {isEditingNavLabels ? (
+                    <>
+                      <X className="w-3 h-3" />
+                      <span>Cancelar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pencil className="w-3 h-3" />
+                      <span>Etiquetas</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
+
+          {isReorderingNav && !isEditingNavLabels && (
+            <p className="px-2 pb-1 text-[10px] text-slate-400">
+              Arrastra o usa ↑ ↓ para cambiar el orden
+            </p>
+          )}
 
           {isEditingNavLabels && isAdmin ? (
             <div className="space-y-2 pt-1">
-              {navItems
-                .filter((item) => item.visible)
-                .map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/15"
-                    >
-                      <Icon className="w-4 h-4 text-emerald-300 shrink-0" />
-                      <input
-                        type="text"
-                        value={draftNavLabels[item.id]}
-                        onChange={(e) =>
-                          setDraftNavLabels((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        maxLength={32}
-                        aria-label={`Etiqueta para ${DEFAULT_NAV_LABELS[item.id]}`}
-                        className="w-full bg-transparent text-xs font-semibold text-white placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  );
-                })}
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/15"
+                  >
+                    <Icon className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <input
+                      type="text"
+                      value={draftNavLabels[item.id]}
+                      onChange={(e) =>
+                        setDraftNavLabels((prev) => ({
+                          ...prev,
+                          [item.id]: e.target.value,
+                        }))
+                      }
+                      maxLength={32}
+                      aria-label={`Etiqueta para ${DEFAULT_NAV_LABELS[item.id]}`}
+                      className="w-full bg-transparent text-xs font-semibold text-white placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
               <div className="flex items-center gap-1.5 pt-2">
                 <button
                   type="button"
@@ -3043,14 +3326,58 @@ export default function App() {
               </div>
             </div>
           ) : (
-            navItems
-              .filter((item) => item.visible)
-              .map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
+            visibleNavItems.map((item, idx) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              const isDragging = draggedNavTab === item.id;
+              const isDragOver =
+                dragOverNavTab === item.id && draggedNavTab !== item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggedNavTab(item.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', item.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverNavTab !== item.id) {
+                      setDragOverNavTab(item.id);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverNavTab === item.id) {
+                      setDragOverNavTab(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const sourceId =
+                      draggedNavTab ||
+                      (e.dataTransfer.getData('text/plain') as AppTab);
+                    if (sourceId) {
+                      reorderNavItems(sourceId, item.id);
+                    }
+                    setDraggedNavTab(null);
+                    setDragOverNavTab(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedNavTab(null);
+                    setDragOverNavTab(null);
+                  }}
+                  className={`group flex items-center gap-1 rounded-xl transition ${
+                    isDragging ? 'opacity-45 scale-[0.98]' : ''
+                  } ${
+                    isDragOver
+                      ? 'ring-2 ring-emerald-400 bg-white/15'
+                      : ''
+                  }`}
+                >
                   <button
-                    key={item.id}
                     type="button"
                     onClick={() => {
                       if (item.id === 'certificate-form') {
@@ -3059,26 +3386,66 @@ export default function App() {
                         setActiveTab(item.id);
                       }
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+                    title="Clic para abrir · Arrastra para cambiar de orden"
+                    className={`flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-white text-navy-950 font-bold'
                         : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
+                    <GripVertical
+                      className={`w-3.5 h-3.5 shrink-0 cursor-grab transition ${
+                        isReorderingNav
+                          ? active
+                            ? 'text-slate-500 opacity-100'
+                            : 'text-slate-400 opacity-100'
+                          : active
+                            ? 'text-slate-400 opacity-40 group-hover:opacity-100'
+                            : 'text-slate-500 opacity-0 group-hover:opacity-100'
+                      }`}
+                    />
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
                         active ? 'text-emerald-600' : 'text-slate-400'
                       }`}
                     />
                     <span className="truncate flex-1 text-left">{item.label}</span>
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
-                        {item.badge}
-                      </span>
-                    )}
+                    {!isReorderingNav &&
+                      item.badge !== undefined &&
+                      item.badge > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                          {item.badge}
+                        </span>
+                      )}
                   </button>
-                );
-              })
+
+                  {isReorderingNav && (
+                    <div className="flex items-center gap-0.5 pr-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveNavItem(item.id, -1)}
+                        disabled={idx === 0}
+                        className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed transition"
+                        title="Subir apartado"
+                        aria-label={`Subir ${item.label}`}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveNavItem(item.id, 1)}
+                        disabled={idx === visibleNavItems.length - 1}
+                        className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed transition"
+                        title="Bajar apartado"
+                        aria-label={`Bajar ${item.label}`}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </nav>
 
@@ -3259,14 +3626,47 @@ export default function App() {
         {/* Mobile Drawer Navigation */}
         {mobileMenuOpen && (
           <div className="lg:hidden bg-navy-950 text-white px-4 py-3 border-b border-white/10 space-y-1 max-h-[75vh] overflow-y-auto sidebar-scroll">
-            {navItems
-              .filter((item) => item.visible)
-              .map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
+            <div className="flex items-center justify-between px-1 pb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Módulos
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsReorderingNav((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 hover:text-sky-200 cursor-pointer"
+                >
+                  {isReorderingNav ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Listo</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowUpDown className="w-3.5 h-3.5" />
+                      <span>Ordenar</span>
+                    </>
+                  )}
+                </button>
+                {isReorderingNav && (
                   <button
-                    key={item.id}
+                    type="button"
+                    onClick={handleResetNavOrder}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restaurar</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {visibleNavItems.map((item, idx) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <div key={item.id} className="flex items-center gap-1.5">
+                  <button
                     type="button"
                     onClick={() => {
                       if (item.id === 'certificate-form') {
@@ -3276,17 +3676,40 @@ export default function App() {
                         setMobileMenuOpen(false);
                       }
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    className={`flex-1 flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                       active
                         ? 'bg-white text-navy-950 font-bold'
                         : 'text-slate-200 hover:bg-white/10'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate text-left flex-1">{item.label}</span>
                   </button>
-                );
-              })}
+                  {isReorderingNav && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveNavItem(item.id, -1)}
+                        disabled={idx === 0}
+                        className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 disabled:opacity-30 cursor-pointer"
+                        aria-label={`Subir ${item.label}`}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveNavItem(item.id, 1)}
+                        disabled={idx === visibleNavItems.length - 1}
+                        className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 disabled:opacity-30 cursor-pointer"
+                        aria-label={`Bajar ${item.label}`}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             <div className="pt-2 mt-2 border-t border-white/10 flex items-center justify-between text-xs">
               <span>{currentUser.fullName}</span>
               <button
@@ -3364,7 +3787,21 @@ export default function App() {
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveRecords={handleSaveMorbidityRecords}
-                onSyncWorkerProfile={(w) => handleUpsertWorker(w, true, 'morbidity')}
+                onSyncWorkerProfile={(w, meta) =>
+                  handleUpsertWorker(
+                    w,
+                    true,
+                    'morbidity',
+                    null,
+                    meta
+                      ? {
+                          source: 'atenciones',
+                          sourceId: meta.sourceId,
+                          fecha: meta.fecha,
+                        }
+                      : undefined
+                  )
+                }
                 onSyncVaccineFromMorbidity={handleSyncVaccineFromMorbidity}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
@@ -3419,7 +3856,7 @@ export default function App() {
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveData={handleSavePriorityData}
-                onSyncWorkerProfile={(w) => {
+                onSyncWorkerProfile={(w, meta) => {
                   const areaMatch = findWorkAreaByLabel(
                     w.workArea,
                     operationalAreasRef.current
@@ -3431,7 +3868,15 @@ export default function App() {
                       areaIdx: areaMatch.idx ?? w.areaIdx ?? null,
                     },
                     true,
-                    'priority'
+                    'priority',
+                    null,
+                    meta
+                      ? {
+                          source: 'grupos-prioritarios',
+                          sourceId: meta.sourceId,
+                          fecha: meta.fecha,
+                        }
+                      : undefined
                   );
                 }}
                 onBatchSyncWorkers={(entries) =>
@@ -3561,6 +4006,15 @@ export default function App() {
                 selectedWorkerId={selectedHistoryWorkerId}
                 canEdit={canEdit}
                 onSelectWorkerId={(id) => setSelectedHistoryWorkerId(id)}
+                onUpdateWorker={(updated, meta) =>
+                  handleUpsertWorker(
+                    updated,
+                    false,
+                    'directory',
+                    updated.workerId,
+                    meta || { source: 'historia-clinica' }
+                  )
+                }
                 onEvaluateWorker={(w) => openNewCertificate(w)}
                 onDownloadPdf={(w, data) => {
                   void import('./utils/pdfGenerators').then(

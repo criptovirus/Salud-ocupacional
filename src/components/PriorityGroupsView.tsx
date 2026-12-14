@@ -42,10 +42,14 @@ import {
 } from '../types/sso';
 import {
   calculateBMIValue,
+  calculateWaistToHeightRisk,
   DEFAULT_PRIORITY_DIAGNOSES,
   DEFAULT_PRIORITY_GROUPS,
+  normalizeHeightToCm,
   normalizePriorityWorker,
+  normalizeWaistToCm,
   parseEvolutionDiagnoses,
+  parseMetricNumber,
 } from '../utils/clinicalCloudSync';
 
 Chart.register(...registerables);
@@ -65,7 +69,10 @@ interface PriorityGroupsViewProps {
     nextGroupsCatalog?: string[],
     nextDiagnosisCatalog?: string[]
   ) => Promise<void> | void;
-  onSyncWorkerProfile?: (worker: WorkerProfile) => Promise<void>;
+  onSyncWorkerProfile?: (
+    worker: WorkerProfile,
+    meta?: { sourceId?: string; fecha?: string }
+  ) => Promise<void>;
   onBatchSyncWorkers?: (workers: WorkerProfile[]) => Promise<void>;
   onRequestConfirm: (
     title: string,
@@ -177,6 +184,7 @@ interface WorkerFormState {
   fechaInicio: string;
   peso: string;
   talla: string;
+  cintura: string;
   imc: string;
   pa: string;
   sangre: string;
@@ -203,6 +211,7 @@ function createEmptyWorkerForm(): WorkerFormState {
     fechaInicio: '',
     peso: '',
     talla: '',
+    cintura: '',
     imc: '',
     pa: '',
     sangre: '',
@@ -225,6 +234,8 @@ interface EvolutionFormState {
   fr: string;
   sato2: string;
   peso: string;
+  talla: string;
+  cintura: string;
   diasIncapacidad: string;
   motivo: string;
   evolucion: string;
@@ -280,6 +291,8 @@ export function PriorityGroupsView({
     fr: '',
     sato2: '',
     peso: '',
+    talla: '',
+    cintura: '',
     diasIncapacidad: '0',
     motivo: '',
     evolucion: '',
@@ -653,24 +666,36 @@ export function PriorityGroupsView({
   }, []);
 
   // Sincroniza un trabajador prioritario al directorio compartido (`trabajadores_pecs`)
-  const syncSingleToSharedDirectory = async (w: PriorityWorkerRecord) => {
+  const syncSingleToSharedDirectory = async (
+    w: PriorityWorkerRecord,
+    anthropometryMeta?: { sourceId?: string; fecha?: string }
+  ) => {
     if (!onSyncWorkerProfile || !w.nombre || !w.cedula) return;
     const areaMatch = findWorkAreaByLabel(w.area, operationalAreas);
-    await onSyncWorkerProfile({
-      workerId: w.cedula.trim(),
-      workerName: w.nombre.trim().toUpperCase(),
-      birthDate: normalizeBirthDateToISO(w.fechaNac),
-      workerAge: w.edad !== '' ? String(w.edad) : '',
-      bloodType: w.sangre || '',
-      workerRole: w.cargo || '',
-      workArea: areaMatch.label || w.area || '',
-      areaIdx: areaMatch.idx,
-      workerMedications: w.medicacion || '',
-      estado: w.estado,
-      fechaRetiro: w.fechaRetiro || '',
-      fechaInicio: w.fechaInicio || '',
-      updatedAt: new Date().toISOString(),
-    });
+    const pNum = parseMetricNumber(w.peso);
+    const tCm = normalizeHeightToCm(w.talla);
+    const cCm = normalizeWaistToCm(w.cintura);
+    await onSyncWorkerProfile(
+      {
+        workerId: w.cedula.trim(),
+        workerName: w.nombre.trim().toUpperCase(),
+        birthDate: normalizeBirthDateToISO(w.fechaNac),
+        workerAge: w.edad !== '' ? String(w.edad) : '',
+        bloodType: w.sangre || '',
+        workerRole: w.cargo || '',
+        workArea: areaMatch.label || w.area || '',
+        areaIdx: areaMatch.idx,
+        workerMedications: w.medicacion || '',
+        estado: w.estado,
+        fechaRetiro: w.fechaRetiro || '',
+        fechaInicio: w.fechaInicio || '',
+        ...(pNum !== null ? { peso: pNum } : {}),
+        ...(tCm !== null ? { talla: tCm } : {}),
+        ...(cCm !== null ? { cintura: cCm } : {}),
+        updatedAt: new Date().toISOString(),
+      },
+      anthropometryMeta
+    );
   };
 
   // Jalar cambios del directorio compartido hacia trabajadores existentes
@@ -698,6 +723,9 @@ export function PriorityGroupsView({
       const computedAge =
         calculateAgeFromBirthDate(match.birthDate) || match.workerAge || '';
       const nextEstado = match.estado || pw.estado;
+      const nextPeso: number | '' = parseMetricNumber(match.peso) ?? parseMetricNumber(pw.peso) ?? '';
+      const nextTalla: number | '' = normalizeHeightToCm(match.talla) ?? normalizeHeightToCm(pw.talla) ?? '';
+      const nextCintura: number | '' = normalizeWaistToCm(match.cintura) ?? normalizeWaistToCm(pw.cintura) ?? '';
 
       updatedCount += 1;
       return {
@@ -710,6 +738,10 @@ export function PriorityGroupsView({
         area: areaLabel || pw.area,
         sangre: match.bloodType || pw.sangre,
         medicacion: match.workerMedications || pw.medicacion,
+        peso: nextPeso,
+        talla: nextTalla,
+        ...(nextCintura !== '' ? { cintura: nextCintura } : {}),
+        imc: calculateBMIValue(nextPeso, nextTalla).label || pw.imc,
         estado: nextEstado,
         fechaRetiro: nextEstado === 'Retirado' ? match.fechaRetiro || pw.fechaRetiro : '',
       };
@@ -728,6 +760,9 @@ export function PriorityGroupsView({
     const normBirth = normalizeBirthDateToISO(sw.birthDate);
     const calcAge = calculateAgeFromBirthDate(normBirth) || sw.workerAge || '';
     const areaLabel = getWorkAreaLabel(sw);
+    const pNum = parseMetricNumber(sw.peso);
+    const tCm = normalizeHeightToCm(sw.talla);
+    const cCm = normalizeWaistToCm(sw.cintura);
     setWorkerForm((prev) => ({
       ...prev,
       nombre: sw.workerName.trim().toUpperCase(),
@@ -739,6 +774,9 @@ export function PriorityGroupsView({
       fechaInicio: sw.fechaInicio || prev.fechaInicio,
       sangre: sw.bloodType || prev.sangre,
       medicacion: sw.workerMedications || prev.medicacion,
+      peso: pNum !== null ? String(pNum) : prev.peso,
+      talla: tCm !== null ? String(tCm) : prev.talla,
+      cintura: cCm !== null ? String(cCm) : prev.cintura,
       estado: sw.estado || prev.estado,
       fechaRetiro: sw.estado === 'Retirado' ? sw.fechaRetiro || prev.fechaRetiro : '',
     }));
@@ -755,6 +793,9 @@ export function PriorityGroupsView({
     if (prefillShared) {
       const normBirth = normalizeBirthDateToISO(prefillShared.birthDate);
       const calcAge = calculateAgeFromBirthDate(normBirth) || prefillShared.workerAge || '';
+      const pNum = parseMetricNumber(prefillShared.peso);
+      const tCm = normalizeHeightToCm(prefillShared.talla);
+      const cCm = normalizeWaistToCm(prefillShared.cintura);
       base.nombre = prefillShared.workerName.trim().toUpperCase();
       base.cedula = prefillShared.workerId.trim();
       base.fechaNac = normBirth;
@@ -763,6 +804,9 @@ export function PriorityGroupsView({
       base.area = getWorkAreaLabel(prefillShared);
       base.sangre = prefillShared.bloodType || '';
       base.medicacion = prefillShared.workerMedications || '';
+      base.peso = pNum !== null ? String(pNum) : '';
+      base.talla = tCm !== null ? String(tCm) : '';
+      base.cintura = cCm !== null ? String(cCm) : '';
       base.estado = prefillShared.estado || 'Activo';
       base.fechaRetiro =
         base.estado === 'Retirado' ? prefillShared.fechaRetiro || getTodayISO() : '';
@@ -778,6 +822,14 @@ export function PriorityGroupsView({
       onNotify('Tu usuario tiene permisos de Solo Consulta.', 'info');
       return;
     }
+    const sharedMatch = sharedWorkers.find(
+      (sw) =>
+        (w.cedula && (sw.workerId || '').trim() === w.cedula.trim()) ||
+        (sw.workerName || '').trim().toUpperCase() === (w.nombre || '').trim().toUpperCase()
+    );
+    const pVal = parseMetricNumber(w.peso) ?? parseMetricNumber(sharedMatch?.peso);
+    const tVal = normalizeHeightToCm(w.talla) ?? normalizeHeightToCm(sharedMatch?.talla);
+    const cVal = normalizeWaistToCm(w.cintura) ?? normalizeWaistToCm(sharedMatch?.cintura);
     setWorkerForm({
       id: w.id,
       nombre: w.nombre,
@@ -787,8 +839,9 @@ export function PriorityGroupsView({
       cargo: w.cargo || '',
       area: w.area || '',
       fechaInicio: w.fechaInicio || '',
-      peso: w.peso !== '' ? String(w.peso) : '',
-      talla: w.talla !== '' ? String(w.talla) : '',
+      peso: pVal !== null ? String(pVal) : '',
+      talla: tVal !== null ? String(tVal) : '',
+      cintura: cVal !== null ? String(cVal) : '',
       imc: w.imc || '',
       pa: w.pa || '',
       sangre: w.sangre || '',
@@ -831,7 +884,10 @@ export function PriorityGroupsView({
       }
     }
 
-    const bmiRes = calculateBMIValue(workerForm.peso, workerForm.talla);
+    const parsedPeso = parseMetricNumber(workerForm.peso);
+    const parsedTallaCm = normalizeHeightToCm(workerForm.talla);
+    const parsedCinturaCm = normalizeWaistToCm(workerForm.cintura);
+    const bmiRes = calculateBMIValue(parsedPeso, parsedTallaCm);
     const fechaRetiroFinal =
       workerForm.estado === 'Retirado'
         ? workerForm.fechaRetiro || getTodayISO()
@@ -845,8 +901,9 @@ export function PriorityGroupsView({
       cargo: workerForm.cargo.trim(),
       area: workerForm.area.trim(),
       fechaInicio: workerForm.fechaInicio,
-      peso: workerForm.peso ? Number(workerForm.peso) : ('' as const),
-      talla: workerForm.talla ? Number(workerForm.talla) : ('' as const),
+      peso: parsedPeso ?? ('' as const),
+      talla: parsedTallaCm ?? ('' as const),
+      ...(parsedCinturaCm !== null ? { cintura: parsedCinturaCm } : { cintura: '' as const }),
       imc: bmiRes.label || workerForm.imc,
       pa: workerForm.pa.trim(),
       sangre: workerForm.sangre,
@@ -881,11 +938,16 @@ export function PriorityGroupsView({
     }
 
     await onSaveData(nextWorkers);
-    await syncSingleToSharedDirectory(savedWorker);
+    await syncSingleToSharedDirectory(
+      savedWorker,
+      parsedPeso !== null || parsedTallaCm !== null || parsedCinturaCm !== null
+        ? { sourceId: `PG_BASE_${savedWorker.id}`, fecha: getTodayISO() }
+        : undefined
+    );
     setWorkerModalOpen(false);
     onNotify(
       workerForm.id
-        ? 'Ficha de trabajador actualizada y sincronizada con Directorio y Recordatorios.'
+        ? 'Ficha de trabajador actualizada y sincronizada con Historia Clínica, Directorio y Recordatorios.'
         : 'Trabajador vinculado desde el Directorio a Grupos Prioritarios.',
       'success'
     );
@@ -939,6 +1001,15 @@ export function PriorityGroupsView({
 
   // Evolutions CRUD
   const openClinicalModal = (w: PriorityWorkerRecord) => {
+    const sharedMatch = sharedWorkers.find(
+      (sw) =>
+        (w.cedula && (sw.workerId || '').trim() === w.cedula.trim()) ||
+        (sw.workerName || '').trim().toUpperCase() === (w.nombre || '').trim().toUpperCase()
+    );
+    const pVal = parseMetricNumber(w.peso) ?? parseMetricNumber(sharedMatch?.peso);
+    const tVal = normalizeHeightToCm(w.talla) ?? normalizeHeightToCm(sharedMatch?.talla);
+    const cVal = normalizeWaistToCm(w.cintura) ?? normalizeWaistToCm(sharedMatch?.cintura);
+
     setClinicalWorkerId(w.id);
     setEvForm({
       fecha: getTodayISO(),
@@ -946,7 +1017,9 @@ export function PriorityGroupsView({
       fc: '',
       fr: '',
       sato2: '',
-      peso: w.peso !== '' ? String(w.peso) : '',
+      peso: pVal !== null ? String(pVal) : '',
+      talla: tVal !== null ? String(tVal) : '',
+      cintura: cVal !== null ? String(cVal) : '',
       diasIncapacidad: '0',
       motivo: '',
       evolucion: '',
@@ -1034,6 +1107,10 @@ export function PriorityGroupsView({
       }
     });
 
+    const evPeso = parseMetricNumber(evForm.peso);
+    const evTalla = normalizeHeightToCm(evForm.talla);
+    const evCintura = normalizeWaistToCm(evForm.cintura);
+
     const newEv: PriorityEvolution = {
       id: `EV-${Date.now()}`,
       fecha: evForm.fecha || getTodayISO(),
@@ -1043,7 +1120,9 @@ export function PriorityGroupsView({
       fc: evForm.fc ? Number(evForm.fc) : '',
       fr: evForm.fr ? Number(evForm.fr) : '',
       sato2: evForm.sato2 ? Number(evForm.sato2) : '',
-      peso: evForm.peso ? Number(evForm.peso) : '',
+      peso: evPeso ?? '',
+      ...(evTalla !== null ? { talla: evTalla } : {}),
+      ...(evCintura !== null ? { cintura: evCintura } : {}),
       diagnostico: diagFinal,
       diagnosticos: finalDiags,
       tratamiento: evForm.tratamiento.trim(),
@@ -1051,12 +1130,16 @@ export function PriorityGroupsView({
       proximaCita: evForm.proximaCita.trim(),
     };
 
-    const nextPeso = newEv.peso !== '' ? newEv.peso : clinicalWorker.peso;
-    const bmiRes = calculateBMIValue(nextPeso, clinicalWorker.talla);
+    const nextPeso = evPeso ?? parseMetricNumber(clinicalWorker.peso) ?? '';
+    const nextTalla = evTalla ?? normalizeHeightToCm(clinicalWorker.talla) ?? '';
+    const nextCintura = evCintura ?? normalizeWaistToCm(clinicalWorker.cintura) ?? '';
+    const bmiRes = calculateBMIValue(nextPeso, nextTalla);
 
     const updatedWorker: PriorityWorkerRecord = {
       ...clinicalWorker,
       peso: nextPeso,
+      talla: nextTalla,
+      ...(nextCintura !== '' ? { cintura: nextCintura } : {}),
       imc: bmiRes.label || clinicalWorker.imc,
       proximaCita: evForm.proximaCita.trim() || clinicalWorker.proximaCita,
       proximaCitaNota: evForm.proximaCita.trim()
@@ -1068,6 +1151,13 @@ export function PriorityGroupsView({
     const nextWorkers = workers.map((w) => (w.id === clinicalWorker.id ? updatedWorker : w));
     await onSaveData(nextWorkers, undefined, nextCatalog);
 
+    if (evPeso !== null || evTalla !== null || evCintura !== null) {
+      await syncSingleToSharedDirectory(updatedWorker, {
+        sourceId: newEv.id,
+        fecha: newEv.fecha,
+      });
+    }
+
     setEvForm({
       fecha: getTodayISO(),
       ta: '',
@@ -1075,6 +1165,8 @@ export function PriorityGroupsView({
       fr: '',
       sato2: '',
       peso: nextPeso !== '' ? String(nextPeso) : '',
+      talla: nextTalla !== '' ? String(nextTalla) : '',
+      cintura: nextCintura !== '' ? String(nextCintura) : '',
       diasIncapacidad: '0',
       motivo: '',
       evolucion: '',
@@ -1087,7 +1179,7 @@ export function PriorityGroupsView({
     onNotify(
       newEv.proximaCita
         ? `Evolución guardada y próxima cita (${newEv.proximaCita}) añadida a Recordatorios.`
-        : 'Evolución médica registrada.',
+        : 'Evolución médica registrada y sincronizada con Historia Clínica.',
       'success'
     );
   };
@@ -2749,7 +2841,7 @@ export function PriorityGroupsView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
                 <div>
                   <label className="block text-[11px] font-semibold mb-0.5">PESO (kg)</label>
                   <input
@@ -2765,7 +2857,7 @@ export function PriorityGroupsView({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold mb-0.5">
-                    TALLA (m o cm)
+                    TALLA (cm o m)
                   </label>
                   <input
                     type="number"
@@ -2774,7 +2866,22 @@ export function PriorityGroupsView({
                     onChange={(e) =>
                       setWorkerForm((p) => ({ ...p, talla: e.target.value }))
                     }
-                    placeholder="1.70 o 170"
+                    placeholder="170 o 1.70"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-0.5">
+                    CINTURA (cm)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={workerForm.cintura}
+                    onChange={(e) =>
+                      setWorkerForm((p) => ({ ...p, cintura: e.target.value }))
+                    }
+                    placeholder="84"
                     className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
                   />
                 </div>
@@ -2817,6 +2924,24 @@ export function PriorityGroupsView({
                     ))}
                   </select>
                 </div>
+                {(() => {
+                  const cardio = calculateWaistToHeightRisk(
+                    workerForm.cintura,
+                    workerForm.talla
+                  );
+                  if (cardio.ratio === null) return null;
+                  return (
+                    <div
+                      className={`col-span-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                        cardio.riskLevel === 'low'
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      Índice Cintura/Talla: <strong>{cardio.ratioLabel}</strong> — {cardio.title}. {cardio.description}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Próxima Cita Médica (Recordatorio automático en Pendientes) */}
@@ -3131,7 +3256,7 @@ export function PriorityGroupsView({
             </div>
 
             <div className="p-4 space-y-3 max-h-[84vh] overflow-y-auto">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
                 <div>
                   <span className="text-slate-400 block text-[10px]">EDAD / F. NAC</span>
                   <strong>{clinicalWorker.edad || '—'} años</strong> ({clinicalWorker.fechaNac || '—'})
@@ -3143,8 +3268,31 @@ export function PriorityGroupsView({
                 <div>
                   <span className="text-slate-400 block text-[10px]">PESO / TALLA</span>
                   <strong>
-                    {clinicalWorker.peso || '—'} kg / {clinicalWorker.talla || '—'} m
+                    {clinicalWorker.peso || '—'} kg / {normalizeHeightToCm(clinicalWorker.talla) || '—'} cm
                   </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">CINTURA / RIESGO CM</span>
+                  {(() => {
+                    const cRisk = calculateWaistToHeightRisk(
+                      clinicalWorker.cintura,
+                      clinicalWorker.talla
+                    );
+                    return (
+                      <strong
+                        className={
+                          cRisk.riskLevel === 'low'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : cRisk.riskLevel === 'elevated'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : ''
+                        }
+                      >
+                        {cRisk.cinturaCm !== null ? `${cRisk.cinturaCm} cm` : '—'}
+                        {cRisk.ratio !== null ? ` (${cRisk.ratioLabel})` : ''}
+                      </strong>
+                    );
+                  })()}
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">IMC BASAL</span>
@@ -3205,7 +3353,7 @@ export function PriorityGroupsView({
                   </div>
 
                   <form onSubmit={handleSaveEvolution} className="space-y-2">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-11 gap-2">
                       <div>
                         <label className="block text-[10px] font-semibold uppercase mb-0.5">
                           Fecha *
@@ -3283,6 +3431,32 @@ export function PriorityGroupsView({
                       </div>
                       <div>
                         <label className="block text-[10px] font-semibold uppercase mb-0.5">
+                          Talla (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={evForm.talla}
+                          onChange={(e) => setEvForm((p) => ({ ...p, talla: e.target.value }))}
+                          placeholder="170"
+                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase mb-0.5">
+                          Cintura (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={evForm.cintura}
+                          onChange={(e) => setEvForm((p) => ({ ...p, cintura: e.target.value }))}
+                          placeholder="84"
+                          className="w-full px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase mb-0.5">
                           Días Incap.
                         </label>
                         <input
@@ -3309,6 +3483,34 @@ export function PriorityGroupsView({
                         />
                       </div>
                     </div>
+                    {(() => {
+                      const evBmi = calculateBMIValue(evForm.peso, evForm.talla);
+                      const evRisk = calculateWaistToHeightRisk(
+                        evForm.cintura,
+                        evForm.talla
+                      );
+                      if (!evBmi.label && evRisk.ratio === null) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {evBmi.label && (
+                            <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold">
+                              IMC: {evBmi.label}
+                            </span>
+                          )}
+                          {evRisk.ratio !== null && (
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold ${
+                                evRisk.riskLevel === 'low'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              Cintura/Talla: {evRisk.ratioLabel} ({evRisk.title})
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 items-start">
                       <div>
@@ -3482,7 +3684,7 @@ export function PriorityGroupsView({
                         <th className="py-1.5 px-2">TA</th>
                         <th className="py-1.5 px-2">FC</th>
                         <th className="py-1.5 px-2">SatO2</th>
-                        <th className="py-1.5 px-2">Peso</th>
+                        <th className="py-1.5 px-2">Antropometría</th>
                         <th className="py-1.5 px-2">Diagnóstico</th>
                         <th className="py-1.5 px-2">Tratamiento</th>
                         <th className="py-1.5 px-2 text-center">Incap.</th>
@@ -3516,7 +3718,15 @@ export function PriorityGroupsView({
                               <td className="py-1.5 px-2 whitespace-nowrap">{ev.ta || '—'}</td>
                               <td className="py-1.5 px-2">{ev.fc || '—'}</td>
                               <td className="py-1.5 px-2">{ev.sato2 ? `${ev.sato2}%` : '—'}</td>
-                              <td className="py-1.5 px-2">{ev.peso || '—'}</td>
+                              <td className="py-1.5 px-2 whitespace-nowrap text-[11px] tabular-nums">
+                                {[
+                                  ev.peso ? `${ev.peso}kg` : '',
+                                  ev.talla ? `${normalizeHeightToCm(ev.talla)}cm` : '',
+                                  ev.cintura ? `Cint.${ev.cintura}cm` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ') || '—'}
+                              </td>
                               <td className="py-1.5 px-2 font-medium text-sky-600 dark:text-sky-400">
                                 <div className="flex flex-wrap gap-1">
                                   {parseEvolutionDiagnoses(ev).map((d, dIdx) => (

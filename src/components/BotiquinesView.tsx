@@ -291,16 +291,76 @@ export function BotiquinesView({
     return Array.from(set);
   }, [responsables, kitCatalog, inspections]);
 
+  const findExistingInspectionForKit = useCallback(
+    (
+      cls: BotiquinClass,
+      placa?: string,
+      loc?: string,
+      excludeId?: string
+    ): BotiquinInspection | null => {
+      const cleanPlaca = String(placa || '').trim().toLowerCase();
+      const cleanLoc = String(loc || '').trim().toLowerCase();
+      if (!cleanPlaca && !cleanLoc) return null;
+
+      const matches = inspections.filter((ins) => {
+        if (excludeId && ins.id === excludeId) return false;
+        if (getEffectiveClass(ins.clasificacion) !== cls) return false;
+        const insPlaca = String(ins.registroPlaca || '').trim().toLowerCase();
+        if (cleanPlaca) {
+          return insPlaca === cleanPlaca;
+        }
+        const insLoc = String(ins.ubicacion || '').trim().toLowerCase();
+        return !insPlaca && Boolean(cleanLoc) && insLoc === cleanLoc;
+      });
+      if (matches.length === 0) return null;
+      return [...matches].sort((a, b) =>
+        (b.fecha || '').localeCompare(a.fecha || '')
+      )[0];
+    },
+    [inspections]
+  );
+
+  const duplicateInspectionInForm = useMemo(
+    () =>
+      findExistingInspectionForKit(
+        clasificacion,
+        registroPlaca,
+        ubicacion,
+        editingId || undefined
+      ),
+    [findExistingInspectionForKit, clasificacion, registroPlaca, ubicacion, editingId]
+  );
+
+  const catalogForSelectedClass = useMemo(
+    () =>
+      kitCatalog
+        .filter((k) => getEffectiveClass(k.clasificacion) === clasificacion)
+        .sort((a, b) =>
+          (a.registroPlaca || '').localeCompare(b.registroPlaca || '', undefined, {
+            numeric: true,
+            sensitivity: 'base',
+          })
+        ),
+    [kitCatalog, clasificacion]
+  );
+
   const allPlacaOptions = useMemo(() => {
     const set = new Set<string>();
     kitCatalog.forEach((k) => {
-      if (k.registroPlaca) set.add(k.registroPlaca);
+      if (getEffectiveClass(k.clasificacion) === clasificacion && k.registroPlaca) {
+        set.add(k.registroPlaca);
+      }
     });
     inspections.forEach((ins) => {
-      if (ins.registroPlaca) set.add(ins.registroPlaca);
+      if (
+        getEffectiveClass(ins.clasificacion) === clasificacion &&
+        ins.registroPlaca
+      ) {
+        set.add(ins.registroPlaca);
+      }
     });
     return Array.from(set);
-  }, [kitCatalog, inspections]);
+  }, [kitCatalog, inspections, clasificacion]);
 
   const dashPlacaOptions = useMemo(() => {
     const set = new Set<string>();
@@ -365,10 +425,13 @@ export function BotiquinesView({
     Object.values(latestByLocation).forEach((ins) => {
       const cls = getEffectiveClass(ins.clasificacion);
       let kitHasIssue = ins.mantenimiento === 'SÍ';
+      let kitAlertCount = 0;
+      let okInKit = 0;
       ins.items.forEach((item) => {
         totalItems += 1;
         if (item.status === 'OK') {
           okItems += 1;
+          okInKit += 1;
         } else if (item.status === 'NO OK') {
           kitHasIssue = true;
           missingCounter[item.name] = (missingCounter[item.name] || 0) + 1;
@@ -378,6 +441,7 @@ export function BotiquinesView({
         if (expState === 'EXPIRED') {
           expiredCount += 1;
           expiringCount += 1;
+          kitAlertCount += 1;
           alerts.push({
             type: 'CADUCADO',
             clasificacion: cls,
@@ -395,6 +459,7 @@ export function BotiquinesView({
           });
         } else if (expState === 'EXPIRING_SOON') {
           expiringCount += 1;
+          kitAlertCount += 1;
           alerts.push({
             type: 'PRÓXIMO A VENCER',
             clasificacion: cls,
@@ -414,6 +479,13 @@ export function BotiquinesView({
 
         if (item.actualQty < item.minQty) {
           const diff = item.minQty - item.actualQty;
+          kitAlertCount += 1;
+          const extraManualObs = String(item.observation || '')
+            .replace(
+              /^(?:Faltan\s+\d+\s+unid\.(?:\s*\(Físico:\s*\d+\/\d+\))?|Excedente:\s*\+\d+\s+unid\.\s*\(Físico:\s*\d+\/\d+\)|Stock físico:\s*\d+\/\d+\s*unid\.|Físico:\s*\d+\/\d+\s*unid\.|Stock completo\s*\(\d+\/\d+\))(?:\s*[·-]\s*)?/i,
+              ''
+            )
+            .trim();
           alerts.push({
             type: 'REPOSICIÓN',
             clasificacion: cls,
@@ -426,11 +498,32 @@ export function BotiquinesView({
             actualQty: item.actualQty,
             missingQty: diff,
             expiryDate: item.expiryDate || '',
-            detail: `Faltan ${diff} unid. (Stock: ${item.actualQty}/${item.minQty})`,
-            observation: item.observation || '',
+            detail: `Faltan ${diff} unid.`,
+            observation: extraManualObs,
           });
         }
       });
+
+      if (kitAlertCount === 0) {
+        alerts.push({
+          type: 'SIN NOVEDAD',
+          clasificacion: cls,
+          placa: ins.registroPlaca || '',
+          ubicacion: ins.ubicacion,
+          responsable: ins.responsable || '',
+          fechaInspeccion: ins.fecha || '',
+          item: 'Revisión general completa',
+          minQty: ins.items.length,
+          actualQty: okInKit,
+          missingQty: 0,
+          expiryDate: '',
+          detail:
+            ins.mantenimiento === 'SÍ'
+              ? 'Sin faltantes ni caducidades (requiere mantenimiento físico)'
+              : 'Botiquín completo, vigente y operativo',
+          observation: ins.obsGenerales || '',
+        });
+      }
       if (kitHasIssue) urgentKits += 1;
     });
 
@@ -446,6 +539,10 @@ export function BotiquinesView({
     const activeFilterLabel = filterParts.join(' · ') || 'Todos los botiquines';
 
     const groupedAlerts = groupAlertsByBotiquin(alerts);
+    const issueAlertsCount = alerts.filter((a) => a.type !== 'SIN NOVEDAD').length;
+    const cleanKitsCount = groupedAlerts.filter(
+      (g) => g.expiredCount + g.expiringCount + g.restockCount === 0
+    ).length;
     const kitMetaByKey: Record<
       string,
       { mantenimiento: 'NO' | 'SÍ'; obsGenerales: string }
@@ -471,6 +568,8 @@ export function BotiquinesView({
       latestByLocation,
       missingCounter,
       alerts,
+      issueAlertsCount,
+      cleanKitsCount,
       groupedAlerts,
       kitMetaByKey,
       activeFilterLabel,
@@ -816,6 +915,21 @@ export function BotiquinesView({
       onNotify('Tu rol es de Solo Consulta.', 'info');
       return;
     }
+    if (presetKit) {
+      const existing = findExistingInspectionForKit(
+        getEffectiveClass(presetKit.clasificacion),
+        presetKit.registroPlaca,
+        presetKit.ubicacion
+      );
+      if (existing) {
+        openEditInspection(existing);
+        onNotify(
+          'Este botiquín ya cuenta con una inspección registrada. Se abrió en modo edición.',
+          'info'
+        );
+        return;
+      }
+    }
     setEditingId('');
     setClasificacion(
       presetKit
@@ -863,7 +977,22 @@ export function BotiquinesView({
     if (!selectedId) return;
     const found = kitCatalog.find((k) => k.id === selectedId);
     if (!found) return;
-    setClasificacion(getEffectiveClass(found.clasificacion));
+    const foundClass = getEffectiveClass(found.clasificacion);
+    const existing = findExistingInspectionForKit(
+      foundClass,
+      found.registroPlaca,
+      found.ubicacion,
+      editingId || undefined
+    );
+    if (existing && !editingId) {
+      openEditInspection(existing);
+      onNotify(
+        'Este botiquín ya tiene una inspección registrada. Se abrió para editar.',
+        'info'
+      );
+      return;
+    }
+    setClasificacion(foundClass);
     setRegistroPlaca(found.registroPlaca);
     if (found.ubicacion) setUbicacion(found.ubicacion);
     if (found.responsable) setResponsable(found.responsable);
@@ -882,6 +1011,30 @@ export function BotiquinesView({
     );
   };
 
+  const syncPhysicalQtyObservation = (
+    currentObs: string | undefined,
+    actualQty: number,
+    minQty: number
+  ): string => {
+    const cleanManual = String(currentObs || '')
+      .replace(
+        /^(?:Faltan\s+\d+\s+unid\.(?:\s*\(Físico:\s*\d+\/\d+\))?|Excedente:\s*\+\d+\s+unid\.\s*\(Físico:\s*\d+\/\d+\)|Stock físico:\s*\d+\/\d+\s*unid\.|Físico:\s*\d+\/\d+\s*unid\.|Stock completo\s*\(\d+\/\d+\))(?:\s*[·-]\s*)?/i,
+        ''
+      )
+      .trim();
+
+    let autoNote = '';
+    if (actualQty < minQty) {
+      autoNote = `Faltan ${minQty - actualQty} unid.`;
+    } else if (actualQty > minQty) {
+      autoNote = `Stock físico: ${actualQty}/${minQty} unid.`;
+    }
+
+    if (autoNote && cleanManual) return `${autoNote} · ${cleanManual}`;
+    if (autoNote) return autoNote;
+    return cleanManual;
+  };
+
   const handleQtyChange = (idx: number, rawVal: string) => {
     const qty = Math.max(0, parseInt(rawVal || '0', 10) || 0);
     setFormItems((prev) =>
@@ -889,15 +1042,16 @@ export function BotiquinesView({
         if (i !== idx) return item;
         const expState = evaluateBotiquinExpiry(item.expiryDate, fecha);
         let nextStatus = item.status;
-        let nextObs = item.observation;
         if (qty < item.minQty || expState === 'EXPIRED') {
           nextStatus = 'NO OK';
-          if (qty < item.minQty && !nextObs) {
-            nextObs = `Faltan ${item.minQty - qty} unid.`;
-          }
         } else if (nextStatus === 'NO OK') {
           nextStatus = 'OK';
         }
+        const nextObs = syncPhysicalQtyObservation(
+          item.observation,
+          qty,
+          item.minQty
+        );
         return {
           ...item,
           actualQty: qty,
@@ -937,7 +1091,25 @@ export function BotiquinesView({
     val: BotiquinItemEntry[K]
   ) => {
     setFormItems((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, [field]: val } : item))
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const updated = { ...item, [field]: val };
+        if (field === 'minQty') {
+          const nextMin = Number(val) || 0;
+          const expState = evaluateBotiquinExpiry(updated.expiryDate, fecha);
+          updated.observation = syncPhysicalQtyObservation(
+            updated.observation,
+            updated.actualQty,
+            nextMin
+          );
+          if (updated.actualQty < nextMin || expState === 'EXPIRED') {
+            updated.status = 'NO OK';
+          } else if (updated.status === 'NO OK') {
+            updated.status = 'OK';
+          }
+        }
+        return updated;
+      })
     );
   };
 
@@ -950,6 +1122,11 @@ export function BotiquinesView({
           ...item,
           actualQty: nextActual,
           status: expState === 'EXPIRED' ? 'NO OK' : 'OK',
+          observation: syncPhysicalQtyObservation(
+            item.observation,
+            nextActual,
+            item.minQty
+          ),
         };
       })
     );
@@ -1003,6 +1180,20 @@ export function BotiquinesView({
     if (!record.responsable || !record.ubicacion || !record.fecha) {
       onNotify(
         'Completa Responsable, Ubicación y Fecha de inspección.',
+        'error'
+      );
+      return;
+    }
+
+    const existingConflict = findExistingInspectionForKit(
+      getEffectiveClass(record.clasificacion),
+      record.registroPlaca,
+      record.ubicacion,
+      editingId || undefined
+    );
+    if (existingConflict) {
+      onNotify(
+        'Este botiquín ya cuenta con una inspección registrada. Solo puedes editar la inspección existente.',
         'error'
       );
       return;
@@ -1110,8 +1301,8 @@ export function BotiquinesView({
   };
 
   const handleExportAlertsExcel = async () => {
-    if (dashMetrics.alerts.length === 0) {
-      onNotify('No hay alertas activas para exportar.', 'info');
+    if (dashMetrics.groupedAlerts.length === 0) {
+      onNotify('No hay botiquines inspeccionados para exportar.', 'info');
       return;
     }
     setIsExporting(true);
@@ -1128,8 +1319,8 @@ export function BotiquinesView({
   };
 
   const handleExportAlertsPdf = async () => {
-    if (dashMetrics.alerts.length === 0) {
-      onNotify('No hay alertas activas para exportar.', 'info');
+    if (dashMetrics.groupedAlerts.length === 0) {
+      onNotify('No hay botiquines inspeccionados para exportar.', 'info');
       return;
     }
     setIsExporting(true);
@@ -1809,7 +2000,7 @@ export function BotiquinesView({
                   Centro de Alertas: Reposición Inmediata y Caducidades
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Detalle exacto de unidades faltantes, ítems caducados o próximos a vencer (≤ 30 días)
+                  Detalle de unidades faltantes, ítems caducados, próximos a vencer (≤ 30 días) y botiquines sin novedad
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1832,7 +2023,10 @@ export function BotiquinesView({
                   Excel Alertas
                 </button>
                 <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-500">
-                  {dashMetrics.groupedAlerts.length} botiquines · {dashMetrics.alerts.length} alertas
+                  {dashMetrics.groupedAlerts.length} botiquines · {dashMetrics.issueAlertsCount} alertas
+                  {dashMetrics.cleanKitsCount > 0
+                    ? ` · ${dashMetrics.cleanKitsCount} sin novedad`
+                    : ''}
                 </span>
               </div>
             </div>
@@ -1840,17 +2034,28 @@ export function BotiquinesView({
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 max-h-[34rem] overflow-y-auto pr-1 custom-scroll">
               {dashMetrics.groupedAlerts.length === 0 ? (
                 <div className="col-span-full text-center py-6 text-xs text-slate-400">
-                  No hay novedades pendientes de reposición o caducidad en el periodo seleccionado.
+                  No hay botiquines inspeccionados en el periodo o filtro seleccionado.
                 </div>
               ) : (
                 dashMetrics.groupedAlerts.map((group) => {
                   const kitMeta = dashMetrics.kitMetaByKey[group.kitKey];
+                  const isCleanKit =
+                    group.expiredCount +
+                      group.expiringCount +
+                      group.restockCount ===
+                    0;
                   return (
                     <div
                       key={group.kitKey}
                       className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 overflow-hidden flex flex-col"
                     >
-                      <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                      <div
+                        className={`px-4 py-3 text-white flex flex-wrap items-center justify-between gap-2 ${
+                          isCleanKit
+                            ? 'bg-emerald-900 dark:bg-emerald-950'
+                            : 'bg-slate-900'
+                        }`}
+                      >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
@@ -1870,6 +2075,11 @@ export function BotiquinesView({
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {isCleanKit && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-white">
+                              Sin novedad
+                            </span>
+                          )}
                           {group.expiredCount > 0 && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">
                               {group.expiredCount} caduc.
@@ -1895,12 +2105,15 @@ export function BotiquinesView({
 
                       <div className="divide-y divide-slate-200 dark:divide-slate-700/70">
                         {group.alerts.map((a, idx) => {
+                          const isCleanRow = a.type === 'SIN NOVEDAD';
                           const badgeColor =
                             a.type === 'CADUCADO'
                               ? 'bg-rose-500 text-white'
                               : a.type === 'REPOSICIÓN'
                                 ? 'bg-orange-500 text-white'
-                                : 'bg-amber-400 text-slate-950';
+                                : isCleanRow
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-amber-400 text-slate-950';
                           return (
                             <div
                               key={`${group.kitKey}_${a.type}_${a.item}_${idx}`}
@@ -1924,7 +2137,9 @@ export function BotiquinesView({
                               </div>
                               <div className="text-right shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                                 <div>
-                                  Stock: {a.actualQty}/{a.minQty}
+                                  {isCleanRow
+                                    ? `Ítems OK: ${a.actualQty}/${a.minQty}`
+                                    : `Stock: ${a.actualQty}/${a.minQty}`}
                                 </div>
                                 {a.expiryDate && (
                                   <div className="text-[10px]">
@@ -2074,6 +2289,18 @@ export function BotiquinesView({
                               >
                                 Excel
                               </button>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    row.latestRecord &&
+                                    openEditInspection(row.latestRecord)
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 text-xs font-semibold cursor-pointer"
+                                >
+                                  Editar
+                                </button>
+                              )}
                             </>
                           ) : (
                             canEdit && (
@@ -2159,6 +2386,33 @@ export function BotiquinesView({
             </div>
           </div>
 
+          {duplicateInspectionInForm && (
+            <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    Este botiquín ya tiene una inspección registrada (
+                    {formatBotiquinDateDMY(duplicateInspectionInForm.fecha) ||
+                      duplicateInspectionInForm.fecha}
+                    ).
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    No está permitido crear una nueva inspección para un botiquín ya inspeccionado; únicamente puedes editar su registro existente.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openEditInspection(duplicateInspectionInForm)}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Editar inspección existente</span>
+              </button>
+            </div>
+          )}
+
           <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <div>
               <label className="block text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">
@@ -2192,35 +2446,41 @@ export function BotiquinesView({
               </div>
               <select
                 value={
-                  kitCatalog.find(
+                  catalogForSelectedClass.find(
                     (k) =>
-                      getEffectiveClass(k.clasificacion) === clasificacion &&
                       k.registroPlaca.toLowerCase() ===
-                        registroPlaca.trim().toLowerCase()
+                      registroPlaca.trim().toLowerCase()
                   )?.id || ''
                 }
                 onChange={(e) => handleSelectCatalogKitInForm(e.target.value)}
                 className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/30 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
               >
                 <option value="">
-                  {kitCatalog.length > 0
-                    ? '-- Seleccionar botiquín registrado --'
-                    : '-- No hay botiquines en catálogo --'}
+                  {catalogForSelectedClass.length > 0
+                    ? `-- Seleccionar de ${clasificacion} (${catalogForSelectedClass.length}) --`
+                    : `-- Sin botiquines en ${clasificacion} --`}
                 </option>
-                {[...kitCatalog]
-                  .sort((a, b) => {
-                    const aMatch =
-                      getEffectiveClass(a.clasificacion) === clasificacion ? 0 : 1;
-                    const bMatch =
-                      getEffectiveClass(b.clasificacion) === clasificacion ? 0 : 1;
-                    return aMatch - bMatch;
-                  })
-                  .map((kit) => (
-                    <option key={kit.id} value={kit.id}>
-                      [{getEffectiveClass(kit.clasificacion)}] {kit.registroPlaca}
+                {catalogForSelectedClass.map((kit) => {
+                  const alreadyInspected = Boolean(
+                    !editingId &&
+                      findExistingInspectionForKit(
+                        getEffectiveClass(kit.clasificacion),
+                        kit.registroPlaca,
+                        kit.ubicacion
+                      )
+                  );
+                  return (
+                    <option
+                      key={kit.id}
+                      value={kit.id}
+                      disabled={alreadyInspected}
+                    >
+                      {kit.registroPlaca}
                       {kit.ubicacion ? ` — ${kit.ubicacion}` : ''}
+                      {alreadyInspected ? ' (Ya inspeccionado · solo editar)' : ''}
                     </option>
-                  ))}
+                  );
+                })}
               </select>
             </div>
 
@@ -2603,18 +2863,18 @@ export function BotiquinesView({
             </button>
             <button
               type="button"
-              disabled={isExporting}
+              disabled={isExporting || Boolean(duplicateInspectionInForm)}
               onClick={() => void handleSaveInspection(true)}
-              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Guardar y Descargar Excel (.xlsx)</span>
             </button>
             <button
               type="button"
-              disabled={isExporting}
+              disabled={isExporting || Boolean(duplicateInspectionInForm)}
               onClick={() => void handleSaveInspection(false)}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-md shadow-emerald-600/20 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-md shadow-emerald-600/20 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4" />
               <span>Guardar Inspección</span>
@@ -3076,6 +3336,11 @@ export function BotiquinesView({
               ) : (
                 filteredCatalog.map((kit) => {
                   const cls = getEffectiveClass(kit.clasificacion);
+                  const existingKitInsp = findExistingInspectionForKit(
+                    cls,
+                    kit.registroPlaca,
+                    kit.ubicacion
+                  );
                   return (
                     <div
                       key={kit.id}
@@ -3099,14 +3364,25 @@ export function BotiquinesView({
                       </div>
                       {canEdit && (
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openNewInspection(kit)}
-                            title="Inspeccionar este botiquín"
-                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
-                          >
-                            Insp.
-                          </button>
+                          {existingKitInsp ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditInspection(existingKitInsp)}
+                              title="Ya inspeccionado: editar inspección existente"
+                              className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Editar insp.
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openNewInspection(kit)}
+                              title="Inspeccionar este botiquín"
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Insp.
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleEditCatalogKit(kit)}
@@ -3398,8 +3674,10 @@ export function BotiquinesView({
                       const statusVal = item ? item.status : '';
                       const expVal =
                         item && item.expiryDate ? item.expiryDate : '';
+                      const hasPhysicalNote =
+                        item && /f[ií]sico:/i.test(item.observation || '');
                       const qtyNote =
-                        item && item.actualQty !== item.minQty
+                        item && item.actualQty !== item.minQty && !hasPhysicalNote
                           ? `[Físico: ${item.actualQty}] `
                           : '';
                       const obsVal = item

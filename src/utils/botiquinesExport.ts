@@ -37,8 +37,11 @@ export function buildBotiquinTSV(record: BotiquinInspection): string {
   return record.items
     .slice(0, 22)
     .map((item) => {
+      const hasPhysicalNote = /f[ií]sico:/i.test(item.observation || '');
       const qtyNote =
-        item.actualQty !== item.minQty ? `[Físico:${item.actualQty}] ` : '';
+        item.actualQty !== item.minQty && !hasPhysicalNote
+          ? `[Físico:${item.actualQty}] `
+          : '';
       const cleanObs = `${qtyNote}${item.observation || ''}`
         .replace(/[\r\n\t]+/g, ' ')
         .trim();
@@ -426,8 +429,9 @@ export async function exportBotiquinInspectionExcel(
 
     statusCell.value = item.status;
     expCell.value = item.expiryDate || '';
+    const hasPhysicalNote = /f[ií]sico:/i.test(item.observation || '');
     const qtyNote =
-      item.actualQty !== item.minQty
+      item.actualQty !== item.minQty && !hasPhysicalNote
         ? `[Stock físico: ${item.actualQty}/${item.minQty}] `
         : '';
     obsCell.value = `${qtyNote}${item.observation || ''}`.trim();
@@ -771,8 +775,11 @@ export async function generateBotiquinOfficialPdf(
         align: 'center',
       });
 
+      const hasPhysicalNote = /f[ií]sico:/i.test(item.observation || '');
       const qtyNote =
-        item.actualQty !== item.minQty ? `[Físico: ${item.actualQty}] ` : '';
+        item.actualQty !== item.minQty && !hasPhysicalNote
+          ? `[Físico: ${item.actualQty}] `
+          : '';
       const obsFull = `${qtyNote}${item.observation || ''}`.trim();
       const obsLines = doc.splitTextToSize(obsFull, colX[8] - colX[6] - 2);
       doc.setFontSize(6.8);
@@ -862,7 +869,7 @@ export async function generateBotiquinOfficialPdf(
 }
 
 export interface BotiquinAlertRecord {
-  type: 'CADUCADO' | 'PRÓXIMO A VENCER' | 'REPOSICIÓN';
+  type: 'CADUCADO' | 'PRÓXIMO A VENCER' | 'REPOSICIÓN' | 'SIN NOVEDAD';
   clasificacion?: string;
   placa: string;
   ubicacion: string;
@@ -895,6 +902,7 @@ const ALERT_TYPE_ORDER: Record<BotiquinAlertRecord['type'], number> = {
   CADUCADO: 0,
   REPOSICIÓN: 1,
   'PRÓXIMO A VENCER': 2,
+  'SIN NOVEDAD': 3,
 };
 
 export function groupAlertsByBotiquin(
@@ -950,13 +958,18 @@ export function groupAlertsByBotiquin(
           })
       ),
     }))
-    .sort((a, b) =>
-      `${a.placa} ${a.ubicacion}`.localeCompare(
+    .sort((a, b) => {
+      const aHasIssues =
+        a.expiredCount + a.expiringCount + a.restockCount > 0 ? 0 : 1;
+      const bHasIssues =
+        b.expiredCount + b.expiringCount + b.restockCount > 0 ? 0 : 1;
+      if (aHasIssues !== bHasIssues) return aHasIssues - bHasIssues;
+      return `${a.placa} ${a.ubicacion}`.localeCompare(
         `${b.placa} ${b.ubicacion}`,
         undefined,
         { numeric: true, sensitivity: 'base' }
-      )
-    );
+      );
+    });
 }
 
 interface ConsolidatedRestockRow {
@@ -984,6 +997,7 @@ function buildConsolidatedRestockSummary(
   >();
 
   alerts.forEach((a) => {
+    if (a.type === 'SIN NOVEDAD') return;
     const key = a.item.trim().toLowerCase();
     const cur = map.get(key) || {
       item: a.item,
@@ -1033,9 +1047,14 @@ export async function exportBotiquinAlertsExcel(
   const grouped = groupAlertsByBotiquin(alerts);
   const thin = { style: 'thin' as const, color: { argb: 'FFCBD5E1' } };
   const todayStr = formatBotiquinDateDMY(new Date().toISOString().split('T')[0]);
-  const expiredTotal = alerts.filter((a) => a.type === 'CADUCADO').length;
-  const expiringTotal = alerts.filter((a) => a.type === 'PRÓXIMO A VENCER').length;
-  const restockTotal = alerts.filter((a) => a.type === 'REPOSICIÓN').length;
+  const issueAlerts = alerts.filter((a) => a.type !== 'SIN NOVEDAD');
+  const expiredTotal = issueAlerts.filter((a) => a.type === 'CADUCADO').length;
+  const expiringTotal = issueAlerts.filter((a) => a.type === 'PRÓXIMO A VENCER').length;
+  const restockTotal = issueAlerts.filter((a) => a.type === 'REPOSICIÓN').length;
+  const kitsWithAlertsCount = grouped.filter(
+    (g) => g.expiredCount + g.expiringCount + g.restockCount > 0
+  ).length;
+  const cleanKitsCount = grouped.length - kitsWithAlertsCount;
 
   // Sheet 1: Detalle Agrupado por Botiquín
   const ws = wb.addWorksheet('Alertas por Botiquín', {
@@ -1045,14 +1064,14 @@ export async function exportBotiquinAlertsExcel(
   ws.mergeCells('A1:I1');
   ws.getRow(1).height = 26;
   ws.getCell('A1').value =
-    'PECKSAMBIENTE S.A. · REPOSICIONES Y CADUCIDADES AGRUPADAS POR BOTIQUÍN';
+    'PECKSAMBIENTE S.A. · REPOSICIONES, CADUCIDADES Y ESTADO GENERAL POR BOTIQUÍN';
   ws.getCell('A1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   ws.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
   ws.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
 
   ws.mergeCells('A2:I2');
   ws.getRow(2).height = 20;
-  ws.getCell('A2').value = `Fecha reporte: ${todayStr}   |   Filtro: ${meta?.filterLabel || 'Todos los botiquines'}   |   Botiquines con novedad: ${grouped.length}   |   Total alertas: ${alerts.length} (Caducados: ${expiredTotal}, Reposición: ${restockTotal}, Próx. vencer ≤30d: ${expiringTotal})`;
+  ws.getCell('A2').value = `Fecha reporte: ${todayStr}   |   Filtro: ${meta?.filterLabel || 'Todos los botiquines'}   |   Con novedad: ${kitsWithAlertsCount}   |   Sin novedad: ${cleanKitsCount}   |   Total alertas: ${issueAlerts.length} (Caducados: ${expiredTotal}, Reposición: ${restockTotal}, Próx. vencer ≤30d: ${expiringTotal})`;
   ws.getCell('A2').font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E293B' } };
   ws.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
   ws.getCell('A2').alignment = { vertical: 'middle', horizontal: 'left' };
@@ -1083,13 +1102,21 @@ export async function exportBotiquinAlertsExcel(
   ];
 
   grouped.forEach((g) => {
+    const isCleanKit =
+      g.expiredCount + g.expiringCount + g.restockCount === 0;
     ws.mergeCells(`A${curRow}:I${curRow}`);
     const grpRow = ws.getRow(curRow);
     grpRow.height = 22;
     const grpCell = ws.getCell(`A${curRow}`);
-    grpCell.value = `[${g.clasificacion}] BOTIQUÍN: ${g.placa}   |   Ubicación: ${g.ubicacion}   |   Responsable: ${g.responsable}   |   F. Insp.: ${formatBotiquinDateDMY(g.fechaInspeccion) || '-'}   |   Novedades: ${g.alerts.length} (Faltan ${g.totalMissingUnits} unid.)`;
+    grpCell.value = isCleanKit
+      ? `[${g.clasificacion}] BOTIQUÍN: ${g.placa}   |   Ubicación: ${g.ubicacion}   |   Responsable: ${g.responsable}   |   F. Insp.: ${formatBotiquinDateDMY(g.fechaInspeccion) || '-'}   |   Estado: SIN NOVEDAD`
+      : `[${g.clasificacion}] BOTIQUÍN: ${g.placa}   |   Ubicación: ${g.ubicacion}   |   Responsable: ${g.responsable}   |   F. Insp.: ${formatBotiquinDateDMY(g.fechaInspeccion) || '-'}   |   Novedades: ${g.alerts.length} (Faltan ${g.totalMissingUnits} unid.)`;
     grpCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
-    grpCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    grpCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: isCleanKit ? 'FF065F46' : 'FF1E293B' },
+    };
     grpCell.alignment = { vertical: 'middle', horizontal: 'left' };
     curRow += 1;
 
@@ -1108,14 +1135,21 @@ export async function exportBotiquinAlertsExcel(
     g.alerts.forEach((a, idx) => {
       const row = ws.getRow(curRow);
       row.height = 20;
+      const isCleanRow = a.type === 'SIN NOVEDAD';
       const toRestock =
-        a.missingQty > 0 ? a.missingQty : a.type === 'CADUCADO' ? a.minQty : 0;
+        isCleanRow
+          ? 0
+          : a.missingQty > 0
+            ? a.missingQty
+            : a.type === 'CADUCADO'
+              ? a.minQty
+              : 0;
       const vals = [
         idx + 1,
         a.type,
-        a.item,
-        a.minQty,
-        a.actualQty,
+        isCleanRow ? 'Revisión general completa' : a.item,
+        isCleanRow ? '-' : a.minQty,
+        isCleanRow ? '-' : a.actualQty,
         toRestock,
         formatBotiquinDateDMY(a.expiryDate) || '-',
         a.detail,
@@ -1126,13 +1160,17 @@ export async function exportBotiquinAlertsExcel(
           ? 'FFFEE2E2'
           : a.type === 'REPOSICIÓN'
             ? 'FFFFEDD5'
-            : 'FFFEF3C7';
+            : a.type === 'SIN NOVEDAD'
+              ? 'FFD1FAE5'
+              : 'FFFEF3C7';
       const typeTextColor =
         a.type === 'CADUCADO'
           ? 'FF991B1B'
           : a.type === 'REPOSICIÓN'
             ? 'FF9A3412'
-            : 'FF92400E';
+            : a.type === 'SIN NOVEDAD'
+              ? 'FF065F46'
+              : 'FF92400E';
 
       vals.forEach((v, cIdx) => {
         const cell = row.getCell(cIdx + 1);
@@ -1203,25 +1241,37 @@ export async function exportBotiquinAlertsExcel(
 
   grouped.forEach((g, idx) => {
     const r = wsByKit.getRow(4 + idx);
-    const detailsList = g.alerts
-      .map(
-        (a) =>
-          `• [${a.type}] ${a.item}: ${a.detail}${a.observation ? ` (Obs: ${a.observation})` : ''}`
-      )
-      .join('\n');
-    r.height = Math.max(24, g.alerts.length * 15);
+    const issueRows = g.alerts.filter((a) => a.type !== 'SIN NOVEDAD');
+    const isCleanKit = issueRows.length === 0;
+    const detailsList = isCleanKit
+      ? `Sin novedad · ${g.alerts[0]?.detail || 'Botiquín completo y vigente'}${g.alerts[0]?.observation ? ` (Obs: ${g.alerts[0].observation})` : ''}`
+      : issueRows
+          .map(
+            (a) =>
+              `• [${a.type}] ${a.item}: ${a.detail}${a.observation ? ` (Obs: ${a.observation})` : ''}`
+          )
+          .join('\n');
+    r.height = Math.max(24, Math.max(1, issueRows.length) * 15);
     [
       g.placa,
       g.ubicacion,
       g.responsable,
       formatBotiquinDateDMY(g.fechaInspeccion) || '-',
-      g.alerts.length,
+      issueRows.length,
       g.totalMissingUnits,
       detailsList,
     ].forEach((val, i) => {
       const cell = r.getCell(i + 1);
       cell.value = val;
-      cell.font = { name: 'Calibri', size: 10, bold: i === 0 || i === 5 };
+      cell.font = {
+        name: 'Calibri',
+        size: 10,
+        bold: i === 0 || i === 5,
+        color: { argb: isCleanKit && i === 6 ? 'FF065F46' : 'FF0F172A' },
+      };
+      if (isCleanKit && (i === 4 || i === 6)) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+      }
       cell.alignment = {
         vertical: 'top',
         horizontal: i >= 3 && i <= 5 ? 'center' : 'left',
@@ -1318,9 +1368,14 @@ export async function generateBotiquinAlertsPdf(
 
   const grouped = groupAlertsByBotiquin(alerts);
   const todayStr = formatBotiquinDateDMY(new Date().toISOString().split('T')[0]);
-  const expiredTotal = alerts.filter((a) => a.type === 'CADUCADO').length;
-  const expiringTotal = alerts.filter((a) => a.type === 'PRÓXIMO A VENCER').length;
-  const restockTotal = alerts.filter((a) => a.type === 'REPOSICIÓN').length;
+  const issueAlerts = alerts.filter((a) => a.type !== 'SIN NOVEDAD');
+  const expiredTotal = issueAlerts.filter((a) => a.type === 'CADUCADO').length;
+  const expiringTotal = issueAlerts.filter((a) => a.type === 'PRÓXIMO A VENCER').length;
+  const restockTotal = issueAlerts.filter((a) => a.type === 'REPOSICIÓN').length;
+  const kitsWithAlertsCount = grouped.filter(
+    (g) => g.expiredCount + g.expiringCount + g.restockCount > 0
+  ).length;
+  const cleanKitsCount = grouped.length - kitsWithAlertsCount;
 
   const drawHeader = () => {
     doc.setDrawColor(15, 118, 110);
@@ -1348,7 +1403,7 @@ export async function generateBotiquinAlertsPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.text(
-      'CENTRO DE ALERTAS: REPOSICIONES Y CADUCIDADES POR BOTIQUÍN',
+      'CENTRO DE ALERTAS: REPOSICIONES, CADUCIDADES Y ESTADO POR BOTIQUÍN',
       margin + 44,
       17
     );
@@ -1366,15 +1421,18 @@ export async function generateBotiquinAlertsPdf(
     doc.rect(margin, 28, usableW, 9, 'FD');
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.3);
-    doc.text(`Botiquines c/ Novedad: ${grouped.length}`, margin + 4, 33.8);
-    doc.text(`Total Alertas: ${alerts.length}`, margin + 56, 33.8);
+    doc.setFontSize(8.1);
+    doc.text(`Con novedad: ${kitsWithAlertsCount}`, margin + 4, 33.8);
+    doc.setTextColor(6, 95, 70);
+    doc.text(`Sin novedad: ${cleanKitsCount}`, margin + 44, 33.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Alertas: ${issueAlerts.length}`, margin + 84, 33.8);
     doc.setTextColor(185, 28, 28);
-    doc.text(`Caducados: ${expiredTotal}`, margin + 102, 33.8);
+    doc.text(`Caducados: ${expiredTotal}`, margin + 118, 33.8);
     doc.setTextColor(194, 65, 12);
-    doc.text(`Reposición: ${restockTotal}`, margin + 148, 33.8);
+    doc.text(`Reposición: ${restockTotal}`, margin + 160, 33.8);
     doc.setTextColor(180, 83, 9);
-    doc.text(`Próx. a Vencer (≤30d): ${expiringTotal}`, margin + 196, 33.8);
+    doc.text(`Próx. a Vencer (≤30d): ${expiringTotal}`, margin + 206, 33.8);
     doc.setTextColor(15, 23, 42);
   };
 
@@ -1415,8 +1473,15 @@ export async function generateBotiquinAlertsPdf(
   };
 
   const drawKitBanner = (g: BotiquinAlertGroup, yPos: number) => {
-    doc.setFillColor(30, 41, 59);
-    doc.setDrawColor(30, 41, 59);
+    const isCleanKit =
+      g.expiredCount + g.expiringCount + g.restockCount === 0;
+    if (isCleanKit) {
+      doc.setFillColor(6, 95, 70);
+      doc.setDrawColor(6, 95, 70);
+    } else {
+      doc.setFillColor(30, 41, 59);
+      doc.setDrawColor(30, 41, 59);
+    }
     doc.rect(margin, yPos, usableW, 7.6, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
@@ -1425,7 +1490,9 @@ export async function generateBotiquinAlertsPdf(
     doc.text(leftText, margin + 2.5, yPos + 5.1);
 
     doc.setFontSize(7.6);
-    const rightSummary = `${g.alerts.length} novedad(es) · Faltan ${g.totalMissingUnits} unid.`;
+    const rightSummary = isCleanKit
+      ? 'Sin novedad · Operativo'
+      : `${g.alerts.length} novedad(es) · Faltan ${g.totalMissingUnits} unid.`;
     doc.text(rightSummary, margin + usableW - 2.5, yPos + 5.1, { align: 'right' });
     doc.setTextColor(15, 23, 42);
     return yPos + 7.6;
@@ -1446,7 +1513,9 @@ export async function generateBotiquinAlertsPdf(
     y = drawGroupTableHeader(y);
 
     g.alerts.forEach((a, idx) => {
-      const itemLines = doc.splitTextToSize(a.item || '', colWidths[2] - 3);
+      const isCleanRow = a.type === 'SIN NOVEDAD';
+      const itemText = isCleanRow ? 'Revisión general completa' : (a.item || '');
+      const itemLines = doc.splitTextToSize(itemText, colWidths[2] - 3);
       const detailText = [
         a.detail,
         a.observation ? `Obs: ${a.observation}` : '',
@@ -1479,6 +1548,9 @@ export async function generateBotiquinAlertsPdf(
       } else if (a.type === 'REPOSICIÓN') {
         doc.setFillColor(255, 237, 213);
         doc.setTextColor(154, 52, 18);
+      } else if (isCleanRow) {
+        doc.setFillColor(209, 250, 229);
+        doc.setTextColor(6, 95, 70);
       } else {
         doc.setFillColor(254, 243, 199);
         doc.setTextColor(146, 64, 14);
@@ -1504,14 +1576,20 @@ export async function generateBotiquinAlertsPdf(
       doc.text(itemLines.slice(0, 2), colX[2] + 1.5, y + 4.2);
 
       doc.setFont('helvetica', 'normal');
-      doc.text(String(a.minQty), colX[3] + colWidths[3] / 2, y + 4.2, {
+      doc.text(isCleanRow ? '-' : String(a.minQty), colX[3] + colWidths[3] / 2, y + 4.2, {
         align: 'center',
       });
-      doc.text(String(a.actualQty), colX[4] + colWidths[4] / 2, y + 4.2, {
+      doc.text(isCleanRow ? '-' : String(a.actualQty), colX[4] + colWidths[4] / 2, y + 4.2, {
         align: 'center',
       });
       const toRestock =
-        a.missingQty > 0 ? a.missingQty : a.type === 'CADUCADO' ? a.minQty : 0;
+        isCleanRow
+          ? 0
+          : a.missingQty > 0
+            ? a.missingQty
+            : a.type === 'CADUCADO'
+              ? a.minQty
+              : 0;
       doc.setFont('helvetica', 'bold');
       doc.text(String(toRestock), colX[5] + colWidths[5] / 2, y + 4.2, {
         align: 'center',

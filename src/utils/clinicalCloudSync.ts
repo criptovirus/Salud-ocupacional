@@ -3,6 +3,8 @@ import {
   BOTIQUIN_CLASSES,
   MD19_AREAS,
   MD19_MONTHS,
+  type AnthropometryEntry,
+  type AnthropometrySource,
   type BotiquinCatalogItem,
   type BotiquinClass,
   type BotiquinInspection,
@@ -138,6 +140,10 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
       }
     });
   }
+  const mdPeso = parseMetricNumber(r.peso);
+  const mdTalla = normalizeHeightToCm(r.talla);
+  const mdCintura = normalizeWaistToCm(r.cintura);
+
   return {
     id: String(r.id || `R-${Date.now()}-${fallbackIdx}`),
     mes: String(r.mes || 'DICIEMBRE').toUpperCase(),
@@ -167,6 +173,9 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
     pat: Array.isArray(r.pat)
       ? Array.from({ length: 17 }, (_, i) => Number(r.pat?.[i]) || 0)
       : new Array(17).fill(0),
+    ...(mdPeso !== null ? { peso: mdPeso } : {}),
+    ...(mdTalla !== null ? { talla: mdTalla } : {}),
+    ...(mdCintura !== null ? { cintura: mdCintura } : {}),
     ...(Object.keys(vaccineDetails).length > 0 ? { vaccineDetails } : {}),
   };
 }
@@ -533,8 +542,8 @@ export function calculateBMIValue(
   pesoRaw: string | number | undefined | null,
   tallaRaw: string | number | undefined | null
 ): { num: number | null; label: string } {
-  const p = Number(pesoRaw);
-  let t = Number(tallaRaw);
+  const p = Number(String(pesoRaw ?? '').replace(',', '.'));
+  let t = Number(String(tallaRaw ?? '').replace(',', '.'));
   if (!p || !t || Number.isNaN(p) || Number.isNaN(t) || p <= 0 || t <= 0) {
     return { num: null, label: '' };
   }
@@ -548,6 +557,211 @@ export function calculateBMIValue(
   else if (imc < 40) cat = 'Obesidad II';
   else cat = 'Obesidad III';
   return { num: imc, label: `${imc.toFixed(2)} (${cat})` };
+}
+
+export function parseMetricNumber(
+  raw: string | number | undefined | null
+): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(String(raw).trim().replace(',', '.'));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
+
+export function normalizeHeightToCm(
+  tallaRaw: string | number | undefined | null
+): number | null {
+  const t = parseMetricNumber(tallaRaw);
+  if (t === null) return null;
+  return t <= 3 ? Number((t * 100).toFixed(1)) : Number(t.toFixed(1));
+}
+
+export function normalizeWaistToCm(
+  cinturaRaw: string | number | undefined | null
+): number | null {
+  const c = parseMetricNumber(cinturaRaw);
+  if (c === null) return null;
+  return c <= 3 ? Number((c * 100).toFixed(1)) : Number(c.toFixed(1));
+}
+
+export interface CardiometabolicRiskResult {
+  tallaCm: number | null;
+  cinturaCm: number | null;
+  ratio: number | null;
+  ratioLabel: string;
+  riskLevel: 'low' | 'elevated' | null;
+  title: string;
+  description: string;
+}
+
+export function calculateWaistToHeightRisk(
+  cinturaRaw: string | number | undefined | null,
+  tallaRaw: string | number | undefined | null
+): CardiometabolicRiskResult {
+  const cinturaCm = normalizeWaistToCm(cinturaRaw);
+  const tallaCm = normalizeHeightToCm(tallaRaw);
+  if (cinturaCm === null || tallaCm === null || tallaCm <= 0) {
+    return {
+      tallaCm,
+      cinturaCm,
+      ratio: null,
+      ratioLabel: '—',
+      riskLevel: null,
+      title: 'Pendiente de cálculo',
+      description:
+        'Registra talla y cintura abdominal para calcular el índice Cintura / Talla. Menor a 0,50 se asocia generalmente con menor riesgo cardiometabólico; valores iguales o superiores a 0,50 sugieren mayor acumulación de grasa abdominal respecto a tu estatura.',
+    };
+  }
+  const ratio = cinturaCm / tallaCm;
+  const roundedRatio = Number(ratio.toFixed(2));
+  const ratioLabel = ratio.toFixed(2).replace('.', ',');
+  if (roundedRatio < 0.5) {
+    return {
+      tallaCm,
+      cinturaCm,
+      ratio,
+      ratioLabel,
+      riskLevel: 'low',
+      title: 'Menor riesgo cardiometabólico',
+      description:
+        'Menor a 0,50 se asocia generalmente con menor riesgo cardiometabólico.',
+    };
+  }
+  return {
+    tallaCm,
+    cinturaCm,
+    ratio,
+    ratioLabel,
+    riskLevel: 'elevated',
+    title: 'Mayor riesgo cardiometabólico',
+    description:
+      'Valores iguales o superiores a 0,50 sugieren mayor acumulación de grasa abdominal respecto a tu estatura.',
+  };
+}
+
+export function normalizeAnthropometryHistory(raw: unknown): AnthropometryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const list: AnthropometryEntry[] = [];
+  const seenIds = new Set<string>();
+  raw.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const e = item as Partial<AnthropometryEntry>;
+    const peso = parseMetricNumber(e.peso);
+    const talla = normalizeHeightToCm(e.talla);
+    const cintura = normalizeWaistToCm(e.cintura);
+    if (peso === null && talla === null && cintura === null) return;
+    const id = String(e.id || `ANT-${idx}-${Date.now()}`);
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    const bmi = calculateBMIValue(peso, talla);
+    const risk = calculateWaistToHeightRisk(cintura, talla);
+    list.push({
+      id,
+      ...(e.sourceId ? { sourceId: String(e.sourceId) } : {}),
+      fecha: String(e.fecha || '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+      source:
+        e.source === 'atenciones' ||
+        e.source === 'grupos-prioritarios' ||
+        e.source === 'certificados' ||
+        e.source === 'historia-clinica'
+          ? e.source
+          : 'historia-clinica',
+      peso: peso ?? '',
+      talla: talla ?? '',
+      cintura: cintura ?? '',
+      imc: String(e.imc || bmi.label || ''),
+      ratio: risk.ratio !== null ? risk.ratioLabel : String(e.ratio || ''),
+      riskTitle: risk.ratio !== null ? risk.title : String(e.riskTitle || ''),
+      updatedAt: String(e.updatedAt || new Date().toISOString()),
+    });
+  });
+  return list.sort((a, b) =>
+    `${b.fecha}|${b.updatedAt}`.localeCompare(`${a.fecha}|${a.updatedAt}`)
+  );
+}
+
+export function upsertAnthropometryHistory(
+  existingRaw: AnthropometryEntry[] | undefined,
+  input: {
+    sourceId?: string;
+    fecha?: string;
+    source: AnthropometrySource;
+    peso?: string | number | null;
+    talla?: string | number | null;
+    cintura?: string | number | null;
+  }
+): AnthropometryEntry[] {
+  const list = normalizeAnthropometryHistory(existingRaw);
+  const peso = parseMetricNumber(input.peso);
+  const talla = normalizeHeightToCm(input.talla);
+  const cintura = normalizeWaistToCm(input.cintura);
+
+  const cleanSourceId = (input.sourceId || '').trim();
+  const cleanFecha =
+    (input.fecha || '').trim().slice(0, 10) || new Date().toISOString().slice(0, 10);
+
+  // Si se borran las 3 medidas en un sourceId concreto, eliminamos ese registro puntual sin dejar basura
+  if (peso === null && talla === null && cintura === null) {
+    return cleanSourceId ? list.filter((e) => e.sourceId !== cleanSourceId) : list;
+  }
+
+  const bmi = calculateBMIValue(peso, talla);
+  const risk = calculateWaistToHeightRisk(cintura, talla);
+  const nowIso = new Date().toISOString();
+
+  // Evitar doble información:
+  // 1) Coincidencia exacta por sourceId (misma atención / misma evolución / mismo certificado)
+  // 2) En historia-clinica o base prioritaria sin cambio de fecha, actualizar registro del mismo día y origen
+  // 3) Si en la misma fecha ya existe un registro idéntico en peso+talla+cintura, actualizarlo en sitio
+  const matchIdx = list.findIndex((item) => {
+    if (cleanSourceId && item.sourceId && item.sourceId === cleanSourceId) return true;
+    if (
+      item.fecha === cleanFecha &&
+      item.source === input.source &&
+      (input.source === 'historia-clinica' || !cleanSourceId)
+    ) {
+      return true;
+    }
+    if (
+      item.fecha === cleanFecha &&
+      parseMetricNumber(item.peso) === peso &&
+      normalizeHeightToCm(item.talla) === talla &&
+      normalizeWaistToCm(item.cintura) === cintura
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const nextEntry: AnthropometryEntry = {
+    id:
+      matchIdx >= 0
+        ? list[matchIdx].id
+        : `ANT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ...(cleanSourceId
+      ? { sourceId: cleanSourceId }
+      : matchIdx >= 0 && list[matchIdx].sourceId
+        ? { sourceId: list[matchIdx].sourceId }
+        : {}),
+    fecha: cleanFecha,
+    source: input.source,
+    peso: peso ?? '',
+    talla: talla ?? '',
+    cintura: cintura ?? '',
+    imc: bmi.label || '',
+    ratio: risk.ratio !== null ? risk.ratioLabel : '',
+    riskTitle: risk.ratio !== null ? risk.title : '',
+    updatedAt: nowIso,
+  };
+
+  const nextList =
+    matchIdx >= 0
+      ? list.map((item, idx) => (idx === matchIdx ? nextEntry : item))
+      : [nextEntry, ...list];
+
+  return nextList.sort((a, b) =>
+    `${b.fecha}|${b.updatedAt}`.localeCompare(`${a.fecha}|${a.updatedAt}`)
+  );
 }
 
 export function parseEvolutionDiagnoses(ev: {
@@ -593,10 +807,9 @@ export function normalizePriorityEvolution(
     e.sato2 !== '' && e.sato2 !== undefined && e.sato2 !== null && !Number.isNaN(Number(e.sato2))
       ? Number(e.sato2)
       : '';
-  const pesoVal =
-    e.peso !== '' && e.peso !== undefined && e.peso !== null && !Number.isNaN(Number(e.peso))
-      ? Number(e.peso)
-      : '';
+  const pesoVal = parseMetricNumber(e.peso) ?? '';
+  const tallaVal = normalizeHeightToCm(e.talla) ?? '';
+  const cinturaVal = normalizeWaistToCm(e.cintura) ?? '';
 
   const diagList = parseEvolutionDiagnoses({
     diagnostico: String(e.diagnostico || ''),
@@ -615,6 +828,8 @@ export function normalizePriorityEvolution(
     fr: frVal,
     sato2: satVal,
     peso: pesoVal,
+    ...(tallaVal !== '' ? { talla: tallaVal } : {}),
+    ...(cinturaVal !== '' ? { cintura: cinturaVal } : {}),
     diagnostico: diagList.join(' | ') || String(e.diagnostico || ''),
     diagnosticos: diagList,
     tratamiento: String(e.tratamiento || ''),
@@ -633,14 +848,9 @@ export function normalizePriorityWorker(
     w.edad !== '' && w.edad !== undefined && w.edad !== null && !Number.isNaN(Number(w.edad))
       ? Number(w.edad)
       : '';
-  const pesoVal =
-    w.peso !== '' && w.peso !== undefined && w.peso !== null && !Number.isNaN(Number(w.peso))
-      ? Number(w.peso)
-      : '';
-  const tallaVal =
-    w.talla !== '' && w.talla !== undefined && w.talla !== null && !Number.isNaN(Number(w.talla))
-      ? Number(w.talla)
-      : '';
+  const pesoVal = parseMetricNumber(w.peso) ?? '';
+  const tallaVal = normalizeHeightToCm(w.talla) ?? '';
+  const cinturaVal = normalizeWaistToCm(w.cintura) ?? '';
 
   const prioRaw = String(w.prioridad || 'Moderado');
   const prioridad: PriorityLevel =
@@ -671,6 +881,7 @@ export function normalizePriorityWorker(
     fechaInicio: String(w.fechaInicio || ''),
     peso: pesoVal,
     talla: tallaVal,
+    ...(cinturaVal !== '' ? { cintura: cinturaVal } : {}),
     imc: String(w.imc || calculateBMIValue(pesoVal, tallaVal).label || ''),
     pa: String(w.pa || ''),
     sangre: String(w.sangre || ''),

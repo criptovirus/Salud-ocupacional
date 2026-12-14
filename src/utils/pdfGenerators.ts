@@ -20,6 +20,13 @@ import {
   getNowHHMM,
   getTodayISO,
 } from './morbidityHelpers';
+import {
+  calculateBMIValue,
+  calculateWaistToHeightRisk,
+  normalizeHeightToCm,
+  normalizeWaistToCm,
+  parseMetricNumber,
+} from './clinicalCloudSync';
 import { buildVaccineBreakdown } from './vaccineScheme';
 
 async function loadPdfLibs() {
@@ -768,6 +775,22 @@ export async function generateWorkerClinicalHistoryPdf(
   doc.setTextColor(11, 37, 69);
   doc.text('1. Datos Personales y Ficha Ocupacional', m, currentY);
 
+  const latestCertVitals = data.certificates[0]?.vitals;
+  const effPeso =
+    parseMetricNumber(worker.peso) ??
+    parseMetricNumber(data.priorityRecord?.peso) ??
+    parseMetricNumber(latestCertVitals?.weight);
+  const effTallaCm =
+    normalizeHeightToCm(worker.talla) ??
+    normalizeHeightToCm(data.priorityRecord?.talla) ??
+    normalizeHeightToCm(latestCertVitals?.height);
+  const effCinturaCm =
+    normalizeWaistToCm(worker.cintura) ??
+    normalizeWaistToCm(data.priorityRecord?.cintura) ??
+    normalizeWaistToCm(latestCertVitals?.waist);
+  const bmi = calculateBMIValue(effPeso, effTallaCm);
+  const cardioRisk = calculateWaistToHeightRisk(effCinturaCm, effTallaCm);
+
   autoTable(doc, {
     startY: currentY + 2.5,
     margin: { left: m, right: m },
@@ -785,6 +808,8 @@ export async function generateWorkerClinicalHistoryPdf(
       ['Cargo:', sanitizePdfText(worker.workerRole || '—'), 'Estado Laboral:', worker.estado === 'Retirado' ? `RETIRADO (${worker.fechaRetiro || ''})` : 'ACTIVO'],
       ['Fecha Nacimiento:', `${birthDisplay} (${ageVal} años)`, 'Sexo:', sexoLabel],
       ['Tipo de Sangre:', worker.bloodType || 'Sin registrar', 'Fecha de Ingreso:', ingresoDisplay],
+      ['Peso / Talla / IMC:', `${effPeso !== null ? `${effPeso} kg` : '—'} | ${effTallaCm !== null ? `${effTallaCm} cm` : '—'}${bmi.label ? ` | IMC ${bmi.label}` : ''}`, 'Cintura Abdominal:', effCinturaCm !== null ? `${effCinturaCm} cm` : 'Sin registrar'],
+      ['Índice Cintura/Talla:', cardioRisk.ratio !== null ? `${cardioRisk.ratioLabel} (${cardioRisk.title})` : 'Pendiente (Cintura / Talla)', 'Riesgo Cardiometabólico:', sanitizePdfText(cardioRisk.description)],
       ['Alergias Conocidas:', sanitizePdfText(worker.allergies || 'Ninguna reportada'), 'Teléfono / Emerg.:', sanitizePdfText(worker.phone || 'Sin registrar')],
     ],
   });
@@ -856,7 +881,7 @@ export async function generateWorkerClinicalHistoryPdf(
       body: [
         ['Grupos Prioritarios:', sanitizePdfText(pr.grupos.join(', ') || 'Sin asignar')],
         ['Nivel de Prioridad:', pr.prioridad],
-        ['Signos Base (Peso/Talla/IMC/PA):', sanitizePdfText(`${pr.peso || '—'} kg | ${pr.talla || '—'} cm | IMC ${pr.imc || '—'} | PA ${pr.pa || '—'}`)],
+        ['Signos Base (Peso/Talla/Cintura/IMC/PA):', sanitizePdfText(`${pr.peso || '—'} kg | ${normalizeHeightToCm(pr.talla) ?? (pr.talla || '—')} cm | Cint. ${normalizeWaistToCm(pr.cintura) ?? (pr.cintura || '—')} cm | IMC ${pr.imc || '—'} | PA ${pr.pa || '—'}`)],
         ['Antecedentes Personales:', sanitizePdfText(pr.antPersonales || 'Ninguno registrado')],
         ['Antecedentes Familiares:', sanitizePdfText(pr.antFamiliares || 'Ninguno registrado')],
         ['Medicación Habitual:', sanitizePdfText(pr.medicacion || worker.workerMedications || 'Ninguna')],

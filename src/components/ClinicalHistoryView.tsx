@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Award,
   CalendarClock,
   CheckCircle2,
@@ -24,12 +25,18 @@ import {
   FolderOpen,
   HardDrive,
   HeartPulse,
+  History,
   Image as ImageIcon,
+  Pencil,
   Phone,
   RefreshCw,
+  Ruler,
+  Save,
+  Scale,
   Search,
   ShieldAlert,
   Syringe,
+  Trash2,
   Upload,
   User,
   X,
@@ -39,6 +46,8 @@ import {
   getWorkAreaLabel,
   MD19_AREAS,
   normalizeBirthDateToISO,
+  type AnthropometryEntry,
+  type AnthropometrySource,
   type AppTab,
   type CertificateRecord,
   type Md19Record,
@@ -47,7 +56,15 @@ import {
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
-import { normalizeCompanyName } from '../utils/clinicalCloudSync';
+import {
+  calculateBMIValue,
+  calculateWaistToHeightRisk,
+  normalizeAnthropometryHistory,
+  normalizeCompanyName,
+  normalizeHeightToCm,
+  normalizeWaistToCm,
+  parseMetricNumber,
+} from '../utils/clinicalCloudSync';
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
 import {
   clearSavedDirectoryHandle,
@@ -77,6 +94,15 @@ interface ClinicalHistoryViewProps {
   selectedWorkerId?: string | null;
   canEdit: boolean;
   onSelectWorkerId?: (workerId: string) => void;
+  onUpdateWorker?: (
+    worker: WorkerProfile,
+    meta?: {
+      source?: AnthropometrySource;
+      sourceId?: string;
+      fecha?: string;
+      replaceHistoryOnly?: boolean;
+    }
+  ) => Promise<void> | void;
   onEvaluateWorker: (worker: WorkerProfile) => void;
   onDownloadPdf: (
     worker: WorkerProfile,
@@ -109,6 +135,32 @@ const DEFAULT_CLOSED_TABS: Record<HistoryTabKey, boolean> = {
   certificates: false,
 };
 
+const ANTHROPOMETRY_SOURCE_META: Record<
+  AnthropometrySource,
+  { label: string; badgeClass: string }
+> = {
+  'historia-clinica': {
+    label: 'Historia Clínica',
+    badgeClass:
+      'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300',
+  },
+  atenciones: {
+    label: 'Atenciones MD-19',
+    badgeClass:
+      'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300',
+  },
+  'grupos-prioritarios': {
+    label: 'Grupos Prioritarios',
+    badgeClass:
+      'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
+  },
+  certificados: {
+    label: 'Certificados',
+    badgeClass:
+      'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+  },
+};
+
 function formatDateDisplay(iso?: string): string {
   const norm = normalizeBirthDateToISO(iso);
   if (!norm) return '';
@@ -127,6 +179,7 @@ export function ClinicalHistoryView({
   selectedWorkerId,
   canEdit,
   onSelectWorkerId,
+  onUpdateWorker,
   onEvaluateWorker,
   onDownloadPdf,
   onOpenModuleForWorker,
@@ -166,6 +219,14 @@ export function ClinicalHistoryView({
   const [activeExcelSheetIdx, setActiveExcelSheetIdx] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
+
+  // Antropometría editable inline en Historia Clínica + registro histórico unificado
+  const [editingAnthro, setEditingAnthro] = useState(false);
+  const [showAnthroHistory, setShowAnthroHistory] = useState(false);
+  const [pesoInput, setPesoInput] = useState('');
+  const [tallaInput, setTallaInput] = useState('');
+  const [cinturaInput, setCinturaInput] = useState('');
+  const [savingAnthro, setSavingAnthro] = useState(false);
 
   const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -277,6 +338,111 @@ export function ClinicalHistoryView({
     priorityWorkers,
   ]);
 
+  // Registro cronológico unificado de antropometría sin duplicados (fuente principal + respaldo sin repetir sourceId/fecha+medidas)
+  const dedupedAnthropometryLog = useMemo<
+    Array<AnthropometryEntry & { persistedInWorker: boolean }>
+  >(() => {
+    if (!selectedWorker) return [];
+    const persisted = normalizeAnthropometryHistory(
+      selectedWorker.anthropometryHistory
+    );
+    const seenSourceIds = new Set<string>();
+    const seenFingerprints = new Set<string>();
+
+    const rows: Array<AnthropometryEntry & { persistedInWorker: boolean }> =
+      persisted.map((entry) => {
+        if (entry.sourceId) seenSourceIds.add(entry.sourceId);
+        const p = parseMetricNumber(entry.peso);
+        const t = normalizeHeightToCm(entry.talla);
+        const c = normalizeWaistToCm(entry.cintura);
+        seenFingerprints.add(`${entry.fecha}|${p ?? ''}|${t ?? ''}|${c ?? ''}`);
+        return { ...entry, persistedInWorker: true };
+      });
+
+    const appendIfUnique = (
+      source: AnthropometrySource,
+      sourceId: string,
+      fechaRaw: string | undefined,
+      pesoRaw: string | number | null | undefined,
+      tallaRaw: string | number | null | undefined,
+      cinturaRaw: string | number | null | undefined
+    ) => {
+      const peso = parseMetricNumber(pesoRaw);
+      const talla = normalizeHeightToCm(tallaRaw);
+      const cintura = normalizeWaistToCm(cinturaRaw);
+      if (peso === null && talla === null && cintura === null) return;
+      if (sourceId && seenSourceIds.has(sourceId)) return;
+      const fecha =
+        normalizeBirthDateToISO(fechaRaw) ||
+        (fechaRaw || '').slice(0, 10) ||
+        new Date().toISOString().slice(0, 10);
+      const fp = `${fecha}|${peso ?? ''}|${talla ?? ''}|${cintura ?? ''}`;
+      if (seenFingerprints.has(fp)) return;
+      if (sourceId) seenSourceIds.add(sourceId);
+      seenFingerprints.add(fp);
+
+      const bmi = calculateBMIValue(peso, talla);
+      const risk = calculateWaistToHeightRisk(cintura, talla);
+      rows.push({
+        id: `LEGACY_${sourceId || rows.length}`,
+        sourceId,
+        fecha,
+        source,
+        peso: peso ?? '',
+        talla: talla ?? '',
+        cintura: cintura ?? '',
+        imc: bmi.label || '',
+        ratio: risk.ratio !== null ? risk.ratioLabel : '',
+        riskTitle: risk.ratio !== null ? risk.title : '',
+        updatedAt: fecha,
+        persistedInWorker: false,
+      });
+    };
+
+    consolidated.morbidityRecords.forEach((r) => {
+      appendIfUnique('atenciones', r.id, r.fecha, r.peso, r.talla, r.cintura);
+    });
+
+    if (consolidated.priorityRecord) {
+      const pr = consolidated.priorityRecord;
+      pr.evoluciones.forEach((ev) => {
+        appendIfUnique(
+          'grupos-prioritarios',
+          ev.id,
+          ev.fecha,
+          ev.peso,
+          ev.talla,
+          ev.cintura
+        );
+      });
+      if (pr.evoluciones.length === 0) {
+        appendIfUnique(
+          'grupos-prioritarios',
+          `PG_BASE_${pr.id}`,
+          selectedWorker.updatedAt,
+          pr.peso,
+          pr.talla,
+          pr.cintura
+        );
+      }
+    }
+
+    consolidated.certificates.forEach((c) => {
+      appendIfUnique(
+        'certificados',
+        c.id,
+        c.issueDate,
+        c.vitals?.weight,
+        c.vitals?.height,
+        c.vitals?.waist
+      );
+    });
+
+    return rows.sort((a, b) =>
+      `${b.fecha}|${b.updatedAt}`.localeCompare(`${a.fecha}|${a.updatedAt}`)
+    );
+  }, [selectedWorker, consolidated]);
+
   // Documentos locales filtrados por nombre/cédula del trabajador
   const workerLocalDocs = useMemo(() => {
     if (!selectedWorker) return [];
@@ -331,6 +497,8 @@ export function ClinicalHistoryView({
   const handleChooseWorker = (workerId: string) => {
     setActiveId(workerId);
     setOpenTabs(DEFAULT_CLOSED_TABS);
+    setEditingAnthro(false);
+    handleClosePreview();
     onSelectWorkerId?.(workerId);
   };
 
@@ -508,8 +676,18 @@ export function ClinicalHistoryView({
 
   const handleDownloadLocalDoc = async (entry: LocalFolderDocEntry) => {
     try {
-      const fileObj = entry.file || (entry.fileHandle ? await entry.fileHandle.getFile() : null);
-      if (!fileObj) return;
+      if (entry.fileHandle && rootHandle) {
+        await ensureDirectoryPermission(rootHandle, 'read');
+      }
+      const fileObj =
+        entry.file || (entry.fileHandle ? await entry.fileHandle.getFile() : null);
+      if (!fileObj) {
+        notifyLocal(
+          'No se pudo acceder al archivo local para descargarlo. Reconecta tu carpeta e intenta nuevamente.',
+          'error'
+        );
+        return;
+      }
       const url = URL.createObjectURL(fileObj);
       const a = document.createElement('a');
       a.href = url;
@@ -518,6 +696,10 @@ export function ClinicalHistoryView({
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      notifyLocal(
+        `Documento "${entry.name}" descargado localmente (0 recursos de Firebase).`,
+        'success'
+      );
     } catch {
       notifyLocal('No se pudo descargar el archivo local.', 'error');
     }
@@ -637,6 +819,100 @@ export function ClinicalHistoryView({
   const wIngreso = formatDateDisplay(w.fechaInicio) || 'Sin registrar';
   const wSexoLabel =
     w.sexo === 'F' ? 'Femenino' : w.sexo === 'M' ? 'Masculino' : 'No especificado';
+
+  const latestCertVitals = consolidated.certificates[0]?.vitals;
+  const savedPesoKg =
+    parseMetricNumber(w.peso) ??
+    parseMetricNumber(consolidated.priorityRecord?.peso) ??
+    parseMetricNumber(latestCertVitals?.weight);
+  const savedTallaCm =
+    normalizeHeightToCm(w.talla) ??
+    normalizeHeightToCm(consolidated.priorityRecord?.talla) ??
+    normalizeHeightToCm(latestCertVitals?.height);
+  const savedCinturaCm =
+    normalizeWaistToCm(w.cintura) ??
+    normalizeWaistToCm(consolidated.priorityRecord?.cintura) ??
+    normalizeWaistToCm(latestCertVitals?.waist);
+
+  const displayedPesoKg = editingAnthro ? parseMetricNumber(pesoInput) : savedPesoKg;
+  const displayedTallaCm = editingAnthro
+    ? normalizeHeightToCm(tallaInput)
+    : savedTallaCm;
+  const displayedCinturaCm = editingAnthro
+    ? normalizeWaistToCm(cinturaInput)
+    : savedCinturaCm;
+
+  const bmiSummary = calculateBMIValue(displayedPesoKg, displayedTallaCm);
+  const cardioRisk = calculateWaistToHeightRisk(
+    displayedCinturaCm,
+    displayedTallaCm
+  );
+
+  const handleStartEditAnthro = () => {
+    setPesoInput(savedPesoKg !== null ? String(savedPesoKg) : '');
+    setTallaInput(savedTallaCm !== null ? String(savedTallaCm) : '');
+    setCinturaInput(savedCinturaCm !== null ? String(savedCinturaCm) : '');
+    setEditingAnthro(true);
+  };
+
+  const handleSaveAnthro = async () => {
+    if (!onUpdateWorker) return;
+    const nextPeso = parseMetricNumber(pesoInput);
+    const nextTallaCm = normalizeHeightToCm(tallaInput);
+    const nextCinturaCm = normalizeWaistToCm(cinturaInput);
+
+    if (
+      (pesoInput.trim() !== '' && nextPeso === null) ||
+      (tallaInput.trim() !== '' && nextTallaCm === null) ||
+      (cinturaInput.trim() !== '' && nextCinturaCm === null)
+    ) {
+      onNotify?.(
+        'Ingresa valores numéricos positivos válidos para peso, talla o cintura abdominal.',
+        'error'
+      );
+      return;
+    }
+
+    setSavingAnthro(true);
+    try {
+      await onUpdateWorker(
+        {
+          ...w,
+          peso: nextPeso ?? '',
+          talla: nextTallaCm ?? '',
+          cintura: nextCinturaCm ?? '',
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          source: 'historia-clinica',
+          fecha: new Date().toISOString().slice(0, 10),
+        }
+      );
+      setEditingAnthro(false);
+      onNotify?.(
+        `Medidas antropométricas actualizadas y sincronizadas para ${w.workerName}.`,
+        'success'
+      );
+    } finally {
+      setSavingAnthro(false);
+    }
+  };
+
+  const handleDeleteAnthroEntry = async (entryId: string) => {
+    if (!onUpdateWorker) return;
+    const nextHist = normalizeAnthropometryHistory(w.anthropometryHistory).filter(
+      (item) => item.id !== entryId
+    );
+    await onUpdateWorker(
+      {
+        ...w,
+        anthropometryHistory: nextHist,
+        updatedAt: new Date().toISOString(),
+      },
+      { replaceHistoryOnly: true }
+    );
+    onNotify?.('Registro eliminado del historial antropométrico.', 'info');
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -814,6 +1090,344 @@ export function ClinicalHistoryView({
                 Emergencia
               </strong>
             </div>
+          </div>
+
+          {/* Antropometría y Riesgo Cardiometabólico (Cintura / Talla) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Ruler className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-900 dark:text-white uppercase tracking-wide">
+                    Antropometría y Riesgo Cardiometabólico
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Cálculo automático mediante índice Cintura Abdominal ÷ Talla
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAnthroHistory((prev) => !prev)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    showAnthroHistory
+                      ? 'border-sky-500 bg-sky-600 text-white'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>
+                    Registro ({dedupedAnthropometryLog.length})
+                  </span>
+                </button>
+
+                {canEdit && onUpdateWorker && !editingAnthro && (
+                  <button
+                    type="button"
+                    onClick={handleStartEditAnthro}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>
+                      {savedPesoKg || savedTallaCm || savedCinturaCm
+                        ? 'Editar Medidas'
+                        : 'Registrar Medidas'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {editingAnthro && (
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/70">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Peso (kg)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={pesoInput}
+                    onChange={(e) => setPesoInput(e.target.value)}
+                    placeholder="Ej. 74.5"
+                    className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Talla (cm o m)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={tallaInput}
+                    onChange={(e) => setTallaInput(e.target.value)}
+                    placeholder="Ej. 170 o 1.70"
+                    className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Cintura abdominal (cm)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={cinturaInput}
+                    onChange={(e) => setCinturaInput(e.target.value)}
+                    placeholder="Ej. 84"
+                    className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold tabular-nums"
+                  />
+                </div>
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    disabled={savingAnthro}
+                    onClick={() => void handleSaveAnthro()}
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingAnthro ? 'Guardando...' : 'Guardar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAnthro(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/70">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                  <Scale className="w-3 h-3 text-sky-600 dark:text-sky-400" /> Peso
+                </span>
+                <strong className="font-extrabold text-sm text-slate-900 dark:text-white tabular-nums block mt-0.5">
+                  {displayedPesoKg !== null ? `${displayedPesoKg} kg` : 'Sin registrar'}
+                </strong>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                  {bmiSummary.label ? `IMC: ${bmiSummary.label}` : 'Masa corporal'}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/70">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                  Talla (Estatura)
+                </span>
+                <strong className="font-extrabold text-sm text-slate-900 dark:text-white tabular-nums block mt-0.5">
+                  {displayedTallaCm !== null ? `${displayedTallaCm} cm` : 'Sin registrar'}
+                </strong>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums block">
+                  {displayedTallaCm !== null
+                    ? `${(displayedTallaCm / 100).toFixed(2)} m`
+                    : 'Altura corporal'}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/70">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                  Cintura Abdominal
+                </span>
+                <strong className="font-extrabold text-sm text-slate-900 dark:text-white tabular-nums block mt-0.5">
+                  {displayedCinturaCm !== null
+                    ? `${displayedCinturaCm} cm`
+                    : 'Sin registrar'}
+                </strong>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Perímetro abdominal
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/70">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                  Cintura / Talla
+                </span>
+                <strong
+                  className={`font-extrabold text-sm tabular-nums block mt-0.5 ${
+                    cardioRisk.riskLevel === 'low'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : cardioRisk.riskLevel === 'elevated'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {cardioRisk.ratioLabel}
+                </strong>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums block">
+                  {cardioRisk.cinturaCm !== null && cardioRisk.tallaCm !== null
+                    ? `${cardioRisk.cinturaCm} ÷ ${cardioRisk.tallaCm}`
+                    : 'Ref. < 0,50'}
+                </span>
+              </div>
+            </div>
+
+            <div
+              className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+                cardioRisk.riskLevel === 'low'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                  : cardioRisk.riskLevel === 'elevated'
+                    ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-900 dark:text-rose-200'
+                    : 'bg-slate-100/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {cardioRisk.riskLevel === 'low' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              ) : cardioRisk.riskLevel === 'elevated' ? (
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              ) : (
+                <CircleDashed className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                <div className="font-extrabold">
+                  Riesgo cardiometabólico: {cardioRisk.title}
+                  {cardioRisk.ratio !== null ? ` (${cardioRisk.ratioLabel})` : ''}
+                </div>
+                <p className="text-[11px] leading-relaxed font-medium">
+                  {cardioRisk.description}
+                </p>
+              </div>
+            </div>
+
+            {showAnthroHistory && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-slate-100/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                    <History className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                    <span>
+                      Registro Cronológico de Antropometría ({dedupedAnthropometryLog.length})
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Sincronizado sin duplicados con Atenciones, Grupos Prioritarios y Certificados
+                  </span>
+                </div>
+
+                {dedupedAnthropometryLog.length === 0 ? (
+                  <p className="p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    Aún no existen mediciones antropométricas registradas para este trabajador.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto max-h-64 overflow-y-auto custom-scroll">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                          <th className="py-2 px-3 font-bold">Fecha</th>
+                          <th className="py-2 px-3 font-bold">Origen</th>
+                          <th className="py-2 px-3 font-bold">Peso</th>
+                          <th className="py-2 px-3 font-bold">Talla</th>
+                          <th className="py-2 px-3 font-bold">IMC</th>
+                          <th className="py-2 px-3 font-bold">Cintura</th>
+                          <th className="py-2 px-3 font-bold">Cint./Talla</th>
+                          <th className="py-2 px-3 font-bold">Riesgo CM</th>
+                          {canEdit && onUpdateWorker && (
+                            <th className="py-2 px-2 font-bold text-right">Acción</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {dedupedAnthropometryLog.map((entry) => {
+                          const srcMeta =
+                            ANTHROPOMETRY_SOURCE_META[entry.source] ||
+                            ANTHROPOMETRY_SOURCE_META['historia-clinica'];
+                          const rowPeso = parseMetricNumber(entry.peso);
+                          const rowTalla = normalizeHeightToCm(entry.talla);
+                          const rowCintura = normalizeWaistToCm(entry.cintura);
+                          const rowBmi = calculateBMIValue(rowPeso, rowTalla);
+                          const rowRisk = calculateWaistToHeightRisk(
+                            rowCintura,
+                            rowTalla
+                          );
+                          return (
+                            <tr
+                              key={entry.id}
+                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                            >
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap font-semibold text-slate-800 dark:text-slate-200">
+                                {formatDateDisplay(entry.fecha) || entry.fecha}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${srcMeta.badgeClass}`}
+                                >
+                                  {srcMeta.label}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap font-bold">
+                                {rowPeso !== null ? `${rowPeso} kg` : '—'}
+                              </td>
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap font-bold">
+                                {rowTalla !== null ? `${rowTalla} cm` : '—'}
+                              </td>
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                                {rowBmi.label || entry.imc || '—'}
+                              </td>
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap font-bold">
+                                {rowCintura !== null ? `${rowCintura} cm` : '—'}
+                              </td>
+                              <td
+                                className={`py-2 px-3 tabular-nums whitespace-nowrap font-extrabold ${
+                                  rowRisk.riskLevel === 'low'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : rowRisk.riskLevel === 'elevated'
+                                      ? 'text-rose-700 dark:text-rose-400'
+                                      : 'text-slate-500'
+                                }`}
+                              >
+                                {rowRisk.ratio !== null
+                                  ? rowRisk.ratioLabel
+                                  : entry.ratio || '—'}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                {rowRisk.ratio !== null ? (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      rowRisk.riskLevel === 'low'
+                                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                    }`}
+                                  >
+                                    {rowRisk.title}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">
+                                    Pendiente
+                                  </span>
+                                )}
+                              </td>
+                              {canEdit && onUpdateWorker && (
+                                <td className="py-2 px-2 text-right">
+                                  {entry.persistedInWorker ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleDeleteAnthroEntry(entry.id)
+                                      }
+                                      className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950/50 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition"
+                                      title="Eliminar este registro del historial"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400">
+                                      Módulo
+                                    </span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {w.allergies && (
@@ -1333,7 +1947,7 @@ export function ClinicalHistoryView({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {connectionMode !== 'none'
                     ? `Conectado a "${connectedFolderName}" · ${matchedCountForWorker} archivo(s) de este trabajador (0 consumo Firebase)`
-                    : 'Conecta tu carpeta local para buscar por nombre del trabajador, previsualizar y cargar sin pasar por Firebase'}
+                    : 'Conecta tu carpeta local para buscar por nombre del trabajador, cargar, previsualizar y descargar sin usar Firebase'}
                 </p>
               </div>
             </div>
@@ -1537,9 +2151,18 @@ export function ClinicalHistoryView({
                     return (
                       <div
                         key={docItem.id}
-                        className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition ${
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => void handleOpenPreview(docItem)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void handleOpenPreview(docItem);
+                          }
+                        }}
+                        className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition cursor-pointer ${
                           isActivePreview
-                            ? 'bg-teal-50/80 dark:bg-teal-950/35'
+                            ? 'bg-teal-50/90 dark:bg-teal-950/45 ring-1 ring-inset ring-teal-400/60'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                         }`}
                       >
@@ -1552,32 +2175,47 @@ export function ClinicalHistoryView({
                             <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                           )}
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-900 dark:text-white truncate">
-                              {docItem.name}
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-slate-900 dark:text-white truncate">
+                                {docItem.name}
+                              </span>
+                              {isActivePreview && (
+                                <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold shrink-0">
+                                  Seleccionado
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {docItem.relativePath} · {formatFileSize(docItem.size)}
-                              {docItem.sessionOnly ? ' · Solo sesión local' : ''}
+                              {docItem.sessionOnly ? ' · Solo sesión local (sin Firebase)' : ' · Local PC'}
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             onClick={() => void handleOpenPreview(docItem)}
-                            className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                              isActivePreview
+                                ? 'bg-teal-700 text-white'
+                                : 'bg-teal-600 hover:bg-teal-500 text-white'
+                            }`}
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            <span>Previsualizar</span>
+                            <span>{isActivePreview ? 'En vista previa' : 'Previsualizar'}</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleDownloadLocalDoc(docItem)}
-                            className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-                            title="Descargar copia"
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                            title="Descargar documento localmente"
                           >
                             <Download className="w-3.5 h-3.5" />
+                            <span>Descargar</span>
                           </button>
                         </div>
                       </div>
@@ -1589,10 +2227,13 @@ export function ClinicalHistoryView({
               {/* Visor integrado de PDF / Excel / Imagen */}
               {previewDoc && (
                 <div className="rounded-2xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider font-extrabold text-teal-300">
+                        Documento seleccionado para previsualizar y descargar (0 Firebase)
+                      </div>
                       <div className="text-xs font-bold truncate">
-                        Vista previa: {previewDoc.name}
+                        {previewDoc.name} · {formatFileSize(previewDoc.size)}
                       </div>
                       <div className="text-[11px] text-slate-300 truncate">
                         {previewDoc.relativePath}
@@ -1602,15 +2243,15 @@ export function ClinicalHistoryView({
                       <button
                         type="button"
                         onClick={() => void handleDownloadLocalDoc(previewDoc)}
-                        className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                       >
-                        <Download className="w-3 h-3" />
-                        <span>Descargar</span>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Descargar seleccionado</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleClosePreview}
-                        className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                        className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
                         title="Cerrar vista previa"
                       >
                         <X className="w-4 h-4" />

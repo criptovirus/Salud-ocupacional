@@ -20,7 +20,14 @@ import {
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
-import { normalizeMd19Record } from '../utils/clinicalCloudSync';
+import {
+  calculateBMIValue,
+  calculateWaistToHeightRisk,
+  normalizeHeightToCm,
+  normalizeMd19Record,
+  normalizeWaistToCm,
+  parseMetricNumber,
+} from '../utils/clinicalCloudSync';
 import { AutocompleteInput } from './AutocompleteInput';
 import {
   loadFieldHistory,
@@ -117,7 +124,10 @@ interface MorbidityMatrixViewProps {
   canEdit: boolean;
   isDark: boolean;
   onSaveRecords: (nextRecords: Md19Record[], forceAllMonths?: boolean) => Promise<void> | void;
-  onSyncWorkerProfile?: (worker: WorkerProfile) => Promise<void>;
+  onSyncWorkerProfile?: (
+    worker: WorkerProfile,
+    meta?: { sourceId?: string; fecha?: string }
+  ) => Promise<void>;
   onSyncVaccineFromMorbidity?: (payload: {
     workerName: string;
     fecha: string;
@@ -250,6 +260,9 @@ interface RecordFormState {
   accDias: string;
   med: string;
   pat: number[];
+  peso: string;
+  talla: string;
+  cintura: string;
   vaccineDetails: Record<string, Md19VaccineDetail>;
 }
 
@@ -276,6 +289,9 @@ function createEmptyFormState(defaultMes: string): RecordFormState {
     accDias: '0',
     med: '',
     pat: new Array(17).fill(0),
+    peso: '',
+    talla: '',
+    cintura: '',
     vaccineDetails: {},
   };
 }
@@ -1394,6 +1410,9 @@ export function MorbidityMatrixView({
       accDias: String((r.acc || [])[2] || 0),
       med: r.med || '',
       pat: Array.from({ length: 17 }, (_, i) => ((r.pat || [])[i] > 0 ? 1 : 0)),
+      peso: r.peso !== undefined && r.peso !== '' ? String(r.peso) : '',
+      talla: r.talla !== undefined && r.talla !== '' ? String(r.talla) : '',
+      cintura: r.cintura !== undefined && r.cintura !== '' ? String(r.cintura) : '',
       vaccineDetails: r.vaccineDetails
         ? Object.fromEntries(
             Object.entries(r.vaccineDetails).map(([k, v]) => [k, { ...v }])
@@ -1406,14 +1425,35 @@ export function MorbidityMatrixView({
   const handleWorkerNameChange = (nextVal: string) => {
     const key = nextVal.trim().toUpperCase();
     const info = workerDirectoryMap.get(key);
-    if (info) {
+    const sharedMatch = sharedWorkers.find(
+      (sw) => (sw.workerName || '').trim().toUpperCase() === key
+    );
+    if (info || sharedMatch) {
       setFormState((prev) => ({
         ...prev,
         nombre: nextVal,
-        cargo: info.cargo || prev.cargo,
-        areaIdx: info.areaIdx >= 0 ? info.areaIdx : prev.areaIdx,
-        edad: info.edad !== '' ? String(info.edad) : prev.edad,
-        sexo: info.sexo || prev.sexo,
+        cargo: info?.cargo || sharedMatch?.workerRole || prev.cargo,
+        areaIdx: info && info.areaIdx >= 0 ? info.areaIdx : prev.areaIdx,
+        edad:
+          info && info.edad !== ''
+            ? String(info.edad)
+            : sharedMatch?.workerAge || prev.edad,
+        sexo: info?.sexo || (sharedMatch?.sexo === 'F' ? 'F' : prev.sexo),
+        peso:
+          prev.peso ||
+          (sharedMatch?.peso !== undefined && sharedMatch.peso !== ''
+            ? String(sharedMatch.peso)
+            : ''),
+        talla:
+          prev.talla ||
+          (sharedMatch?.talla !== undefined && sharedMatch.talla !== ''
+            ? String(sharedMatch.talla)
+            : ''),
+        cintura:
+          prev.cintura ||
+          (sharedMatch?.cintura !== undefined && sharedMatch.cintura !== ''
+            ? String(sharedMatch.cintura)
+            : ''),
       }));
     } else {
       setFormState((prev) => ({ ...prev, nombre: nextVal }));
@@ -1475,6 +1515,10 @@ export function MorbidityMatrixView({
       }
     });
 
+    const parsedPeso = parseMetricNumber(formState.peso);
+    const parsedTallaCm = normalizeHeightToCm(formState.talla);
+    const parsedCinturaCm = normalizeWaistToCm(formState.cintura);
+
     const payload: Md19Record = {
       id: formState.id || `R-${Date.now()}`,
       mes: formState.mes,
@@ -1502,6 +1546,9 @@ export function MorbidityMatrixView({
       ],
       med: cleanMed,
       pat: [...formState.pat],
+      ...(parsedPeso !== null ? { peso: parsedPeso } : {}),
+      ...(parsedTallaCm !== null ? { talla: parsedTallaCm } : {}),
+      ...(parsedCinturaCm !== null ? { cintura: parsedCinturaCm } : {}),
       ...(Object.keys(cleanedVacDetails).length > 0
         ? { vaccineDetails: cleanedVacDetails }
         : {}),
@@ -1527,15 +1574,28 @@ export function MorbidityMatrixView({
     );
     if (existingShared && onSyncWorkerProfile) {
       const areaMatch = findWorkAreaByLabel(selectedAreaLabel, AREAS);
-      void onSyncWorkerProfile({
-        ...existingShared,
-        workerRole: cleanCargo || existingShared.workerRole,
-        workerAge: edad !== '' ? String(edad) : existingShared.workerAge,
-        sexo: formState.sexo || existingShared.sexo,
-        areaIdx: areaMatch.idx ?? existingShared.areaIdx,
-        workArea: areaMatch.label || selectedAreaLabel || existingShared.workArea,
-        updatedAt: new Date().toISOString(),
-      });
+      const hasAnthro =
+        parsedPeso !== null || parsedTallaCm !== null || parsedCinturaCm !== null;
+      void onSyncWorkerProfile(
+        {
+          ...existingShared,
+          workerRole: cleanCargo || existingShared.workerRole,
+          workerAge: edad !== '' ? String(edad) : existingShared.workerAge,
+          sexo: formState.sexo || existingShared.sexo,
+          areaIdx: areaMatch.idx ?? existingShared.areaIdx,
+          workArea: areaMatch.label || selectedAreaLabel || existingShared.workArea,
+          ...(parsedPeso !== null ? { peso: parsedPeso } : {}),
+          ...(parsedTallaCm !== null ? { talla: parsedTallaCm } : {}),
+          ...(parsedCinturaCm !== null ? { cintura: parsedCinturaCm } : {}),
+          updatedAt: new Date().toISOString(),
+        },
+        hasAnthro
+          ? {
+              sourceId: payload.id,
+              fecha: payload.fecha,
+            }
+          : undefined
+      );
     }
 
     if (
@@ -2436,6 +2496,89 @@ export function MorbidityMatrixView({
                   </div>
                 </div>
               </div>
+
+              {/* ANTROPOMETRÍA EN ATENCIÓN (SINCRONIZADA CON HISTORIA CLÍNICA Y GRUPOS PRIORITARIOS) */}
+              {(() => {
+                const liveBmi = calculateBMIValue(formState.peso, formState.talla);
+                const liveCardio = calculateWaistToHeightRisk(
+                  formState.cintura,
+                  formState.talla
+                );
+                return (
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        Antropometría de la Atención (actualiza Historia Clínica y Grupos Prioritarios)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {liveBmi.label && (
+                          <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold">
+                            IMC: {liveBmi.label}
+                          </span>
+                        )}
+                        {liveCardio.ratio !== null && (
+                          <span
+                            className={`px-2 py-0.5 rounded font-bold ${
+                              liveCardio.riskLevel === 'low'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            Cintura/Talla: {liveCardio.ratioLabel} ({liveCardio.title})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1">
+                          Peso (kg)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={formState.peso}
+                          onChange={(e) =>
+                            setFormState((p) => ({ ...p, peso: e.target.value }))
+                          }
+                          placeholder="Ej. 74.5"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1">
+                          Talla (cm o m)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={formState.talla}
+                          onChange={(e) =>
+                            setFormState((p) => ({ ...p, talla: e.target.value }))
+                          }
+                          placeholder="Ej. 170 o 1.70"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1">
+                          Cintura abdominal (cm)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={formState.cintura}
+                          onChange={(e) =>
+                            setFormState((p) => ({ ...p, cintura: e.target.value }))
+                          }
+                          placeholder="Ej. 84"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* SECCIÓN 3: INMUNIZACIONES Y MOTIVO DE ATENCIÓN */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

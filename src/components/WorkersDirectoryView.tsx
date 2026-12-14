@@ -389,6 +389,10 @@ export function WorkersDirectoryView({
       finalEstado === 'Retirado' ? fechaRetiro.trim() || todayISO : '';
     const normIngreso = normalizeBirthDateToISO(fechaInicio);
 
+    const existingEdited = editingOriginalId
+      ? workers.find((w) => w.workerId.trim() === editingOriginalId.trim())
+      : undefined;
+
     const payload: WorkerProfile = {
       workerName: cleanName,
       workerId: cleanCedula,
@@ -405,6 +409,15 @@ export function WorkersDirectoryView({
       phone: phone.trim(),
       estado: finalEstado,
       fechaRetiro: finalRetiro,
+      ...(existingEdited?.peso !== undefined && existingEdited.peso !== ''
+        ? { peso: existingEdited.peso }
+        : {}),
+      ...(existingEdited?.talla !== undefined && existingEdited.talla !== ''
+        ? { talla: existingEdited.talla }
+        : {}),
+      ...(existingEdited?.cintura !== undefined && existingEdited.cintura !== ''
+        ? { cintura: existingEdited.cintura }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
 

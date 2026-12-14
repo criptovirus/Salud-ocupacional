@@ -129,6 +129,26 @@ export function normalizeCedulaInput(raw: unknown): string {
   return str;
 }
 
+export type AnthropometrySource =
+  | 'historia-clinica'
+  | 'atenciones'
+  | 'grupos-prioritarios'
+  | 'certificados';
+
+export interface AnthropometryEntry {
+  id: string;
+  sourceId?: string;
+  fecha: string;
+  source: AnthropometrySource;
+  peso?: number | '';
+  talla?: number | '';
+  cintura?: number | '';
+  imc?: string;
+  ratio?: string;
+  riskTitle?: string;
+  updatedAt: string;
+}
+
 export interface WorkerProfile {
   workerId: string;
   workerName: string;
@@ -146,6 +166,10 @@ export interface WorkerProfile {
   estado?: 'Activo' | 'Retirado';
   fechaRetiro?: string;
   fechaInicio?: string;
+  peso?: number | '';
+  talla?: number | '';
+  cintura?: number | '';
+  anthropometryHistory?: AnthropometryEntry[];
   updatedAt: string;
 }
 
@@ -161,6 +185,8 @@ export interface PriorityEvolution {
   fr: number | '';
   sato2: number | '';
   peso: number | '';
+  talla?: number | '';
+  cintura?: number | '';
   diagnostico: string;
   diagnosticos?: string[];
   tratamiento: string;
@@ -179,6 +205,7 @@ export interface PriorityWorkerRecord {
   fechaInicio: string;
   peso: number | '';
   talla: number | '';
+  cintura?: number | '';
   imc: string;
   pa: string;
   sangre: string;
@@ -306,6 +333,7 @@ export interface VitalSigns {
   glu: string;
   weight: string;
   height: string;
+  waist?: string;
   imc: string;
 }
 
@@ -463,6 +491,9 @@ export interface Md19Record {
   acc: number[];
   med: string;
   pat: number[];
+  peso?: number | '';
+  talla?: number | '';
+  cintura?: number | '';
   vaccineDetails?: Record<string, Md19VaccineDetail>;
 }
 
