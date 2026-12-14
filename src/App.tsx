@@ -13,6 +13,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
   BriefcaseMedical,
   Building2,
   Check,
@@ -250,6 +251,11 @@ const PasswordModal = lazy(() =>
 );
 const ConfirmModal = lazy(() =>
   import('./components/ConfirmModal').then((m) => ({ default: m.ConfirmModal }))
+);
+const InductionModal = lazy(() =>
+  import('./components/InductionModal').then((m) => ({
+    default: m.InductionModal,
+  }))
 );
 
 const COLLECTIONS = {
@@ -780,6 +786,7 @@ export default function App() {
     };
   });
   const [isEditingNavLabels, setIsEditingNavLabels] = useState(false);
+  const [inductionOpen, setInductionOpen] = useState(false);
   const [draftNavLabels, setDraftNavLabels] =
     useState<Record<AppTab, string>>(navLabels);
   const [navOrder, setNavOrder] = useState<AppTab[]>(() =>
@@ -3752,6 +3759,15 @@ export default function App() {
               </button>
             </div>
             <button
+              type="button"
+              onClick={() => setInductionOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              title="Abrir guía de inducción de la plataforma"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">Inducción</span>
+            </button>
+            <button
               ref={themeBtnRef}
               type="button"
               onClick={toggleTheme}
@@ -4297,6 +4313,30 @@ export default function App() {
               const fn = confirmState.onConfirm;
               setConfirmState((prev) => ({ ...prev, open: false }));
               fn();
+            }}
+          />
+        )}
+
+        {inductionOpen && (
+          <InductionModal
+            open={inductionOpen}
+            onClose={() => setInductionOpen(false)}
+            currentUser={currentUser}
+            onNavigateTab={(tab) => {
+              if (tab === 'certificate-form') {
+                openNewCertificate(null);
+              } else {
+                setActiveTab(tab);
+              }
+            }}
+            onDownloadPdf={async () => {
+              const { generateAppInductionPdf } = await import(
+                './utils/pdfGenerators'
+              );
+              await generateAppInductionPdf(
+                currentUser.fullName || currentUser.email
+              );
+              notify('Guía de Inducción en PDF descargada.', 'success');
             }}
           />
         )}

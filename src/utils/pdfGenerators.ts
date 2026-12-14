@@ -30,6 +30,7 @@ import {
   parseMetricNumber,
 } from './clinicalCloudSync';
 import { buildVaccineBreakdown } from './vaccineScheme';
+import { INDUCTION_MODULES, INDUCTION_ROLES_INFO } from '../data/inductionData';
 
 async function loadPdfLibs() {
   const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([
@@ -1805,5 +1806,118 @@ export async function generateInventoryPdf(
     all: 'Inventario_Completo_SSO',
   };
   doc.save(`${filePrefix[payload.section]}_${todayIso}.pdf`);
+}
+
+export async function generateAppInductionPdf(generatedBy?: string): Promise<void> {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const w = doc.internal.pageSize.getWidth();
+  const m = 14;
+  const todayIso = getTodayISO();
+
+  // Header Banner
+  doc.setFillColor(11, 37, 69);
+  doc.roundedRect(m, 12, w - m * 2, 23, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text('GUÍA DE INDUCCIÓN — SISTEMA DOCUMENTAL SSO', m + 5, 20.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(167, 243, 208);
+  const subParts = [
+    'Manual Operativo de Módulos, Roles y Flujos Conectados',
+    `Emisión: ${formatDateToDDMMYYYY(todayIso)} ${getNowHHMM()}`,
+    generatedBy ? `Usuario: ${generatedBy}` : '',
+  ].filter(Boolean);
+  doc.text(sanitizePdfText(subParts.join('  |  ')), m + 5, 27);
+
+  let currentY = 41;
+
+  // 1. Roles y Permisos
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('1. Roles y Niveles de Acceso', m, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: {
+      fontSize: 7.8,
+      cellPadding: 2.2,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+      textColor: [15, 23, 42],
+      overflow: 'linebreak',
+    },
+    headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 52, fontStyle: 'bold' },
+      1: { cellWidth: 'auto' },
+    },
+    head: [['Rol en la Plataforma', 'Alcance y Permisos']],
+    body: INDUCTION_ROLES_INFO.map((r) => [
+      sanitizePdfText(r.role),
+      sanitizePdfText(r.scope),
+    ]),
+  });
+
+  currentY = getLastAutoTableY(doc) + 7;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text('2. Mapa Detallado de Módulos del Sistema', m, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 2.5,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: {
+      fontSize: 7.4,
+      cellPadding: 2.2,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+      valign: 'top',
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+    },
+    headStyles: { fillColor: [11, 37, 69], textColor: 255, fontStyle: 'bold', fontSize: 7.6 },
+    columnStyles: {
+      0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+      1: { cellWidth: 38, fontStyle: 'bold' },
+      2: { cellWidth: 74 },
+      3: { cellWidth: 58 },
+    },
+    head: [['Paso', 'Apartado / Módulo', 'Propósito y Acciones Clave', 'Conexiones y Reportes']],
+    body: INDUCTION_MODULES.map((mod) => [
+      mod.stepNumber,
+      sanitizePdfText(`${mod.title}\n(${mod.subtitle})`),
+      sanitizePdfText(
+        `${mod.summary}\n• ${mod.actions.join('\n• ')}`
+      ),
+      sanitizePdfText(
+        `Conexiones:\n- ${mod.connections.join('\n- ')}\n\nSalidas:\n✓ ${mod.outputs.join('\n✓ ')}`
+      ),
+    ]),
+  });
+
+  const pageCount = doc.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      sanitizePdfText(
+        `Sistema Documental SSO · Guía de Inducción · Página ${i} de ${pageCount}`
+      ),
+      m,
+      290
+    );
+  }
+
+  doc.save(`Induccion_Sistema_Documental_SSO_${todayIso}.pdf`);
 }
 
