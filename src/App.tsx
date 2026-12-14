@@ -27,6 +27,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -51,6 +52,8 @@ import {
   type BotiquinInspection,
   type CertificateRecord,
   type CompanyAreasItem,
+  type InventoryItem,
+  type InventoryMovement,
   type Md19Record,
   type Md19VaccineDetail,
   type OpenWorkerTarget,
@@ -81,6 +84,7 @@ import {
   buildAreasCloudOp,
   buildBotiquinesCloudBatchOps,
   buildImmunizationsCloudBatchOps,
+  buildInventoryCloudBatchOps,
   buildMorbidityCloudBatchOps,
   buildPendNotesCloudOp,
   buildPendSectionsCloudOp,
@@ -91,12 +95,18 @@ import {
   COMPANIES_STORAGE_KEY,
   flattenCompanyAreas,
   IMM_STORAGE_KEY,
+  INVENTORY_DESTINATIONS_STORAGE_KEY,
+  INVENTORY_ITEMS_STORAGE_KEY,
+  INVENTORY_MOVEMENTS_STORAGE_KEY,
   loadInitialBotiquinCatalog,
   loadInitialBotiquinInspections,
   loadInitialBotiquinLocations,
   loadInitialBotiquinResponsables,
   loadInitialCompanyAreas,
   loadInitialImmunizationWorkers,
+  loadInitialInventoryDestinations,
+  loadInitialInventoryItems,
+  loadInitialInventoryMovements,
   loadInitialMorbidityRecords,
   loadInitialPendNotes,
   loadInitialPendSections,
@@ -112,6 +122,8 @@ import {
   normalizeCompanyAreasList,
   normalizeCompanyName,
   normalizeHeightToCm,
+  normalizeInventoryItem,
+  normalizeInventoryMovement,
   normalizeMd19Record,
   normalizePendQuickNote,
   normalizePendSection,
@@ -123,6 +135,7 @@ import {
   parseAreasFromCloudDocs,
   parseBotiquinesFromCloudDocs,
   parseImmunizationsFromCloudDocs,
+  parseInventoryFromCloudDocs,
   parseMorbidityFromCloudDocs,
   parsePendFromCloudDocs,
   parsePriorityGroupsFromCloudDocs,
@@ -138,6 +151,9 @@ import {
   saveBotiquinResponsablesToLocal,
   saveCompanyAreasToLocal,
   saveImmunizationsToLocal,
+  saveInventoryDestinationsToLocal,
+  saveInventoryItemsToLocal,
+  saveInventoryMovementsToLocal,
   saveMorbidityToLocal,
   savePendNotesToLocal,
   savePendSectionsToLocal,
@@ -200,6 +216,11 @@ const PendingTasksView = lazy(() =>
 const BotiquinesView = lazy(() =>
   import('./components/BotiquinesView').then((m) => ({
     default: m.BotiquinesView,
+  }))
+);
+const InventoryView = lazy(() =>
+  import('./components/InventoryView').then((m) => ({
+    default: m.InventoryView,
   }))
 );
 const WorkersDirectoryView = lazy(() =>
@@ -270,6 +291,7 @@ const DEFAULT_NAV_ORDER: AppTab[] = [
   'priority-groups',
   'pending-tasks',
   'botiquines',
+  'inventory',
   'workers',
   'clinical-history',
   'operational-areas',
@@ -309,6 +331,7 @@ const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   'priority-groups': 'Grupos Prioritarios',
   'pending-tasks': 'Pendientes',
   botiquines: 'Botiquines',
+  inventory: 'Inventario',
   workers: 'Directorio Trabajadores',
   'clinical-history': 'Historia Clínica',
   'operational-areas': 'Empresas y Áreas',
@@ -617,6 +640,15 @@ export default function App() {
   const [botiquinCatalog, setBotiquinCatalog] = useState<BotiquinCatalogItem[]>(
     () => loadInitialBotiquinCatalog()
   );
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>(() =>
+    loadInitialInventoryItems()
+  );
+  const [inventoryMovements, setInventoryMovements] = useState<
+    InventoryMovement[]
+  >(() => loadInitialInventoryMovements());
+  const [inventoryDestinations, setInventoryDestinations] = useState<string[]>(
+    () => loadInitialInventoryDestinations()
+  );
   const [companyAreas, setCompanyAreas] = useState<CompanyAreasItem[]>(() =>
     loadInitialCompanyAreas()
   );
@@ -642,11 +674,16 @@ export default function App() {
   const botiquinLocationsRef = useRef<string[]>(botiquinLocations);
   const botiquinResponsablesRef = useRef<string[]>(botiquinResponsables);
   const botiquinCatalogRef = useRef<BotiquinCatalogItem[]>(botiquinCatalog);
+  const inventoryItemsRef = useRef<InventoryItem[]>(inventoryItems);
+  const inventoryMovementsRef =
+    useRef<InventoryMovement[]>(inventoryMovements);
+  const inventoryDestinationsRef = useRef<string[]>(inventoryDestinations);
   const companyAreasRef = useRef<CompanyAreasItem[]>(companyAreas);
   const operationalAreasRef = useRef<string[]>(operationalAreas);
   const immChunkCountRef = useRef<number>(0);
   const pgChunkCountRef = useRef<number>(0);
   const botiquinesChunkCountRef = useRef<number>(0);
+  const inventoryChunkCountRef = useRef<number>(0);
   const morbMigratedRef = useRef<boolean>(false);
   const immMigratedRef = useRef<boolean>(false);
   const pgMigratedRef = useRef<boolean>(false);
@@ -654,6 +691,7 @@ export default function App() {
   const pendNotesMigratedRef = useRef<boolean>(false);
   const teamUsersMigratedRef = useRef<boolean>(false);
   const botiquinesMigratedRef = useRef<boolean>(false);
+  const inventoryMigratedRef = useRef<boolean>(false);
   const botiquinesPendSeededRef = useRef<boolean>(false);
   const areasMigratedRef = useRef<boolean>(false);
   const cleanupNonDirRanRef = useRef<boolean>(false);
@@ -674,6 +712,9 @@ export default function App() {
   botiquinLocationsRef.current = botiquinLocations;
   botiquinResponsablesRef.current = botiquinResponsables;
   botiquinCatalogRef.current = botiquinCatalog;
+  inventoryItemsRef.current = inventoryItems;
+  inventoryMovementsRef.current = inventoryMovements;
+  inventoryDestinationsRef.current = inventoryDestinations;
   companyAreasRef.current = companyAreas;
   operationalAreasRef.current = operationalAreas;
   const [protocolTemplates, setProtocolTemplates] = useState<ProtocolTemplates>(
@@ -728,6 +769,7 @@ export default function App() {
       'pending-tasks':
         saved['pending-tasks'] || DEFAULT_NAV_LABELS['pending-tasks'],
       botiquines: saved.botiquines || DEFAULT_NAV_LABELS.botiquines,
+      inventory: saved.inventory || DEFAULT_NAV_LABELS.inventory,
       workers: saved.workers || DEFAULT_NAV_LABELS.workers,
       'clinical-history':
         saved['clinical-history'] || DEFAULT_NAV_LABELS['clinical-history'],
@@ -869,6 +911,31 @@ export default function App() {
           const parsed = JSON.parse(ev.newValue);
           if (Array.isArray(parsed)) {
             setBotiquinCatalog(normalizeBotiquinCatalogList(parsed));
+          }
+        } else if (ev.key === INVENTORY_ITEMS_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setInventoryItems(
+              parsed
+                .map((item, idx) => normalizeInventoryItem(item, idx))
+                .filter((item) => item.name !== '')
+            );
+          }
+        } else if (ev.key === INVENTORY_MOVEMENTS_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setInventoryMovements(
+              parsed.map((item, idx) => normalizeInventoryMovement(item, idx))
+            );
+          }
+        } else if (ev.key === INVENTORY_DESTINATIONS_STORAGE_KEY) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) {
+            setInventoryDestinations(
+              Array.from(
+                new Set(parsed.map((s) => String(s).trim()).filter(Boolean))
+              )
+            );
           }
         } else if (ev.key === STORAGE_KEYS.FONT_SIZE) {
           const parsed = parseInt(ev.newValue, 10);
@@ -1325,6 +1392,7 @@ export default function App() {
 
               const pendParsed = parsePendFromCloudDocs(cloudDocs);
               const botiquinesParsed = parseBotiquinesFromCloudDocs(cloudDocs);
+              const inventoryParsed = parseInventoryFromCloudDocs(cloudDocs);
 
               const effectiveBotiquinInspections = botiquinesParsed.initialized
                 ? botiquinesParsed.inspections
@@ -1484,6 +1552,37 @@ export default function App() {
                   void fb.commitCloudBatch(ops);
                 }
               }
+
+              // Inventario de Insumos (Entradas, Salidas y Destinos)
+              if (inventoryParsed.initialized) {
+                inventoryMigratedRef.current = true;
+                inventoryChunkCountRef.current = inventoryParsed.chunkCount;
+                setInventoryItems(inventoryParsed.items);
+                saveInventoryItemsToLocal(inventoryParsed.items);
+                setInventoryMovements(inventoryParsed.movements);
+                saveInventoryMovementsToLocal(inventoryParsed.movements);
+                setInventoryDestinations(inventoryParsed.destinations);
+                saveInventoryDestinationsToLocal(inventoryParsed.destinations);
+              } else if (isEditor && !inventoryMigratedRef.current) {
+                inventoryMigratedRef.current = true;
+                if (
+                  inventoryItemsRef.current.length > 0 ||
+                  inventoryMovementsRef.current.length > 0 ||
+                  inventoryDestinationsRef.current.length > 0
+                ) {
+                  const { ops, newChunkCount } = buildInventoryCloudBatchOps(
+                    inventoryItemsRef.current,
+                    inventoryMovementsRef.current,
+                    inventoryDestinationsRef.current,
+                    0,
+                    userEmail
+                  );
+                  inventoryChunkCountRef.current = newChunkCount;
+                  if (ops.length > 0) {
+                    void fb.commitCloudBatch(ops);
+                  }
+                }
+              }
             }
           ),
           fb.subscribeDoc<Partial<ProtocolTemplates>>(
@@ -1520,6 +1619,7 @@ export default function App() {
                 'pending-tasks':
                   cloudLabels['pending-tasks'] || prev['pending-tasks'],
                 botiquines: cloudLabels.botiquines || prev.botiquines,
+                inventory: cloudLabels.inventory || prev.inventory,
                 workers: cloudLabels.workers || prev.workers,
                 'clinical-history':
                   cloudLabels['clinical-history'] || prev['clinical-history'],
@@ -1640,6 +1740,8 @@ export default function App() {
 
   const handleLogout = async () => {
     welcomedSessionUidRef.current = null;
+    inventoryMigratedRef.current = false;
+    inventoryChunkCountRef.current = 0;
     setWelcomeBanner(null);
     setAuthInfo(null);
     const fb = await import('./services/firebase');
@@ -2546,6 +2648,52 @@ export default function App() {
     [currentUser, notify]
   );
 
+  const handleSaveInventory = useCallback(
+    async (
+      nextItems: InventoryItem[],
+      nextMovements: InventoryMovement[],
+      nextDestinations: string[]
+    ) => {
+      const normalizedItems = nextItems
+        .map((item, idx) => normalizeInventoryItem(item, idx))
+        .filter((item) => item.name !== '');
+      const normalizedMovements = nextMovements.map((mov, idx) =>
+        normalizeInventoryMovement(mov, idx)
+      );
+      const normalizedDestinations = Array.from(
+        new Set(nextDestinations.map((d) => d.trim()).filter(Boolean))
+      );
+
+      setInventoryItems(normalizedItems);
+      setInventoryMovements(normalizedMovements);
+      setInventoryDestinations(normalizedDestinations);
+      saveInventoryItemsToLocal(normalizedItems);
+      saveInventoryMovementsToLocal(normalizedMovements);
+      saveInventoryDestinationsToLocal(normalizedDestinations);
+
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildInventoryCloudBatchOps(
+        normalizedItems,
+        normalizedMovements,
+        normalizedDestinations,
+        inventoryChunkCountRef.current,
+        currentUser.email || currentUser.uid
+      );
+      inventoryChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, notify]
+  );
+
   const handleSyncBotiquinesSection = useCallback(async () => {
     const { sections: syncedPendSections, changed } =
       syncBotiquinesIntoPendSections(
@@ -2942,6 +3090,8 @@ export default function App() {
         DEFAULT_NAV_LABELS['pending-tasks'],
       botiquines:
         draftNavLabels.botiquines.trim() || DEFAULT_NAV_LABELS.botiquines,
+      inventory:
+        draftNavLabels.inventory.trim() || DEFAULT_NAV_LABELS.inventory,
       workers: draftNavLabels.workers.trim() || DEFAULT_NAV_LABELS.workers,
       'clinical-history':
         draftNavLabels['clinical-history'].trim() ||
@@ -3056,6 +3206,12 @@ export default function App() {
       id: 'botiquines',
       label: navLabels.botiquines,
       icon: BriefcaseMedical,
+      visible: true,
+    },
+    {
+      id: 'inventory',
+      label: navLabels.inventory,
+      icon: Package,
       visible: true,
     },
     {
@@ -3931,6 +4087,22 @@ export default function App() {
                 canEdit={canEdit}
                 isDark={isDark}
                 onSaveBotiquines={handleSaveBotiquines}
+                onRequestConfirm={requestConfirm}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryView
+                items={inventoryItems}
+                movements={inventoryMovements}
+                customDestinations={inventoryDestinations}
+                operationalAreas={operationalAreas}
+                botiquinLocations={botiquinLocations}
+                botiquinCatalog={botiquinCatalog}
+                currentUser={currentUser}
+                canEdit={canEdit}
+                onSaveInventory={handleSaveInventory}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />

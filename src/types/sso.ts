@@ -31,6 +31,7 @@ export type AppTab =
   | 'priority-groups'
   | 'pending-tasks'
   | 'botiquines'
+  | 'inventory'
   | 'workers'
   | 'clinical-history'
   | 'operational-areas'
@@ -702,3 +703,66 @@ export interface ToastItem {
   message: string;
   type: 'success' | 'error' | 'info';
 }
+
+export type InventoryMovementType = 'entrada' | 'salida';
+
+export const INVENTORY_CATEGORIES = [
+  'Medicamentos',
+  'Material de Curación',
+  'Bioseguridad y EPP',
+  'Insumos Médicos',
+  'Reposición Botiquines',
+  'Equipos e Instrumental',
+  'Otros',
+] as const;
+
+export const INVENTORY_UNITS = [
+  'Unidad',
+  'Caja',
+  'Paquete',
+  'Frasco',
+  'Botella',
+  'Rollo',
+  'Par',
+  'Sobre',
+  'Ampolla',
+  'Blíster',
+  'Kit',
+  'Litro',
+] as const;
+
+export interface InventoryItem {
+  id: string;
+  code?: string;
+  name: string;
+  category: string;
+  unit: string;
+  stock: number;
+  minStock: number;
+  lote?: string;
+  expiryDate?: string;
+  location?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  itemId: string;
+  itemName: string;
+  unit: string;
+  type: InventoryMovementType;
+  quantity: number;
+  stockBefore: number;
+  stockAfter: number;
+  fecha: string;
+  hora?: string;
+  destination?: string;
+  originOrSupplier?: string;
+  responsible?: string;
+  reference?: string;
+  notes?: string;
+  createdBy?: string;
+  createdAt: string;
+}
+

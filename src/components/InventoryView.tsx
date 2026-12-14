@@ -1,0 +1,2054 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  FileSpreadsheet,
+  FileText,
+  History,
+  MapPin,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
+import type { InventoryPdfSection } from '../utils/pdfGenerators';
+import {
+  INVENTORY_CATEGORIES,
+  INVENTORY_UNITS,
+  type BotiquinCatalogItem,
+  type InventoryItem,
+  type InventoryMovement,
+  type InventoryMovementType,
+  type ToastItem,
+  type UserAccount,
+} from '../types/sso';
+
+type InventorySubTab = 'stock' | 'movements' | 'destinations';
+
+interface InventoryViewProps {
+  items: InventoryItem[];
+  movements: InventoryMovement[];
+  customDestinations: string[];
+  operationalAreas: string[];
+  botiquinLocations: string[];
+  botiquinCatalog: BotiquinCatalogItem[];
+  currentUser: UserAccount;
+  canEdit: boolean;
+  onSaveInventory: (
+    nextItems: InventoryItem[],
+    nextMovements: InventoryMovement[],
+    nextDestinations: string[]
+  ) => Promise<void> | void;
+  onRequestConfirm: (
+    title: string,
+    message: string,
+    onConfirm: () => void,
+    confirmLabel?: string
+  ) => void;
+  onNotify: (message: string, type?: ToastItem['type']) => void;
+}
+
+function getTodayISO(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+}
+
+function getNowHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatDateDMY(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function getExpiryStatus(
+  expiryDate?: string,
+  refDate = getTodayISO()
+): 'none' | 'ok' | 'soon' | 'expired' {
+  if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return 'none';
+  const exp = new Date(`${expiryDate}T00:00:00`);
+  const ref = new Date(`${refDate}T00:00:00`);
+  if (Number.isNaN(exp.getTime()) || Number.isNaN(ref.getTime())) return 'none';
+  const diffDays = Math.ceil((exp.getTime() - ref.getTime()) / 86400000);
+  if (diffDays < 0) return 'expired';
+  if (diffDays <= 45) return 'soon';
+  return 'ok';
+}
+
+export function InventoryView({
+  items,
+  movements,
+  customDestinations,
+  operationalAreas,
+  botiquinLocations,
+  botiquinCatalog,
+  currentUser,
+  canEdit,
+  onSaveInventory,
+  onRequestConfirm,
+  onNotify,
+}: InventoryViewProps) {
+  const [subTab, setSubTab] = useState<InventorySubTab>('stock');
+
+  // Filters: Existencias
+  const [stockSearch, setStockSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [stockAlertFilter, setStockAlertFilter] = useState<
+    'all' | 'low' | 'available' | 'expiring'
+  >('all');
+
+  // Filters: Movimientos
+  const [movSearch, setMovSearch] = useState('');
+  const [movTypeFilter, setMovTypeFilter] = useState<'all' | InventoryMovementType>('all');
+  const [movDestFilter, setMovDestFilter] = useState<string>('ALL');
+  const [movDateFrom, setMovDateFrom] = useState('');
+  const [movDateTo, setMovDateTo] = useState('');
+
+  // Filters: Destinos
+  const [destSearch, setDestSearch] = useState('');
+
+  // Modal: Nuevo / Editar Insumo
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [itemForm, setItemForm] = useState({
+    code: '',
+    name: '',
+    category: 'Insumos Médicos',
+    unit: 'Unidad',
+    stock: '0',
+    minStock: '5',
+    lote: '',
+    expiryDate: '',
+    location: 'Dispensario Médico / Bodega SSO',
+    notes: '',
+  });
+
+  // Modal: Registrar Entrada o Salida
+  const [movModalOpen, setMovModalOpen] = useState(false);
+  const [movForm, setMovForm] = useState({
+    type: 'salida' as InventoryMovementType,
+    itemId: '',
+    quantity: '1',
+    fecha: getTodayISO(),
+    hora: getNowHHMM(),
+    destination: '',
+    originOrSupplier: '',
+    responsible: currentUser.fullName || '',
+    reference: '',
+    lote: '',
+    expiryDate: '',
+    notes: '',
+  });
+  const [saving, setSaving] = useState(false);
+
+  const destinationSuggestions = useMemo(() => {
+    const map = new Map<string, string>();
+    const addDest = (val?: string) => {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      const key = clean.toUpperCase();
+      if (!map.has(key)) map.set(key, clean);
+    };
+
+    customDestinations.forEach(addDest);
+    movements.forEach((m) => addDest(m.destination));
+    operationalAreas.forEach(addDest);
+    botiquinLocations.forEach(addDest);
+    botiquinCatalog.forEach((kit) => {
+      const label = [kit.registroPlaca, kit.ubicacion].filter(Boolean).join(' - ');
+      if (label) addDest(label);
+    });
+    addDest('Dispensario Médico');
+    addDest('Atención Médica Ocupacional');
+
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [
+    customDestinations,
+    movements,
+    operationalAreas,
+    botiquinLocations,
+    botiquinCatalog,
+  ]);
+
+  const categoriesList = useMemo(() => {
+    const set = new Set<string>(INVENTORY_CATEGORIES);
+    items.forEach((it) => {
+      if (it.category) set.add(it.category);
+    });
+    return Array.from(set);
+  }, [items]);
+
+  const summary = useMemo(() => {
+    let totalUnits = 0;
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+    let expiringCount = 0;
+
+    items.forEach((it) => {
+      totalUnits += it.stock;
+      if (it.stock <= 0) outOfStockCount += 1;
+      else if (it.minStock > 0 && it.stock <= it.minStock) lowStockCount += 1;
+      const exp = getExpiryStatus(it.expiryDate);
+      if (exp === 'expired' || exp === 'soon') expiringCount += 1;
+    });
+
+    const today = getTodayISO();
+    const thisMonth = today.slice(0, 7);
+    let entriesMonth = 0;
+    let exitsMonth = 0;
+    movements.forEach((m) => {
+      if ((m.fecha || '').startsWith(thisMonth)) {
+        if (m.type === 'entrada') entriesMonth += m.quantity;
+        else exitsMonth += m.quantity;
+      }
+    });
+
+    return {
+      totalItems: items.length,
+      totalUnits,
+      lowStockCount,
+      outOfStockCount,
+      expiringCount,
+      entriesMonth,
+      exitsMonth,
+      totalMovements: movements.length,
+    };
+  }, [items, movements]);
+
+  const filteredItems = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    return [...items]
+      .filter((it) => {
+        if (categoryFilter !== 'ALL' && it.category !== categoryFilter) {
+          return false;
+        }
+        if (stockAlertFilter === 'low') {
+          if (!(it.stock <= 0 || (it.minStock > 0 && it.stock <= it.minStock))) {
+            return false;
+          }
+        } else if (stockAlertFilter === 'available') {
+          if (it.stock <= 0) return false;
+        } else if (stockAlertFilter === 'expiring') {
+          const exp = getExpiryStatus(it.expiryDate);
+          if (exp !== 'expired' && exp !== 'soon') return false;
+        }
+        if (!q) return true;
+        return (
+          it.name.toLowerCase().includes(q) ||
+          (it.code || '').toLowerCase().includes(q) ||
+          it.category.toLowerCase().includes(q) ||
+          (it.lote || '').toLowerCase().includes(q) ||
+          (it.location || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [items, stockSearch, categoryFilter, stockAlertFilter]);
+
+  const movementDestinations = useMemo(() => {
+    const set = new Set<string>();
+    movements.forEach((m) => {
+      if (m.destination) set.add(m.destination);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [movements]);
+
+  const filteredMovements = useMemo(() => {
+    const q = movSearch.trim().toLowerCase();
+    return [...movements]
+      .filter((m) => {
+        if (movTypeFilter !== 'all' && m.type !== movTypeFilter) return false;
+        if (movDestFilter !== 'ALL' && (m.destination || '') !== movDestFilter) {
+          return false;
+        }
+        if (movDateFrom && (m.fecha || '') < movDateFrom) return false;
+        if (movDateTo && (m.fecha || '') > movDateTo) return false;
+        if (!q) return true;
+        return (
+          m.itemName.toLowerCase().includes(q) ||
+          (m.destination || '').toLowerCase().includes(q) ||
+          (m.originOrSupplier || '').toLowerCase().includes(q) ||
+          (m.responsible || '').toLowerCase().includes(q) ||
+          (m.reference || '').toLowerCase().includes(q) ||
+          (m.notes || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        `${b.fecha}|${b.hora || ''}|${b.createdAt}`.localeCompare(
+          `${a.fecha}|${a.hora || ''}|${a.createdAt}`
+        )
+      );
+  }, [movements, movSearch, movTypeFilter, movDestFilter, movDateFrom, movDateTo]);
+
+  const exitsByDestination = useMemo(() => {
+    interface DestSummary {
+      destination: string;
+      dispatchCount: number;
+      totalUnits: number;
+      lastDate: string;
+      itemsMap: Map<string, { itemName: string; unit: string; totalQty: number; lastDate: string }>;
+    }
+    const map = new Map<string, DestSummary>();
+
+    movements.forEach((m) => {
+      if (m.type !== 'salida') return;
+      const destName = (m.destination || '').trim() || 'Destino sin especificar';
+      const key = destName.toUpperCase();
+      const entry = map.get(key) || {
+        destination: destName,
+        dispatchCount: 0,
+        totalUnits: 0,
+        lastDate: '',
+        itemsMap: new Map(),
+      };
+      entry.dispatchCount += 1;
+      entry.totalUnits += m.quantity;
+      if ((m.fecha || '') > entry.lastDate) entry.lastDate = m.fecha || '';
+
+      const itemKey = m.itemName.toUpperCase();
+      const prevItem = entry.itemsMap.get(itemKey) || {
+        itemName: m.itemName,
+        unit: m.unit,
+        totalQty: 0,
+        lastDate: '',
+      };
+      prevItem.totalQty += m.quantity;
+      if ((m.fecha || '') > prevItem.lastDate) prevItem.lastDate = m.fecha || '';
+      entry.itemsMap.set(itemKey, prevItem);
+      map.set(key, entry);
+    });
+
+    const q = destSearch.trim().toLowerCase();
+    return Array.from(map.values())
+      .map((entry) => ({
+        destination: entry.destination,
+        dispatchCount: entry.dispatchCount,
+        totalUnits: entry.totalUnits,
+        lastDate: entry.lastDate,
+        items: Array.from(entry.itemsMap.values()).sort(
+          (a, b) => b.totalQty - a.totalQty
+        ),
+      }))
+      .filter((entry) => {
+        if (!q) return true;
+        return (
+          entry.destination.toLowerCase().includes(q) ||
+          entry.items.some((i) => i.itemName.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || b.totalUnits - a.totalUnits);
+  }, [movements, destSearch]);
+
+  const openNewItemModal = () => {
+    setEditingItemId(null);
+    setItemForm({
+      code: '',
+      name: '',
+      category: 'Insumos Médicos',
+      unit: 'Unidad',
+      stock: '0',
+      minStock: '5',
+      lote: '',
+      expiryDate: '',
+      location: 'Dispensario Médico / Bodega SSO',
+      notes: '',
+    });
+    setItemModalOpen(true);
+  };
+
+  const openEditItemModal = (item: InventoryItem) => {
+    setEditingItemId(item.id);
+    setItemForm({
+      code: item.code || '',
+      name: item.name,
+      category: item.category || 'Insumos Médicos',
+      unit: item.unit || 'Unidad',
+      stock: String(item.stock),
+      minStock: String(item.minStock),
+      lote: item.lote || '',
+      expiryDate: item.expiryDate || '',
+      location: item.location || '',
+      notes: item.notes || '',
+    });
+    setItemModalOpen(true);
+  };
+
+  const openMovementModal = (
+    type: InventoryMovementType,
+    preselectedItemId?: string
+  ) => {
+    if (items.length === 0) {
+      onNotify(
+        'Primero agrega al menos un insumo al inventario para registrar entradas o salidas.',
+        'info'
+      );
+      openNewItemModal();
+      return;
+    }
+    const chosenId = preselectedItemId || items[0]?.id || '';
+    const chosenItem = items.find((i) => i.id === chosenId);
+    setMovForm({
+      type,
+      itemId: chosenId,
+      quantity: '1',
+      fecha: getTodayISO(),
+      hora: getNowHHMM(),
+      destination: '',
+      originOrSupplier: '',
+      responsible: currentUser.fullName || '',
+      reference: '',
+      lote: chosenItem?.lote || '',
+      expiryDate: chosenItem?.expiryDate || '',
+      notes: '',
+    });
+    setMovModalOpen(true);
+  };
+
+  const handleSaveItem = async () => {
+    const cleanName = itemForm.name.trim();
+    if (!cleanName) {
+      onNotify('Ingresa el nombre del insumo.', 'error');
+      return;
+    }
+    const parsedStock = Number(itemForm.stock);
+    const parsedMin = Number(itemForm.minStock);
+    if (Number.isNaN(parsedStock) || parsedStock < 0) {
+      onNotify('La cantidad en stock debe ser 0 o mayor.', 'error');
+      return;
+    }
+    if (Number.isNaN(parsedMin) || parsedMin < 0) {
+      onNotify('El stock mínimo debe ser 0 o mayor.', 'error');
+      return;
+    }
+
+    const duplicate = items.find(
+      (it) =>
+        it.id !== editingItemId &&
+        it.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      onNotify(
+        `Ya existe un insumo llamado "${duplicate.name}". Edítalo o registra una entrada sobre ese insumo.`,
+        'error'
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const nowIso = new Date().toISOString();
+      let nextItems: InventoryItem[];
+      let nextMovements = [...movements];
+
+      if (editingItemId) {
+        nextItems = items.map((it) =>
+          it.id === editingItemId
+            ? {
+                ...it,
+                ...(itemForm.code.trim() ? { code: itemForm.code.trim() } : { code: undefined }),
+                name: cleanName,
+                category: itemForm.category.trim() || 'Insumos Médicos',
+                unit: itemForm.unit.trim() || 'Unidad',
+                stock: parsedStock,
+                minStock: parsedMin,
+                ...(itemForm.lote.trim() ? { lote: itemForm.lote.trim() } : { lote: undefined }),
+                ...(itemForm.expiryDate ? { expiryDate: itemForm.expiryDate } : { expiryDate: undefined }),
+                ...(itemForm.location.trim()
+                  ? { location: itemForm.location.trim() }
+                  : { location: undefined }),
+                ...(itemForm.notes.trim() ? { notes: itemForm.notes.trim() } : { notes: undefined }),
+                updatedAt: nowIso,
+              }
+            : it
+        );
+      } else {
+        const newId = `INV-ITEM-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const newItem: InventoryItem = {
+          id: newId,
+          ...(itemForm.code.trim() ? { code: itemForm.code.trim() } : {}),
+          name: cleanName,
+          category: itemForm.category.trim() || 'Insumos Médicos',
+          unit: itemForm.unit.trim() || 'Unidad',
+          stock: parsedStock,
+          minStock: parsedMin,
+          ...(itemForm.lote.trim() ? { lote: itemForm.lote.trim() } : {}),
+          ...(itemForm.expiryDate ? { expiryDate: itemForm.expiryDate } : {}),
+          ...(itemForm.location.trim() ? { location: itemForm.location.trim() } : {}),
+          ...(itemForm.notes.trim() ? { notes: itemForm.notes.trim() } : {}),
+          updatedAt: nowIso,
+        };
+        nextItems = [newItem, ...items];
+
+        // Si inicia con stock > 0, registra automáticamente el movimiento de entrada inicial
+        if (parsedStock > 0) {
+          const initialMov: InventoryMovement = {
+            id: `INV-MOV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: newId,
+            itemName: cleanName,
+            unit: newItem.unit,
+            type: 'entrada',
+            quantity: parsedStock,
+            stockBefore: 0,
+            stockAfter: parsedStock,
+            fecha: getTodayISO(),
+            hora: getNowHHMM(),
+            originOrSupplier: itemForm.location.trim() || 'Ingreso inicial',
+            responsible: currentUser.fullName || '',
+            reference: 'Saldo inicial de inventario',
+            createdBy: currentUser.email || currentUser.fullName,
+            createdAt: nowIso,
+          };
+          nextMovements = [initialMov, ...nextMovements];
+        }
+      }
+
+      await onSaveInventory(nextItems, nextMovements, customDestinations);
+      setItemModalOpen(false);
+      onNotify(
+        editingItemId
+          ? `Insumo "${cleanName}" actualizado.`
+          : `Insumo "${cleanName}" agregado al inventario.`,
+        'success'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveMovement = async () => {
+    const targetItem = items.find((i) => i.id === movForm.itemId);
+    if (!targetItem) {
+      onNotify('Selecciona un insumo válido.', 'error');
+      return;
+    }
+
+    const qty = Number(movForm.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      onNotify('La cantidad debe ser un número mayor a 0.', 'error');
+      return;
+    }
+
+    if (!movForm.fecha) {
+      onNotify('Indica la fecha del movimiento.', 'error');
+      return;
+    }
+
+    const cleanDest = movForm.destination.trim();
+    if (movForm.type === 'salida' && !cleanDest) {
+      onNotify(
+        'Indica a qué lugar se dirige el insumo (área, botiquín o destino).',
+        'error'
+      );
+      return;
+    }
+
+    if (movForm.type === 'salida' && qty > targetItem.stock) {
+      onNotify(
+        `No hay stock suficiente de "${targetItem.name}". Disponible: ${targetItem.stock} ${targetItem.unit}.`,
+        'error'
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const stockBefore = targetItem.stock;
+      const stockAfter =
+        movForm.type === 'entrada' ? stockBefore + qty : stockBefore - qty;
+
+      const movement: InventoryMovement = {
+        id: `INV-MOV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        itemId: targetItem.id,
+        itemName: targetItem.name,
+        unit: targetItem.unit,
+        type: movForm.type,
+        quantity: qty,
+        stockBefore,
+        stockAfter,
+        fecha: movForm.fecha,
+        ...(movForm.hora ? { hora: movForm.hora } : {}),
+        ...(movForm.type === 'salida' && cleanDest ? { destination: cleanDest } : {}),
+        ...(movForm.type === 'entrada' && movForm.originOrSupplier.trim()
+          ? { originOrSupplier: movForm.originOrSupplier.trim() }
+          : {}),
+        ...(movForm.responsible.trim()
+          ? { responsible: movForm.responsible.trim() }
+          : {}),
+        ...(movForm.reference.trim()
+          ? { reference: movForm.reference.trim() }
+          : {}),
+        ...(movForm.notes.trim() ? { notes: movForm.notes.trim() } : {}),
+        createdBy: currentUser.email || currentUser.fullName,
+        createdAt: nowIso,
+      };
+
+      const nextItems = items.map((it) =>
+        it.id === targetItem.id
+          ? {
+              ...it,
+              stock: stockAfter,
+              ...(movForm.type === 'entrada' && movForm.lote.trim()
+                ? { lote: movForm.lote.trim() }
+                : {}),
+              ...(movForm.type === 'entrada' && movForm.expiryDate
+                ? { expiryDate: movForm.expiryDate }
+                : {}),
+              updatedAt: nowIso,
+            }
+          : it
+      );
+
+      const nextDestinations =
+        movForm.type === 'salida' &&
+        cleanDest &&
+        !customDestinations.some((d) => d.toLowerCase() === cleanDest.toLowerCase())
+          ? [...customDestinations, cleanDest]
+          : customDestinations;
+
+      const nextMovements = [movement, ...movements];
+      await onSaveInventory(nextItems, nextMovements, nextDestinations);
+      setMovModalOpen(false);
+      onNotify(
+        movForm.type === 'entrada'
+          ? `Entrada registrada: +${qty} ${targetItem.unit} de ${targetItem.name}.`
+          : `Salida registrada hacia "${cleanDest}": -${qty} ${targetItem.unit} de ${targetItem.name}.`,
+        'success'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteItem = (item: InventoryItem) => {
+    onRequestConfirm(
+      'Eliminar insumo',
+      `¿Eliminar "${item.name}" del catálogo de inventario? Su historial de movimientos previos permanecerá visible en el registro.`,
+      () => {
+        const nextItems = items.filter((it) => it.id !== item.id);
+        void onSaveInventory(nextItems, movements, customDestinations);
+        onNotify(`Insumo "${item.name}" eliminado del catálogo.`, 'info');
+      },
+      'Eliminar'
+    );
+  };
+
+  const handleRevertMovement = (mov: InventoryMovement) => {
+    const targetItem = items.find((i) => i.id === mov.itemId);
+    const deltaText =
+      mov.type === 'entrada'
+        ? `restará ${mov.quantity} ${mov.unit} al stock actual`
+        : `devolverá ${mov.quantity} ${mov.unit} al stock actual`;
+
+    onRequestConfirm(
+      'Anular movimiento de inventario',
+      `¿Anular esta ${mov.type} de ${mov.quantity} ${mov.unit} de "${mov.itemName}" del ${formatDateDMY(mov.fecha)}? Esta acción ${deltaText}.`,
+      () => {
+        const nextMovements = movements.filter((m) => m.id !== mov.id);
+        const nextItems = targetItem
+          ? items.map((it) => {
+              if (it.id !== mov.itemId) return it;
+              const adjusted =
+                mov.type === 'entrada'
+                  ? Math.max(0, it.stock - mov.quantity)
+                  : it.stock + mov.quantity;
+              return { ...it, stock: adjusted, updatedAt: new Date().toISOString() };
+            })
+          : items;
+        void onSaveInventory(nextItems, nextMovements, customDestinations);
+        onNotify('Movimiento anulado y stock actualizado.', 'info');
+      },
+      'Anular movimiento'
+    );
+  };
+
+  const handleSeedBaseCatalog = async () => {
+    const existingNames = new Set(items.map((i) => i.name.trim().toLowerCase()));
+    const nowIso = new Date().toISOString();
+    const additions: InventoryItem[] = [];
+    BOTIQUINES_DEFAULT_ITEMS.forEach((base, idx) => {
+      const cleanName = base.name.trim();
+      if (!cleanName || existingNames.has(cleanName.toLowerCase())) return;
+      existingNames.add(cleanName.toLowerCase());
+      additions.push({
+        id: `INV-BASE-${Date.now()}-${idx}`,
+        name: cleanName,
+        category: 'Reposición Botiquines',
+        unit: 'Unidad',
+        stock: 0,
+        minStock: base.minQty,
+        location: 'Dispensario Médico / Bodega SSO',
+        updatedAt: nowIso,
+      });
+    });
+
+    if (additions.length === 0) {
+      onNotify('Todos los insumos base ya están cargados en el inventario.', 'info');
+      return;
+    }
+
+    await onSaveInventory([...items, ...additions], movements, customDestinations);
+    onNotify(
+      `Se agregaron ${additions.length} insumos base de primeros auxilios con stock inicial 0.`,
+      'success'
+    );
+  };
+
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx');
+    const wb = XLSX.utils.book_new();
+
+    const stockRows = filteredItems.map((it) => ({
+      Código: it.code || '',
+      Insumo: it.name,
+      Categoría: it.category,
+      Unidad: it.unit,
+      'Stock Actual': it.stock,
+      'Stock Mínimo': it.minStock,
+      Estado:
+        it.stock <= 0
+          ? 'Agotado'
+          : it.minStock > 0 && it.stock <= it.minStock
+            ? 'Stock bajo'
+            : 'Disponible',
+      Lote: it.lote || '',
+      Caducidad: it.expiryDate ? formatDateDMY(it.expiryDate) : '',
+      Ubicación: it.location || '',
+      Observaciones: it.notes || '',
+    }));
+
+    const movRows = filteredMovements.map((m) => ({
+      Fecha: formatDateDMY(m.fecha),
+      Hora: m.hora || '',
+      Tipo: m.type === 'entrada' ? 'ENTRADA' : 'SALIDA',
+      Insumo: m.itemName,
+      Cantidad: m.quantity,
+      Unidad: m.unit,
+      'Stock Antes': m.stockBefore,
+      'Stock Después': m.stockAfter,
+      'Lugar de Destino / Origen':
+        m.type === 'salida' ? m.destination || '' : m.originOrSupplier || '',
+      Responsable: m.responsible || '',
+      Referencia: m.reference || '',
+      Observaciones: m.notes || '',
+    }));
+
+    const destRows = exitsByDestination.flatMap((d) =>
+      d.items.map((it) => ({
+        'Lugar de Destino': d.destination,
+        Insumo: it.itemName,
+        Unidad: it.unit,
+        'Total Enviado': it.totalQty,
+        'Última Salida': formatDateDMY(it.lastDate),
+      }))
+    );
+
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(stockRows.length > 0 ? stockRows : [{ Mensaje: 'Sin insumos' }]),
+      'Existencias'
+    );
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(movRows.length > 0 ? movRows : [{ Mensaje: 'Sin movimientos' }]),
+      'Entradas y Salidas'
+    );
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(destRows.length > 0 ? destRows : [{ Mensaje: 'Sin salidas registradas' }]),
+      'Salidas por Lugar'
+    );
+
+    XLSX.writeFile(wb, `Inventario_Insumos_SSO_${getTodayISO()}.xlsx`);
+    onNotify('Reporte Excel de inventario descargado.', 'success');
+  };
+
+  const handleExportPdf = async (section: InventoryPdfSection) => {
+    const noteParts: string[] = [];
+    if (section === 'stock' || section === 'all') {
+      if (categoryFilter !== 'ALL') noteParts.push(`Categoría: ${categoryFilter}`);
+      if (stockAlertFilter !== 'all') {
+        const alertLabels: Record<'low' | 'available' | 'expiring', string> = {
+          low: 'Stock bajo o agotado',
+          available: 'Con existencia',
+          expiring: 'Caducados o próximos',
+        };
+        noteParts.push(`Estado: ${alertLabels[stockAlertFilter]}`);
+      }
+      if (stockSearch.trim()) noteParts.push(`Búsqueda insumos: "${stockSearch.trim()}"`);
+    }
+    if (section === 'movements' || section === 'all') {
+      if (movTypeFilter !== 'all') {
+        noteParts.push(
+          `Movimiento: ${movTypeFilter === 'entrada' ? 'Solo Entradas' : 'Solo Salidas'}`
+        );
+      }
+      if (movDestFilter !== 'ALL') noteParts.push(`Destino: ${movDestFilter}`);
+      if (movDateFrom || movDateTo) {
+        noteParts.push(
+          `Rango fechas: ${movDateFrom ? formatDateDMY(movDateFrom) : '...'} a ${
+            movDateTo ? formatDateDMY(movDateTo) : '...'
+          }`
+        );
+      }
+      if (movSearch.trim()) noteParts.push(`Búsqueda mov.: "${movSearch.trim()}"`);
+    }
+    if (section === 'destinations' || section === 'all') {
+      if (destSearch.trim()) noteParts.push(`Búsqueda lugar: "${destSearch.trim()}"`);
+    }
+
+    const { generateInventoryPdf } = await import('../utils/pdfGenerators');
+    await generateInventoryPdf({
+      section,
+      items: filteredItems,
+      movements: filteredMovements,
+      exitsByDestination,
+      generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
+      filterNote: noteParts.join(' · '),
+    });
+
+    const msgBySection: Record<InventoryPdfSection, string> = {
+      stock: 'PDF de Existencias de inventario descargado.',
+      movements: 'PDF de Entradas y Salidas descargado.',
+      destinations: 'PDF de Salidas por Lugar de destino descargado.',
+      all: 'PDF completo de inventario descargado.',
+    };
+    onNotify(msgBySection[section], 'success');
+  };
+
+  const selectedMovItem = useMemo(
+    () => items.find((i) => i.id === movForm.itemId) || null,
+    [items, movForm.itemId]
+  );
+
+  const projectedStock = useMemo(() => {
+    if (!selectedMovItem) return null;
+    const q = Number(movForm.quantity);
+    if (!Number.isFinite(q) || q <= 0) return selectedMovItem.stock;
+    return movForm.type === 'entrada'
+      ? selectedMovItem.stock + q
+      : selectedMovItem.stock - q;
+  }, [selectedMovItem, movForm.quantity, movForm.type]);
+
+  return (
+    <div className="space-y-5">
+      {/* Header Toolbar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Inventario de Insumos
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {summary.totalItems} insumo(s) · {summary.totalUnits} unidad(es) disponibles ·{' '}
+            {summary.lowStockCount + summary.outOfStockCount} con stock crítico ·{' '}
+            {summary.totalMovements} movimiento(s) registrados
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={() => openMovementModal('entrada')}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <ArrowDownLeft className="w-4 h-4" />
+                <span>Registrar Entrada</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openMovementModal('salida')}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+                <span>Registrar Salida</span>
+              </button>
+              <button
+                type="button"
+                onClick={openNewItemModal}
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white hover:opacity-90 text-white dark:text-slate-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nuevo Insumo</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleExportPdf('all')}
+            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+            title="Descargar PDF con Existencias, Entradas/Salidas y Salidas por Lugar"
+          >
+            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+            <span>PDF Completo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportExcel()}
+            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>Exportar Excel</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Metrics Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Insumos en Catálogo
+          </span>
+          <strong className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums block mt-1">
+            {summary.totalItems}
+          </strong>
+          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums block mt-0.5">
+            {summary.totalUnits} unidades en existencia
+          </span>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Alertas de Stock
+          </span>
+          <strong
+            className={`text-2xl font-bold tabular-nums block mt-1 ${
+              summary.lowStockCount + summary.outOfStockCount > 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {summary.lowStockCount + summary.outOfStockCount}
+          </strong>
+          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums block mt-0.5">
+            {summary.outOfStockCount} agotado(s) · {summary.lowStockCount} bajo mínimo
+          </span>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Entradas del Mes
+          </span>
+          <strong className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums block mt-1">
+            +{summary.entriesMonth}
+          </strong>
+          <span className="text-xs text-slate-500 dark:text-slate-400 block mt-0.5">
+            Unidades ingresadas este mes
+          </span>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Salidas del Mes
+          </span>
+          <strong className="text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums block mt-1">
+            -{summary.exitsMonth}
+          </strong>
+          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums block mt-0.5">
+            {exitsByDestination.length} lugar(es) de destino atendidos
+          </span>
+        </div>
+      </div>
+
+      {/* Sub-navigation Segmented Control */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/75 dark:bg-slate-800 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setSubTab('stock')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              subTab === 'stock'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Existencias ({items.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('movements')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              subTab === 'movements'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Entradas y Salidas ({movements.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('destinations')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              subTab === 'destinations'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>Salidas por Lugar ({exitsByDestination.length})</span>
+          </button>
+        </div>
+
+        {canEdit && items.length === 0 && (
+          <button
+            type="button"
+            onClick={() => void handleSeedBaseCatalog()}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition whitespace-nowrap shrink-0"
+          >
+            Cargar insumos base de botiquín (stock 0)
+          </button>
+        )}
+      </div>
+
+      {/* TAB 1: EXISTENCIAS */}
+      {subTab === 'stock' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={stockSearch}
+                onChange={(e) => setStockSearch(e.target.value)}
+                placeholder="Buscar insumo por nombre, código, lote o ubicación..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 font-semibold"
+              >
+                <option value="ALL">Todas las categorías</option>
+                {categoriesList.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={stockAlertFilter}
+                onChange={(e) =>
+                  setStockAlertFilter(
+                    e.target.value as 'all' | 'low' | 'available' | 'expiring'
+                  )
+                }
+                className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 font-semibold"
+              >
+                <option value="all">Todos los estados</option>
+                <option value="low">Stock bajo o agotado</option>
+                <option value="available">Con existencia</option>
+                <option value="expiring">Caducados o próximos (≤45d)</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void handleExportPdf('stock')}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                <span>PDF Existencias</span>
+              </button>
+            </div>
+          </div>
+
+          {items.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <Package className="w-10 h-10 text-slate-400 mx-auto" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Aún no hay insumos en el inventario
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Agrega insumos médicos, materiales de curación o equipos para controlar sus entradas, salidas, fechas y lugares de destino.
+                </p>
+              </div>
+              {canEdit && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={openNewItemModal}
+                    className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Registrar primer insumo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSeedBaseCatalog()}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Importar catálogo base (stock 0)
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              No hay insumos que coincidan con los filtros seleccionados.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                    <th className="py-2.5 px-4 font-bold">Insumo</th>
+                    <th className="py-2.5 px-3 font-bold">Categoría / Ubicación</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Stock Actual</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Mínimo</th>
+                    <th className="py-2.5 px-3 font-bold">Estado</th>
+                    <th className="py-2.5 px-3 font-bold">Lote / Caducidad</th>
+                    {canEdit && <th className="py-2.5 px-4 font-bold text-right">Acciones</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {filteredItems.map((item) => {
+                    const isOut = item.stock <= 0;
+                    const isLow = !isOut && item.minStock > 0 && item.stock <= item.minStock;
+                    const expState = getExpiryStatus(item.expiryDate);
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-2.5 px-4">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {item.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.code ? `${item.code} · ` : ''}
+                            {item.unit}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-slate-800 dark:text-slate-200">
+                            {item.category}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                            {item.location || 'Almacén principal'}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                          <span className="text-sm font-bold text-slate-900 dark:text-white">
+                            {item.stock}
+                          </span>{' '}
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.unit}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                          {item.minStock}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {isOut ? (
+                            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400 font-bold">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Agotado</span>
+                            </span>
+                          ) : isLow ? (
+                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-bold">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Stock bajo</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Disponible</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="text-slate-700 dark:text-slate-200 tabular-nums">
+                            {item.lote ? `Lote ${item.lote}` : 'Sin lote'}
+                          </div>
+                          {item.expiryDate ? (
+                            <div
+                              className={`text-[11px] tabular-nums font-semibold ${
+                                expState === 'expired'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : expState === 'soon'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              Cad: {formatDateDMY(item.expiryDate)}
+                              {expState === 'expired'
+                                ? ' (Caducado)'
+                                : expState === 'soon'
+                                  ? ' (Por vencer)'
+                                  : ''}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-slate-400">Sin caducidad</div>
+                          )}
+                        </td>
+                        {canEdit && (
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openMovementModal('entrada', item.id)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                title="Registrar entrada de este insumo"
+                              >
+                                <ArrowDownLeft className="w-3 h-3" />
+                                <span>Entrada</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openMovementModal('salida', item.id)}
+                                disabled={item.stock <= 0}
+                                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                title="Registrar salida y lugar de destino"
+                              >
+                                <ArrowUpRight className="w-3 h-3" />
+                                <span>Salida</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditItemModal(item)}
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                title="Editar insumo"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(item)}
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                title="Eliminar insumo"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: MOVIMIENTOS (ENTRADAS Y SALIDAS) */}
+      {subTab === 'movements' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={movSearch}
+                onChange={(e) => setMovSearch(e.target.value)}
+                placeholder="Buscar insumo, lugar de destino, responsable..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <select
+              value={movTypeFilter}
+              onChange={(e) =>
+                setMovTypeFilter(e.target.value as 'all' | InventoryMovementType)
+              }
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 font-semibold"
+            >
+              <option value="all">Entradas y Salidas</option>
+              <option value="entrada">Solo Entradas</option>
+              <option value="salida">Solo Salidas</option>
+            </select>
+
+            <select
+              value={movDestFilter}
+              onChange={(e) => setMovDestFilter(e.target.value)}
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 font-semibold max-w-[200px]"
+            >
+              <option value="ALL">Todos los destinos</option>
+              {movementDestinations.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="date"
+              value={movDateFrom}
+              onChange={(e) => setMovDateFrom(e.target.value)}
+              aria-label="Fecha desde"
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 tabular-nums"
+            />
+
+            <input
+              type="date"
+              value={movDateTo}
+              onChange={(e) => setMovDateTo(e.target.value)}
+              aria-label="Fecha hasta"
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 tabular-nums"
+            />
+
+            <button
+              type="button"
+              onClick={() => void handleExportPdf('movements')}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+              <span>PDF Entradas y Salidas</span>
+            </button>
+          </div>
+
+          {filteredMovements.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <History className="w-9 h-9 text-slate-400 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                No existen movimientos registrados con los filtros actuales.
+              </p>
+              {canEdit && (
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openMovementModal('entrada')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Registrar Entrada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openMovementModal('salida')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Registrar Salida
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                    <th className="py-2.5 px-4 font-bold">Fecha y Hora</th>
+                    <th className="py-2.5 px-3 font-bold">Movimiento</th>
+                    <th className="py-2.5 px-3 font-bold">Insumo</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Cantidad</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Stock (Antes → Desp.)</th>
+                    <th className="py-2.5 px-3 font-bold">Lugar de Destino / Origen</th>
+                    <th className="py-2.5 px-3 font-bold">Responsable / Ref.</th>
+                    {canEdit && <th className="py-2.5 px-4 font-bold text-right">Acción</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {filteredMovements.map((mov) => {
+                    const isEntry = mov.type === 'entrada';
+                    return (
+                      <tr
+                        key={mov.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-2.5 px-4 tabular-nums whitespace-nowrap">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {formatDateDMY(mov.fecha)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {mov.hora || '—'}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {isEntry ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
+                              <ArrowDownLeft className="w-3.5 h-3.5" />
+                              <span>Entrada</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-400">
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                              <span>Salida</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {mov.itemName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {mov.unit}
+                          </div>
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-bold ${
+                            isEntry
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {isEntry ? `+${mov.quantity}` : `-${mov.quantity}`} {mov.unit}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {mov.stockBefore} → <strong className="text-slate-900 dark:text-white">{mov.stockAfter}</strong>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {isEntry ? (
+                            <div className="text-slate-700 dark:text-slate-200 font-medium">
+                              {mov.originOrSupplier || 'Ingreso a bodega'}
+                            </div>
+                          ) : (
+                            <div className="font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span>{mov.destination || 'Destino no indicado'}</span>
+                            </div>
+                          )}
+                          {mov.notes && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
+                              {mov.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-slate-800 dark:text-slate-200">
+                            {mov.responsible || '—'}
+                          </div>
+                          {mov.reference && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Ref: {mov.reference}
+                            </div>
+                          )}
+                        </td>
+                        {canEdit && (
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleRevertMovement(mov)}
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                              title="Anular movimiento y revertir stock"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: SALIDAS POR LUGAR DE DESTINO */}
+      {subTab === 'destinations' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={destSearch}
+                onChange={(e) => setDestSearch(e.target.value)}
+                placeholder="Buscar lugar de destino o insumo despachado..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {exitsByDestination.length} lugar(es) con despachos registrados
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleExportPdf('destinations')}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                <span>PDF Salidas por Lugar</span>
+              </button>
+            </div>
+          </div>
+
+          {exitsByDestination.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+              <MapPin className="w-9 h-9 text-slate-400 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Aún no se han registrado salidas de insumos hacia ningún lugar.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {exitsByDestination.map((dest) => (
+                <div
+                  key={dest.destination}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>{dest.destination}</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                        {dest.dispatchCount} despacho(s) · {dest.totalUnits} unidad(es) entregadas · Última salida: {formatDateDMY(dest.lastDate)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                          <th className="py-1.5 font-semibold">Insumo</th>
+                          <th className="py-1.5 font-semibold text-right">Cantidad</th>
+                          <th className="py-1.5 font-semibold text-right">Última fecha</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {dest.items.map((it) => (
+                          <tr key={it.itemName}>
+                            <td className="py-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                              {it.itemName}
+                            </td>
+                            <td className="py-1.5 text-right tabular-nums font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                              {it.totalQty} {it.unit}
+                            </td>
+                            <td className="py-1.5 text-right tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {formatDateDMY(it.lastDate)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODAL: NUEVO / EDITAR INSUMO */}
+      {itemModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                {editingItemId ? 'Editar Insumo' : 'Agregar Nuevo Insumo'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setItemModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs max-h-[75vh] overflow-y-auto custom-scroll">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nombre del insumo *
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.name}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                    placeholder="Ej. Gasas estériles 10x10 cm"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Código (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.code}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, code: e.target.value }))
+                    }
+                    placeholder="Ej. INS-001"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Categoría
+                  </label>
+                  <select
+                    value={itemForm.category}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, category: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                  >
+                    {INVENTORY_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Unidad de medida
+                  </label>
+                  <select
+                    value={itemForm.unit}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, unit: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                  >
+                    {INVENTORY_UNITS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {editingItemId ? 'Stock actual' : 'Stock inicial'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={itemForm.stock}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, stock: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Stock mínimo
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={itemForm.minStock}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, minStock: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Lote (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.lote}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, lote: e.target.value }))
+                    }
+                    placeholder="Ej. L2026-04"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Caducidad
+                  </label>
+                  <input
+                    type="date"
+                    value={itemForm.expiryDate}
+                    onChange={(e) =>
+                      setItemForm((prev) => ({ ...prev, expiryDate: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Ubicación en almacén / bodega
+                </label>
+                <input
+                  type="text"
+                  value={itemForm.location}
+                  onChange={(e) =>
+                    setItemForm((prev) => ({ ...prev, location: e.target.value }))
+                  }
+                  placeholder="Ej. Dispensario Médico / Estante B2"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Observaciones
+                </label>
+                <textarea
+                  rows={2}
+                  value={itemForm.notes}
+                  onChange={(e) =>
+                    setItemForm((prev) => ({ ...prev, notes: e.target.value }))
+                  }
+                  placeholder="Presentación, dosis, notas adicionales..."
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setItemModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveItem()}
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {saving
+                  ? 'Guardando...'
+                  : editingItemId
+                    ? 'Guardar cambios'
+                    : 'Agregar insumo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: REGISTRAR ENTRADA O SALIDA */}
+      {movModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                {movForm.type === 'entrada'
+                  ? 'Registrar Entrada de Insumo'
+                  : 'Registrar Salida y Destino de Insumo'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMovModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs max-h-[75vh] overflow-y-auto custom-scroll">
+              {/* Selector Entrada / Salida */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMovForm((prev) => ({ ...prev, type: 'entrada' }))
+                  }
+                  className={`py-2 px-3 rounded-lg font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    movForm.type === 'entrada'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <ArrowDownLeft className="w-4 h-4" />
+                  <span>Entrada (Ingreso)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMovForm((prev) => ({ ...prev, type: 'salida' }))
+                  }
+                  className={`py-2 px-3 rounded-lg font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    movForm.type === 'salida'
+                      ? 'bg-amber-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <ArrowUpRight className="w-4 h-4" />
+                  <span>Salida (Despacho)</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Insumo *
+                  </label>
+                  <select
+                    value={movForm.itemId}
+                    onChange={(e) => {
+                      const nextIt = items.find((i) => i.id === e.target.value);
+                      setMovForm((prev) => ({
+                        ...prev,
+                        itemId: e.target.value,
+                        lote: nextIt?.lote || prev.lote,
+                        expiryDate: nextIt?.expiryDate || prev.expiryDate,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                  >
+                    {items
+                      .slice()
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.name} (Stock: {it.stock} {it.unit})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Cantidad *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={movForm.quantity}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, quantity: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {selectedMovItem && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Disponible ahora:{' '}
+                    <strong className="text-slate-900 dark:text-white">
+                      {selectedMovItem.stock} {selectedMovItem.unit}
+                    </strong>
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      projectedStock !== null && projectedStock < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : movForm.type === 'entrada'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    Stock resultante: {projectedStock} {selectedMovItem.unit}
+                    {projectedStock !== null && projectedStock < 0
+                      ? ' (Supera el disponible)'
+                      : ''}
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {movForm.type === 'salida' ? 'Fecha de salida *' : 'Fecha de ingreso *'}
+                  </label>
+                  <input
+                    type="date"
+                    value={movForm.fecha}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, fecha: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Hora
+                  </label>
+                  <input
+                    type="time"
+                    value={movForm.hora}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, hora: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {movForm.type === 'salida' ? (
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Lugar de destino (¿A qué lugar se dirige?) *
+                  </label>
+                  <input
+                    type="text"
+                    list="inventory-destination-suggestions"
+                    value={movForm.destination}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, destination: e.target.value }))
+                    }
+                    placeholder="Ej. Campamento, Botiquín Camioneta 04, Planta, Frente Norte..."
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                  />
+                  <datalist id="inventory-destination-suggestions">
+                    {destinationSuggestions.map((dest) => (
+                      <option key={dest} value={dest} />
+                    ))}
+                  </datalist>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Proveedor / Origen
+                    </label>
+                    <input
+                      type="text"
+                      value={movForm.originOrSupplier}
+                      onChange={(e) =>
+                        setMovForm((prev) => ({
+                          ...prev,
+                          originOrSupplier: e.target.value,
+                        }))
+                      }
+                      placeholder="Ej. Farmacia / Compra directa"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Lote (actualizar)
+                    </label>
+                    <input
+                      type="text"
+                      value={movForm.lote}
+                      onChange={(e) =>
+                        setMovForm((prev) => ({ ...prev, lote: e.target.value }))
+                      }
+                      placeholder="Opcional"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Caducidad (actualizar)
+                    </label>
+                    <input
+                      type="date"
+                      value={movForm.expiryDate}
+                      onChange={(e) =>
+                        setMovForm((prev) => ({
+                          ...prev,
+                          expiryDate: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {movForm.type === 'salida'
+                      ? 'Recibido por / Responsable'
+                      : 'Registrado por / Responsable'}
+                  </label>
+                  <input
+                    type="text"
+                    value={movForm.responsible}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, responsible: e.target.value }))
+                    }
+                    placeholder="Nombre del responsable"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {movForm.type === 'salida'
+                      ? 'Motivo / Acta de entrega'
+                      : 'N° Factura / Guía'}
+                  </label>
+                  <input
+                    type="text"
+                    value={movForm.reference}
+                    onChange={(e) =>
+                      setMovForm((prev) => ({ ...prev, reference: e.target.value }))
+                    }
+                    placeholder={
+                      movForm.type === 'salida'
+                        ? 'Ej. Reposición mensual / Emergencia'
+                        : 'Ej. FAC-001-234'
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Observaciones
+                </label>
+                <textarea
+                  rows={2}
+                  value={movForm.notes}
+                  onChange={(e) =>
+                    setMovForm((prev) => ({ ...prev, notes: e.target.value }))
+                  }
+                  placeholder="Detalles adicionales del movimiento..."
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMovModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveMovement()}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer disabled:opacity-60 ${
+                  movForm.type === 'entrada'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-amber-600 hover:bg-amber-500'
+                }`}
+              >
+                {saving
+                  ? 'Guardando...'
+                  : movForm.type === 'entrada'
+                    ? 'Guardar Entrada'
+                    : 'Guardar Salida'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -6,6 +6,8 @@ import {
   MONTHS,
   normalizeBirthDateToISO,
   type CertificateRecord,
+  type InventoryItem,
+  type InventoryMovement,
   type Md19Record,
   type MorbidityRecord,
   type PriorityWorkerRecord,
@@ -1305,5 +1307,503 @@ export async function generateWorkerVaccinationPdf(
     .replace(/[^a-zA-Z0-9_]/g, '');
   const safeId = (workerImm.cedula || 'SN').replace(/[^a-zA-Z0-9_-]/g, '');
   doc.save(`Ficha_Vacunacion_${safeName}_${safeId}.pdf`);
+}
+
+export type InventoryPdfSection = 'stock' | 'movements' | 'destinations' | 'all';
+
+export interface InventoryDestinationGroupPdf {
+  destination: string;
+  dispatchCount: number;
+  totalUnits: number;
+  lastDate: string;
+  items: Array<{
+    itemName: string;
+    unit: string;
+    totalQty: number;
+    lastDate: string;
+  }>;
+}
+
+export interface GenerateInventoryPdfPayload {
+  section: InventoryPdfSection;
+  items: InventoryItem[];
+  movements: InventoryMovement[];
+  exitsByDestination: InventoryDestinationGroupPdf[];
+  generatedBy?: string;
+  filterNote?: string;
+}
+
+function getInventoryExpiryState(
+  expiryDate?: string,
+  refDate = getTodayISO()
+): 'none' | 'ok' | 'soon' | 'expired' {
+  if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return 'none';
+  const exp = new Date(`${expiryDate}T00:00:00`);
+  const ref = new Date(`${refDate}T00:00:00`);
+  if (Number.isNaN(exp.getTime()) || Number.isNaN(ref.getTime())) return 'none';
+  const diffDays = Math.ceil((exp.getTime() - ref.getTime()) / 86400000);
+  if (diffDays < 0) return 'expired';
+  if (diffDays <= 45) return 'soon';
+  return 'ok';
+}
+
+export async function generateInventoryPdf(
+  payload: GenerateInventoryPdfPayload
+): Promise<void> {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const w = doc.internal.pageSize.getWidth();
+  const h = doc.internal.pageSize.getHeight();
+  const m = 12;
+  const todayIso = getTodayISO();
+
+  const titleBySection: Record<InventoryPdfSection, string> = {
+    stock: 'REPORTE DE EXISTENCIAS DE INVENTARIO',
+    movements: 'REPORTE DE ENTRADAS Y SALIDAS DE INVENTARIO',
+    destinations: 'REPORTE DE SALIDAS POR LUGAR DE DESTINO',
+    all: 'REPORTE INTEGRAL DE INVENTARIO DE INSUMOS',
+  };
+
+  const titleText = titleBySection[payload.section];
+  const hasFilter = Boolean(payload.filterNote && payload.filterNote.trim());
+  const bannerHeight = hasFilter ? 24 : 20;
+
+  // Header Banner
+  doc.setFillColor(11, 37, 69);
+  doc.roundedRect(m, 10, w - m * 2, bannerHeight, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(255, 255, 255);
+  doc.text(titleText, m + 5, 17.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(167, 243, 208);
+  const metaParts = [
+    'Sistema Documental SSO',
+    `Emisión: ${formatDateToDDMMYYYY(todayIso)} ${getNowHHMM()}`,
+    payload.generatedBy ? `Responsable: ${payload.generatedBy}` : '',
+  ].filter(Boolean);
+  doc.text(sanitizePdfText(metaParts.join('  |  ')), m + 5, 23.5);
+
+  if (hasFilter) {
+    doc.setFontSize(7.8);
+    doc.setTextColor(226, 232, 240);
+    doc.text(sanitizePdfText(`Filtros aplicados: ${payload.filterNote}`), m + 5, 29.5);
+  }
+
+  let currentY = 10 + bannerHeight + 5;
+
+  // KPI Strip tailored to selected section
+  const totalUnitsStock = payload.items.reduce((acc, it) => acc + it.stock, 0);
+  const criticalItemsCount = payload.items.filter(
+    (it) => it.stock <= 0 || (it.minStock > 0 && it.stock <= it.minStock)
+  ).length;
+  const totalEntryUnits = payload.movements
+    .filter((mv) => mv.type === 'entrada')
+    .reduce((acc, mv) => acc + mv.quantity, 0);
+  const totalExitUnits = payload.movements
+    .filter((mv) => mv.type === 'salida')
+    .reduce((acc, mv) => acc + mv.quantity, 0);
+  const totalDestUnits = payload.exitsByDestination.reduce(
+    (acc, d) => acc + d.totalUnits,
+    0
+  );
+  const totalDestDispatches = payload.exitsByDestination.reduce(
+    (acc, d) => acc + d.dispatchCount,
+    0
+  );
+
+  const kpiHead: string[] = [];
+  const kpiRow: string[] = [];
+
+  if (payload.section === 'stock' || payload.section === 'all') {
+    kpiHead.push('Insumos Listados', 'Unidades en Stock', 'Stock Crítico / Agotado');
+    kpiRow.push(
+      String(payload.items.length),
+      String(totalUnitsStock),
+      String(criticalItemsCount)
+    );
+  }
+  if (payload.section === 'movements' || payload.section === 'all') {
+    kpiHead.push('Movimientos', 'Total Entradas', 'Total Salidas');
+    kpiRow.push(
+      String(payload.movements.length),
+      `+${totalEntryUnits}`,
+      `-${totalExitUnits}`
+    );
+  }
+  if (payload.section === 'destinations' || payload.section === 'all') {
+    kpiHead.push('Lugares Atendidos', 'Despachos Realizados', 'Unidades Entregadas');
+    kpiRow.push(
+      String(payload.exitsByDestination.length),
+      String(totalDestDispatches),
+      String(totalDestUnits)
+    );
+  }
+
+  autoTable(doc, {
+    startY: currentY,
+    margin: { left: m, right: m },
+    theme: 'grid',
+    styles: {
+      fontSize: 8.2,
+      cellPadding: 2.2,
+      halign: 'center',
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [51, 65, 85],
+      fontStyle: 'bold',
+      fontSize: 7.5,
+    },
+    head: [kpiHead],
+    body: [kpiRow],
+  });
+
+  currentY = getLastAutoTableY(doc) + 6;
+  let sectionCounter = 1;
+
+  // SECTION: EXISTENCIAS
+  if (payload.section === 'stock' || payload.section === 'all') {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(11, 37, 69);
+    doc.text(
+      `${sectionCounter}. Existencias Actuales de Insumos (${payload.items.length})`,
+      m,
+      currentY
+    );
+    sectionCounter += 1;
+
+    if (payload.items.length === 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('No hay insumos registrados con los criterios seleccionados.', m, currentY + 5);
+      currentY += 11;
+    } else {
+      const stockStatusList: string[] = [];
+      const stockRows = payload.items.map((it) => {
+        const isOut = it.stock <= 0;
+        const isLow = !isOut && it.minStock > 0 && it.stock <= it.minStock;
+        const statusText = isOut ? 'Agotado' : isLow ? 'Stock bajo' : 'Disponible';
+        stockStatusList.push(statusText);
+
+        const expState = getInventoryExpiryState(it.expiryDate, todayIso);
+        const expText = it.expiryDate
+          ? `${formatDateToDDMMYYYY(it.expiryDate)}${
+              expState === 'expired'
+                ? ' (Caducado)'
+                : expState === 'soon'
+                  ? ' (Por vencer)'
+                  : ''
+            }`
+          : 'Sin fecha';
+
+        return [
+          sanitizePdfText(it.code || '—'),
+          sanitizePdfText(it.name),
+          sanitizePdfText(it.category),
+          sanitizePdfText(it.unit),
+          String(it.stock),
+          String(it.minStock),
+          statusText,
+          sanitizePdfText(it.lote || '—'),
+          sanitizePdfText(expText),
+          sanitizePdfText(it.location || 'Almacén principal'),
+        ];
+      });
+
+      autoTable(doc, {
+        startY: currentY + 2.5,
+        margin: { left: m, right: m },
+        theme: 'grid',
+        styles: {
+          fontSize: 7.4,
+          cellPadding: 2,
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: 'middle',
+          overflow: 'linebreak',
+          textColor: [15, 23, 42],
+        },
+        headStyles: {
+          fillColor: [11, 37, 69],
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.6,
+        },
+        columnStyles: {
+          0: { cellWidth: 20 },
+          1: { cellWidth: 52, fontStyle: 'bold' },
+          2: { cellWidth: 34 },
+          3: { cellWidth: 20 },
+          4: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
+          5: { cellWidth: 18, halign: 'right' },
+          6: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+          7: { cellWidth: 24 },
+          8: { cellWidth: 27 },
+          9: { cellWidth: 36 },
+        },
+        head: [
+          [
+            'Código',
+            'Insumo',
+            'Categoría',
+            'Unidad',
+            'Stock',
+            'Mínimo',
+            'Estado',
+            'Lote',
+            'Caducidad',
+            'Ubicación',
+          ],
+        ],
+        body: stockRows,
+        didParseCell(data) {
+          if (data.section !== 'body') return;
+          if (data.column.index === 6) {
+            const st = stockStatusList[data.row.index];
+            if (st === 'Agotado') {
+              data.cell.styles.fillColor = [254, 242, 242];
+              data.cell.styles.textColor = [185, 28, 28];
+            } else if (st === 'Stock bajo') {
+              data.cell.styles.fillColor = [255, 251, 235];
+              data.cell.styles.textColor = [180, 83, 9];
+            } else {
+              data.cell.styles.fillColor = [236, 253, 245];
+              data.cell.styles.textColor = [6, 95, 70];
+            }
+          }
+        },
+      });
+      currentY = getLastAutoTableY(doc) + 8;
+    }
+  }
+
+  // SECTION: ENTRADAS Y SALIDAS
+  if (payload.section === 'movements' || payload.section === 'all') {
+    if (payload.section === 'all' && currentY > h - 45) {
+      doc.addPage();
+      currentY = 14;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(11, 37, 69);
+    doc.text(
+      `${sectionCounter}. Registro Cronológico de Entradas y Salidas (${payload.movements.length})`,
+      m,
+      currentY
+    );
+    sectionCounter += 1;
+
+    if (payload.movements.length === 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('No hay entradas ni salidas registradas con los criterios seleccionados.', m, currentY + 5);
+      currentY += 11;
+    } else {
+      const movTypes: string[] = [];
+      const movRows = payload.movements.map((mv) => {
+        const isEntry = mv.type === 'entrada';
+        movTypes.push(isEntry ? 'ENTRADA' : 'SALIDA');
+        const dateTime = `${formatDateToDDMMYYYY(mv.fecha)}${mv.hora ? ` ${mv.hora}` : ''}`;
+        const place = isEntry
+          ? mv.originOrSupplier || 'Ingreso a bodega'
+          : mv.destination || 'Destino no indicado';
+        const respRef = [mv.responsible, mv.reference ? `Ref: ${mv.reference}` : '']
+          .filter(Boolean)
+          .join(' | ');
+
+        return [
+          sanitizePdfText(dateTime),
+          isEntry ? 'ENTRADA' : 'SALIDA',
+          sanitizePdfText(mv.itemName),
+          sanitizePdfText(`${isEntry ? '+' : '-'}${mv.quantity} ${mv.unit}`),
+          `${mv.stockBefore} -> ${mv.stockAfter}`,
+          sanitizePdfText(place),
+          sanitizePdfText(respRef || '—'),
+          sanitizePdfText(mv.notes || '—'),
+        ];
+      });
+
+      autoTable(doc, {
+        startY: currentY + 2.5,
+        margin: { left: m, right: m },
+        theme: 'grid',
+        styles: {
+          fontSize: 7.3,
+          cellPadding: 2,
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: 'middle',
+          overflow: 'linebreak',
+          textColor: [15, 23, 42],
+        },
+        headStyles: {
+          fillColor: [15, 118, 110],
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.5,
+        },
+        columnStyles: {
+          0: { cellWidth: 27 },
+          1: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: 47, fontStyle: 'bold' },
+          3: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+          4: { cellWidth: 26, halign: 'right' },
+          5: { cellWidth: 53 },
+          6: { cellWidth: 42 },
+          7: { cellWidth: 34 },
+        },
+        head: [
+          [
+            'Fecha / Hora',
+            'Tipo',
+            'Insumo',
+            'Cantidad',
+            'Antes -> Desp.',
+            'Lugar de Destino / Origen',
+            'Responsable / Ref.',
+            'Observaciones',
+          ],
+        ],
+        body: movRows,
+        didParseCell(data) {
+          if (data.section !== 'body') return;
+          const t = movTypes[data.row.index];
+          if (data.column.index === 1 || data.column.index === 3) {
+            if (t === 'ENTRADA') {
+              data.cell.styles.fillColor = [236, 253, 245];
+              data.cell.styles.textColor = [6, 95, 70];
+            } else {
+              data.cell.styles.fillColor = [255, 251, 235];
+              data.cell.styles.textColor = [180, 83, 9];
+            }
+          }
+        },
+      });
+      currentY = getLastAutoTableY(doc) + 8;
+    }
+  }
+
+  // SECTION: SALIDAS POR LUGAR DE DESTINO
+  if (payload.section === 'destinations' || payload.section === 'all') {
+    if (payload.section === 'all' && currentY > h - 45) {
+      doc.addPage();
+      currentY = 14;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(11, 37, 69);
+    doc.text(
+      `${sectionCounter}. Consolidado de Salidas por Lugar de Destino (${payload.exitsByDestination.length})`,
+      m,
+      currentY
+    );
+
+    if (payload.exitsByDestination.length === 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Aún no se han registrado salidas de insumos hacia lugares de destino.', m, currentY + 5);
+    } else {
+      type DestRowKind = 'group' | 'item';
+      const rowKinds: DestRowKind[] = [];
+      const destRows: Array<Array<string | { content: string; colSpan?: number }>> = [];
+
+      payload.exitsByDestination.forEach((dest) => {
+        rowKinds.push('group');
+        destRows.push([
+          {
+            content: sanitizePdfText(
+              `DESTINO: ${dest.destination}  (${dest.dispatchCount} despacho(s) · ${dest.totalUnits} unidad(es) entregadas · Última salida: ${formatDateToDDMMYYYY(dest.lastDate)})`
+            ),
+            colSpan: 5,
+          },
+        ]);
+
+        dest.items.forEach((it) => {
+          rowKinds.push('item');
+          destRows.push([
+            sanitizePdfText(dest.destination),
+            sanitizePdfText(it.itemName),
+            String(it.totalQty),
+            sanitizePdfText(it.unit),
+            sanitizePdfText(formatDateToDDMMYYYY(it.lastDate)),
+          ]);
+        });
+      });
+
+      autoTable(doc, {
+        startY: currentY + 2.5,
+        margin: { left: m, right: m },
+        theme: 'grid',
+        styles: {
+          fontSize: 7.6,
+          cellPadding: 2.1,
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: 'middle',
+          overflow: 'linebreak',
+          textColor: [15, 23, 42],
+        },
+        headStyles: {
+          fillColor: [180, 83, 9],
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.8,
+        },
+        columnStyles: {
+          0: { cellWidth: 74 },
+          1: { cellWidth: 105, fontStyle: 'bold' },
+          2: { cellWidth: 32, halign: 'right', fontStyle: 'bold' },
+          3: { cellWidth: 30 },
+          4: { cellWidth: 32, halign: 'center' },
+        },
+        head: [['Lugar de Destino', 'Insumo Entregado', 'Total Enviado', 'Unidad', 'Última Salida']],
+        body: destRows as string[][],
+        didParseCell(data) {
+          if (data.section !== 'body') return;
+          if (rowKinds[data.row.index] === 'group') {
+            data.cell.styles.fillColor = [241, 245, 249];
+            data.cell.styles.textColor = [11, 37, 69];
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.fontSize = 7.8;
+          }
+        },
+      });
+    }
+  }
+
+  // Page Footers
+  const pageCount = doc.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      sanitizePdfText(
+        `Sistema Documental SSO · ${titleText} · Página ${i} de ${pageCount}`
+      ),
+      m,
+      h - 7
+    );
+  }
+
+  const filePrefix: Record<InventoryPdfSection, string> = {
+    stock: 'Inventario_Existencias_SSO',
+    movements: 'Inventario_Entradas_Salidas_SSO',
+    destinations: 'Inventario_Salidas_por_Lugar_SSO',
+    all: 'Inventario_Completo_SSO',
+  };
+  doc.save(`${filePrefix[payload.section]}_${todayIso}.pdf`);
 }
 

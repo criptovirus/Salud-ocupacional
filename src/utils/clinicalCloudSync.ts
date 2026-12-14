@@ -11,6 +11,8 @@ import {
   type BotiquinItemEntry,
   type BotiquinItemStatus,
   type CompanyAreasItem,
+  type InventoryItem,
+  type InventoryMovement,
   type Md19Record,
   type Md19VaccineDetail,
   type PendActivity,
@@ -48,6 +50,9 @@ export const BOTIQUINES_CATALOG_KEY = 'pecs_botiquines_catalog_v1';
 export const BOTIQUINES_TEMPLATE_KEY = 'pecs_botiquines_template_b64_v1';
 export const AREAS_STORAGE_KEY = 'pecs_ssa_operational_areas_v1';
 export const COMPANIES_STORAGE_KEY = 'pecs_ssa_companies_areas_v1';
+export const INVENTORY_ITEMS_STORAGE_KEY = 'pecs_inventario_insumos_v1';
+export const INVENTORY_MOVEMENTS_STORAGE_KEY = 'pecs_inventario_movimientos_v1';
+export const INVENTORY_DESTINATIONS_STORAGE_KEY = 'pecs_inventario_destinos_v1';
 export const CLEANUP_NON_DIR_LOCAL_KEY = 'pecs_ssa_cleanup_non_dir_v1';
 
 export const MD19_META_DOC_ID = 'md19_META';
@@ -57,11 +62,13 @@ export const PEND_DATA_DOC_ID = 'pend_DATA';
 export const PEND_NOTES_DOC_ID = 'pend_NOTES';
 export const TEAM_USERS_DOC_ID = 'pend_TEAM_USERS';
 export const BOTIQUINES_META_DOC_ID = 'botiquines_META';
+export const INVENTORY_META_DOC_ID = 'inventario_META';
 export const AREAS_DATA_DOC_ID = 'areas_DATA';
 export const CLEANUP_NON_DIR_CLOUD_DOC_ID = 'cleanup_non_dir_v1';
 const DM16_CHUNK_SIZE = 250;
 const PG07_CHUNK_SIZE = 150;
 const BOTIQUINES_CHUNK_SIZE = 50;
+const INVENTORY_CHUNK_SIZE = 150;
 
 export const DEFAULT_PRIORITY_GROUPS: string[] = [
   'Adulto mayor (≥60 años)',
@@ -2236,6 +2243,267 @@ export function syncBotiquinesIntoPendSections(
       : [...sections, nextSection];
 
   return { sections: nextSections, changed };
+}
+
+export function normalizeInventoryItem(raw: unknown, idx: number): InventoryItem {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<InventoryItem>;
+  const stockNum = Number(r.stock);
+  const minNum = Number(r.minStock);
+  return {
+    id: String(r.id || `INV-ITEM-${Date.now()}-${idx}`),
+    ...(r.code ? { code: String(r.code).trim() } : {}),
+    name: String(r.name || '').trim(),
+    category: String(r.category || 'Insumos Médicos').trim() || 'Insumos Médicos',
+    unit: String(r.unit || 'Unidad').trim() || 'Unidad',
+    stock: Number.isFinite(stockNum) && stockNum >= 0 ? stockNum : 0,
+    minStock: Number.isFinite(minNum) && minNum >= 0 ? minNum : 0,
+    ...(r.lote ? { lote: String(r.lote).trim() } : {}),
+    ...(r.expiryDate ? { expiryDate: String(r.expiryDate).slice(0, 10) } : {}),
+    ...(r.location ? { location: String(r.location).trim() } : {}),
+    ...(r.notes ? { notes: String(r.notes).trim() } : {}),
+    updatedAt: String(r.updatedAt || new Date().toISOString()),
+  };
+}
+
+export function normalizeInventoryMovement(
+  raw: unknown,
+  idx: number
+): InventoryMovement {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<InventoryMovement>;
+  const qty = Number(r.quantity);
+  const before = Number(r.stockBefore);
+  const after = Number(r.stockAfter);
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    id: String(r.id || `INV-MOV-${Date.now()}-${idx}`),
+    itemId: String(r.itemId || ''),
+    itemName: String(r.itemName || '').trim(),
+    unit: String(r.unit || 'Unidad').trim() || 'Unidad',
+    type: r.type === 'salida' ? 'salida' : 'entrada',
+    quantity: Number.isFinite(qty) && qty > 0 ? qty : 0,
+    stockBefore: Number.isFinite(before) && before >= 0 ? before : 0,
+    stockAfter: Number.isFinite(after) && after >= 0 ? after : 0,
+    fecha: String(r.fecha || today).slice(0, 10) || today,
+    ...(r.hora ? { hora: String(r.hora).slice(0, 5) } : {}),
+    ...(r.destination ? { destination: String(r.destination).trim() } : {}),
+    ...(r.originOrSupplier
+      ? { originOrSupplier: String(r.originOrSupplier).trim() }
+      : {}),
+    ...(r.responsible ? { responsible: String(r.responsible).trim() } : {}),
+    ...(r.reference ? { reference: String(r.reference).trim() } : {}),
+    ...(r.notes ? { notes: String(r.notes).trim() } : {}),
+    ...(r.createdBy ? { createdBy: String(r.createdBy).trim() } : {}),
+    createdAt: String(r.createdAt || new Date().toISOString()),
+  };
+}
+
+export function loadInitialInventoryItems(): InventoryItem[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_ITEMS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((item, idx) => normalizeInventoryItem(item, idx))
+          .filter((item) => item.name !== '');
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveInventoryItemsToLocal(items: InventoryItem[]): void {
+  try {
+    localStorage.setItem(INVENTORY_ITEMS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadInitialInventoryMovements(): InventoryMovement[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_MOVEMENTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((mov, idx) => normalizeInventoryMovement(mov, idx));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveInventoryMovementsToLocal(
+  movements: InventoryMovement[]
+): void {
+  try {
+    localStorage.setItem(
+      INVENTORY_MOVEMENTS_STORAGE_KEY,
+      JSON.stringify(movements)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function loadInitialInventoryDestinations(): string[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_DESTINATIONS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return Array.from(
+          new Set(parsed.map((d) => String(d).trim()).filter(Boolean))
+        );
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveInventoryDestinationsToLocal(destinations: string[]): void {
+  try {
+    localStorage.setItem(
+      INVENTORY_DESTINATIONS_STORAGE_KEY,
+      JSON.stringify(destinations)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function parseInventoryFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  items: InventoryItem[];
+  movements: InventoryMovement[];
+  destinations: string[];
+  chunkCount: number;
+} {
+  const invDocs = docs.filter((d) => d.id.startsWith('inventario_'));
+  if (invDocs.length === 0) {
+    return {
+      initialized: false,
+      items: [],
+      movements: [],
+      destinations: [],
+      chunkCount: 0,
+    };
+  }
+
+  const metaDoc = invDocs.find((d) => d.id === INVENTORY_META_DOC_ID) as
+    | (MorbidityCloudDoc & {
+        items?: unknown[];
+        destinations?: unknown[];
+      })
+    | undefined;
+
+  const chunkDocs = invDocs
+    .filter((d) => d.id.startsWith('inventario_CHUNK_'))
+    .sort((a, b) => {
+      const ai = Number(a.chunkIndex ?? a.id.replace('inventario_CHUNK_', '')) || 0;
+      const bi = Number(b.chunkIndex ?? b.id.replace('inventario_CHUNK_', '')) || 0;
+      return ai - bi;
+    });
+
+  const activeChunkCount =
+    typeof metaDoc?.chunkCount === 'number' ? metaDoc.chunkCount : chunkDocs.length;
+
+  const items: InventoryItem[] = Array.isArray(metaDoc?.items)
+    ? metaDoc.items
+        .map((it, idx) => normalizeInventoryItem(it, idx))
+        .filter((it) => it.name !== '')
+    : [];
+
+  const movements: InventoryMovement[] = [];
+  chunkDocs.forEach((cd, idx) => {
+    const cIdx = Number(cd.chunkIndex ?? cd.id.replace('inventario_CHUNK_', '')) ?? idx;
+    if (cIdx >= activeChunkCount) return;
+    if (Array.isArray(cd.records)) {
+      cd.records.forEach((raw, rIdx) => {
+        movements.push(normalizeInventoryMovement(raw, movements.length + rIdx));
+      });
+    }
+  });
+
+  const destinations = Array.isArray(metaDoc?.destinations)
+    ? Array.from(
+        new Set(metaDoc.destinations.map((d) => String(d).trim()).filter(Boolean))
+      )
+    : [];
+
+  return {
+    initialized: true,
+    items,
+    movements,
+    destinations,
+    chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+  };
+}
+
+export function buildInventoryCloudBatchOps(
+  items: InventoryItem[],
+  movements: InventoryMovement[],
+  destinations: string[],
+  prevChunkCount: number,
+  updatedBy: string
+): { ops: CloudBatchOp[]; newChunkCount: number } {
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const newChunkCount =
+    movements.length === 0
+      ? 0
+      : Math.ceil(movements.length / INVENTORY_CHUNK_SIZE);
+
+  for (let i = 0; i < newChunkCount; i++) {
+    const slice = movements.slice(
+      i * INVENTORY_CHUNK_SIZE,
+      (i + 1) * INVENTORY_CHUNK_SIZE
+    );
+    ops.push({
+      type: 'set',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `inventario_CHUNK_${i}`,
+      data: {
+        chunkIndex: i,
+        records: slice,
+        count: slice.length,
+        updatedAt: now,
+        updatedBy,
+      },
+    });
+  }
+
+  for (let j = newChunkCount; j < prevChunkCount; j++) {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `inventario_CHUNK_${j}`,
+    });
+  }
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: INVENTORY_META_DOC_ID,
+    data: {
+      initialized: true,
+      items,
+      destinations,
+      itemCount: items.length,
+      movementCount: movements.length,
+      chunkCount: newChunkCount,
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return { ops, newChunkCount };
 }
 
 
