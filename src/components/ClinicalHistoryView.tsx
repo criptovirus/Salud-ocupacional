@@ -10,25 +10,43 @@ import {
 import {
   Activity,
   AlertTriangle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeft,
   Award,
+  Bold,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleDashed,
   ClipboardList,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Folder,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   HeartPulse,
   History,
+  Home,
   Image as ImageIcon,
+  Italic,
+  LayoutGrid,
+  List,
+  ListOrdered,
+  Maximize2,
+  Minimize2,
   Pencil,
   Phone,
+  Redo2,
   RefreshCw,
   Ruler,
   Save,
@@ -37,6 +55,8 @@ import {
   ShieldAlert,
   Syringe,
   Trash2,
+  Underline,
+  Undo2,
   Upload,
   User,
   X,
@@ -67,21 +87,60 @@ import {
 } from '../utils/clinicalCloudSync';
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
 import {
+  buildWordDocxBlobFromHtml,
   clearSavedDirectoryHandle,
+  clearWorkerLocalCacheFromIDB,
+  createSubfolderInDirectory,
+  deleteLocalFileFromDirectory,
   detectLocalDocKind,
   ensureDirectoryPermission,
+  extractSubfoldersFromEntries,
   formatFileSize,
   isDirectoryPickerSupported,
+  loadLastFolderNameFromLocal,
   loadSavedDirectoryHandle,
-  matchLocalDocToWorker,
-  parseExcelFilePreview,
+  loadWorkerLocalCacheFromIDB,
+  overwriteLocalFileOnDisk,
+  parseFormattedExcelWorkbook,
+  parseWordFilePreview,
+  parseWordXmlBlocks,
+  patchOriginalDocxWithBlocks,
+  queryDirectoryPermission,
+  renderDocxExactPreview,
+  sanitizeWordHtml,
   saveDirectoryHandleToIndexedDB,
-  saveFileIntoWorkerLocalFolder,
+  saveFileDirectlyIntoDirectory,
+  saveLastFolderNameToLocal,
+  saveWorkerLocalCacheToIDB,
+  scanDirectoryFolders,
   scanDirectoryHandle,
   scanFileListFromInput,
   type LocalFolderDocEntry,
-  type ParsedExcelSheet,
+  type StyledExcelSheet,
+  type WordXmlBlock,
 } from '../utils/localFolderDocs';
+
+interface WorkerFolderState {
+  rootHandle: FileSystemDirectoryHandle | null;
+  savedHandleHint: FileSystemDirectoryHandle | null;
+  savedFolderNameHint: string;
+  connectedFolderName: string;
+  connectionMode: 'none' | 'fs-api' | 'input-tree';
+  localDocs: LocalFolderDocEntry[];
+  folders: string[];
+  statusNote: string;
+}
+
+const EMPTY_WORKER_FOLDER_STATE: WorkerFolderState = {
+  rootHandle: null,
+  savedHandleHint: null,
+  savedFolderNameHint: '',
+  connectedFolderName: '',
+  connectionMode: 'none',
+  localDocs: [],
+  folders: [],
+  statusNote: '',
+};
 
 interface ClinicalHistoryViewProps {
   workers: WorkerProfile[];
@@ -189,36 +248,60 @@ export function ClinicalHistoryView({
   const [activeId, setActiveId] = useState<string>(
     () => selectedWorkerId || workers[0]?.workerId || ''
   );
+  const [isWorkerListMinimized, setIsWorkerListMinimized] = useState<boolean>(
+    () => Boolean(selectedWorkerId)
+  );
 
   // Todas las pestañas clínicas inician recogidas (false); solo Datos Personales visibles
   const [openTabs, setOpenTabs] =
     useState<Record<HistoryTabKey, boolean>>(DEFAULT_CLOSED_TABS);
 
-  // Estado del conector de carpeta local PC (Cero Firebase)
-  const [rootHandle, setRootHandle] = useState<FileSystemDirectoryHandle | null>(null);
-  const [savedHandleHint, setSavedHandleHint] =
-    useState<FileSystemDirectoryHandle | null>(null);
-  const [connectedFolderName, setConnectedFolderName] = useState<string>('');
-  const [connectionMode, setConnectionMode] = useState<'none' | 'fs-api' | 'input-tree'>(
-    'none'
-  );
-  const [localDocs, setLocalDocs] = useState<LocalFolderDocEntry[]>([]);
+  // Estado del conector de carpeta local individual por trabajador (Cero Firebase)
+  const [folderByWorker, setFolderByWorker] = useState<
+    Record<string, WorkerFolderState>
+  >({});
   const [sessionDocsByWorker, setSessionDocsByWorker] = useState<
     Record<string, LocalFolderDocEntry[]>
   >({});
   const [scanningFolder, setScanningFolder] = useState(false);
-  const [showAllFolderDocs, setShowAllFolderDocs] = useState(false);
   const [localDocFilter, setLocalDocFilter] = useState('');
-  const [localStatusNote, setLocalStatusNote] = useState('');
   const [isDraggingUpload, setIsDraggingUpload] = useState(false);
+  const [currentFolderPathByWorker, setCurrentFolderPathByWorker] = useState<
+    Record<string, string>
+  >({});
+  const [explorerViewMode, setExplorerViewMode] = useState<'grid' | 'list'>('grid');
+  const [isExplorerExpanded, setIsExplorerExpanded] = useState(false);
+  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [newFolderNameInput, setNewFolderNameInput] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [expandedSidebarFolders, setExpandedSidebarFolders] = useState<
+    Record<string, boolean>
+  >({});
+  const [showExplorerFoldersSection, setShowExplorerFoldersSection] = useState(true);
+  const [showExplorerDocsSection, setShowExplorerDocsSection] = useState(true);
 
-  // Previsualizador integrado (PDF / Excel / Imagen)
+  // Previsualizador y Editor integrado con formato original (PDF / Word / Excel / Imagen)
   const [previewDoc, setPreviewDoc] = useState<LocalFolderDocEntry | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
-  const [previewExcelSheets, setPreviewExcelSheets] = useState<ParsedExcelSheet[]>([]);
+  const [previewExcelSheets, setPreviewExcelSheets] = useState<StyledExcelSheet[]>([]);
   const [activeExcelSheetIdx, setActiveExcelSheetIdx] = useState(0);
+  const [previewWordBlocks, setPreviewWordBlocks] = useState<WordXmlBlock[]>([]);
+  const [editedWordBlocks, setEditedWordBlocks] = useState<WordXmlBlock[]>([]);
+  const [previewWordHtml, setPreviewWordHtml] = useState<string>('');
+  const [previewWordWarnings, setPreviewWordWarnings] = useState<string[]>([]);
+  const [previewWordIsLegacy, setPreviewWordIsLegacy] = useState(false);
+  const [wordRenderVersion, setWordRenderVersion] = useState(0);
+  const [isEditingDoc, setIsEditingDoc] = useState(false);
+  const [savingDocEdit, setSavingDocEdit] = useState(false);
+  const [hasUnsavedDocEdits, setHasUnsavedDocEdits] = useState(false);
+  const [docDeleteCandidate, setDocDeleteCandidate] =
+    useState<LocalFolderDocEntry | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
+  const [excelExternalDoc, setExcelExternalDoc] =
+    useState<LocalFolderDocEntry | null>(null);
+  const [syncingExcelDoc, setSyncingExcelDoc] = useState(false);
 
   // Antropometría editable inline en Historia Clínica + registro histórico unificado
   const [editingAnthro, setEditingAnthro] = useState(false);
@@ -230,27 +313,19 @@ export function ClinicalHistoryView({
 
   const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const wordEditorRef = useRef<HTMLDivElement | null>(null);
+  const docxPreviewContainerRef = useRef<HTMLDivElement | null>(null);
+  const workerSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const loadedIdbWorkersRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (selectedWorkerId) {
       setActiveId(selectedWorkerId);
+      setIsWorkerListMinimized(true);
     } else if (!activeId && workers.length > 0) {
       setActiveId(workers[0].workerId);
     }
   }, [selectedWorkerId, activeId, workers]);
-
-  // Cargar referencia de carpeta guardada en IndexedDB (solo local, sin Firebase)
-  useEffect(() => {
-    let active = true;
-    void loadSavedDirectoryHandle().then((h) => {
-      if (active && h) {
-        setSavedHandleHint(h);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   // Limpiar ObjectURL del previsualizador al cambiar o desmontar
   useEffect(() => {
@@ -260,6 +335,71 @@ export function ClinicalHistoryView({
       }
     };
   }, [previewUrl]);
+
+  // Renderizar vista previa exacta 1:1 de Word (.docx) mediante docx-preview
+  useEffect(() => {
+    if (
+      !previewDoc ||
+      previewDoc.kind !== 'word' ||
+      previewWordIsLegacy ||
+      isEditingDoc ||
+      previewLoading ||
+      previewError
+    ) {
+      return;
+    }
+    const container = docxPreviewContainerRef.current;
+    if (!container) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const fileObj =
+          previewDoc.file ||
+          (previewDoc.fileHandle ? await previewDoc.fileHandle.getFile() : null);
+        if (!fileObj || cancelled) return;
+        await renderDocxExactPreview(fileObj, container);
+      } catch (err) {
+        if (!cancelled) {
+          setPreviewError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo renderizar el documento Word con formato original.'
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    previewDoc,
+    isEditingDoc,
+    previewWordIsLegacy,
+    previewLoading,
+    previewError,
+    wordRenderVersion,
+  ]);
+
+  // Poblar editor Word clásico solo para archivos .doc antiguos o sin bloques XML
+  useEffect(() => {
+    if (
+      isEditingDoc &&
+      previewDoc?.kind === 'word' &&
+      (previewWordIsLegacy || editedWordBlocks.length === 0) &&
+      wordEditorRef.current
+    ) {
+      wordEditorRef.current.innerHTML = sanitizeWordHtml(previewWordHtml || '<p><br></p>');
+    }
+  }, [
+    isEditingDoc,
+    previewDoc?.id,
+    previewDoc?.kind,
+    previewWordIsLegacy,
+    editedWordBlocks.length,
+    previewWordHtml,
+  ]);
 
   const filteredWorkers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -443,67 +583,400 @@ export function ClinicalHistoryView({
     );
   }, [selectedWorker, consolidated]);
 
-  // Documentos locales filtrados por nombre/cédula del trabajador
-  const workerLocalDocs = useMemo(() => {
-    if (!selectedWorker) return [];
-    const sessionList = sessionDocsByWorker[selectedWorker.workerId] || [];
-    const matchedFromFolder: Array<
-      LocalFolderDocEntry & { score: number; matchedFolder?: string }
-    > = [];
+  const activeWorkerId = selectedWorker?.workerId || '';
 
-    localDocs.forEach((docEntry) => {
-      const m = matchLocalDocToWorker(
-        docEntry,
-        selectedWorker.workerName,
-        selectedWorker.workerId
-      );
-      if (m.matched || showAllFolderDocs) {
-        matchedFromFolder.push({
-          ...docEntry,
-          score: m.matched ? m.score : 0,
-          matchedFolder: m.matchedFolder,
+  const currentFolderState = useMemo<WorkerFolderState>(() => {
+    if (!activeWorkerId) return EMPTY_WORKER_FOLDER_STATE;
+    const saved = folderByWorker[activeWorkerId];
+    if (saved) return saved;
+    return {
+      ...EMPTY_WORKER_FOLDER_STATE,
+      savedFolderNameHint: loadLastFolderNameFromLocal(activeWorkerId),
+    };
+  }, [activeWorkerId, folderByWorker]);
+
+  const updateWorkerFolderState = useCallback(
+    (workerId: string, patch: Partial<WorkerFolderState>) => {
+      if (!workerId) return;
+      setFolderByWorker((prev) => {
+        const current = prev[workerId] || {
+          ...EMPTY_WORKER_FOLDER_STATE,
+          savedFolderNameHint: loadLastFolderNameFromLocal(workerId),
+        };
+        return {
+          ...prev,
+          [workerId]: {
+            ...current,
+            ...patch,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const isInsideIframe = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
+
+  const persistWorkerCacheToIDB = useCallback(
+    (
+      workerId: string,
+      overrides?: {
+        folderName?: string;
+        connectionMode?: 'none' | 'input-tree' | 'fs-api';
+        folders?: string[];
+        localDocs?: LocalFolderDocEntry[];
+        sessionDocs?: LocalFolderDocEntry[];
+      }
+    ) => {
+      if (!workerId) return;
+      const folderState = folderByWorker[workerId] || EMPTY_WORKER_FOLDER_STATE;
+      const mode = overrides?.connectionMode ?? folderState.connectionMode;
+      const folderName =
+        overrides?.folderName ?? folderState.connectedFolderName ?? '';
+      const folders = overrides?.folders ?? folderState.folders ?? [];
+      const localDocs =
+        mode === 'fs-api'
+          ? []
+          : overrides?.localDocs ?? folderState.localDocs ?? [];
+      const sessDocs =
+        overrides?.sessionDocs ?? sessionDocsByWorker[workerId] ?? [];
+      const combined = [...sessDocs, ...localDocs];
+      void saveWorkerLocalCacheToIDB(workerId, {
+        folderName,
+        connectionMode: mode,
+        folders,
+        entries: combined,
+      });
+    },
+    [folderByWorker, sessionDocsByWorker]
+  );
+
+  // Cargar carpeta individual y caché local guardada en IndexedDB al seleccionar cada historia clínica (0 Firebase)
+  useEffect(() => {
+    if (!activeWorkerId) return;
+    if (loadedIdbWorkersRef.current.has(activeWorkerId)) return;
+    loadedIdbWorkersRef.current.add(activeWorkerId);
+
+    let active = true;
+    const storedName = loadLastFolderNameFromLocal(activeWorkerId);
+    if (storedName) {
+      updateWorkerFolderState(activeWorkerId, { savedFolderNameHint: storedName });
+    }
+
+    void (async () => {
+      const [cached, h] = await Promise.all([
+        loadWorkerLocalCacheFromIDB(activeWorkerId),
+        loadSavedDirectoryHandle(activeWorkerId),
+      ]);
+      if (!active) return;
+
+      if (cached) {
+        const cachedSess = cached.entries.filter((d) => d.sessionOnly);
+        const cachedTreeDocs = cached.entries.filter((d) => !d.sessionOnly);
+        if (cachedSess.length > 0) {
+          setSessionDocsByWorker((prev) => {
+            const existing = prev[activeWorkerId] || [];
+            if (existing.length > 0) return prev;
+            return { ...prev, [activeWorkerId]: cachedSess };
+          });
+        }
+        if (
+          cached.connectionMode === 'input-tree' ||
+          cachedTreeDocs.length > 0 ||
+          cached.folders.length > 0
+        ) {
+          const restoredName =
+            cached.folderName || storedName || 'Carpeta local';
+          if (restoredName) {
+            saveLastFolderNameToLocal(activeWorkerId, restoredName);
+          }
+          updateWorkerFolderState(activeWorkerId, {
+            connectedFolderName:
+              cached.connectionMode === 'input-tree' ? restoredName : '',
+            savedFolderNameHint: restoredName,
+            connectionMode:
+              cached.connectionMode === 'input-tree' ? 'input-tree' : 'none',
+            localDocs: cachedTreeDocs,
+            folders: cached.folders,
+          });
+        }
+      }
+
+      if (!h) return;
+      const folderLabel = h.name || storedName || 'Carpeta PC';
+      saveLastFolderNameToLocal(activeWorkerId, folderLabel);
+      updateWorkerFolderState(activeWorkerId, {
+        savedHandleHint: h,
+        savedFolderNameHint: folderLabel,
+      });
+
+      const alreadyGranted = await queryDirectoryPermission(h, 'read');
+      if (!active || !alreadyGranted) return;
+      setScanningFolder(true);
+      try {
+        const [docs, dirs] = await Promise.all([
+          scanDirectoryHandle(h),
+          scanDirectoryFolders(h),
+        ]);
+        if (!active) return;
+        updateWorkerFolderState(activeWorkerId, {
+          rootHandle: h,
+          savedHandleHint: h,
+          savedFolderNameHint: folderLabel,
+          connectedFolderName: folderLabel,
+          connectionMode: 'fs-api',
+          localDocs: docs,
+          folders: dirs,
+        });
+      } catch {
+        // Esperar clic del usuario si la lectura silenciosa no estuvo disponible
+      } finally {
+        if (active) setScanningFolder(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [activeWorkerId, updateWorkerFolderState]);
+
+  const currentBrowsePath = activeWorkerId
+    ? currentFolderPathByWorker[activeWorkerId] || ''
+    : '';
+
+  // Todos los archivos y subcarpetas visibles en la mini ventana del trabajador
+  const explorerView = useMemo(() => {
+    if (!selectedWorker) {
+      return {
+        allDocs: [] as LocalFolderDocEntry[],
+        allFolders: [] as Array<{
+          name: string;
+          fullPath: string;
+          parentPath: string;
+          depth: number;
+          itemCount: number;
+          hasChildren: boolean;
+        }>,
+        subFolders: [] as Array<{ name: string; fullPath: string; itemCount: number }>,
+        files: [] as LocalFolderDocEntry[],
+        breadcrumbs: [] as Array<{ name: string; path: string }>,
+      };
+    }
+
+    const sessionList = sessionDocsByWorker[selectedWorker.workerId] || [];
+    const allDocs: LocalFolderDocEntry[] = [
+      ...sessionList,
+      ...currentFolderState.localDocs,
+    ];
+
+    const folderSet = new Set<string>();
+    const addFolderWithAncestors = (rawPath: string) => {
+      const parts = (rawPath || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+      for (let i = 0; i < parts.length; i++) {
+        folderSet.add(parts.slice(0, i + 1).join('/'));
+      }
+    };
+    (currentFolderState.folders || []).forEach(addFolderWithAncestors);
+    allDocs.forEach((d) => addFolderWithAncestors(d.folderPath));
+
+    const sortedFolderPaths = Array.from(folderSet).sort((a, b) => a.localeCompare(b));
+    const allFolders = sortedFolderPaths.map((fullPath) => {
+      const parts = fullPath.split('/');
+      const name = parts[parts.length - 1] || fullPath;
+      const parentPath = parts.slice(0, -1).join('/');
+      const depth = Math.max(0, parts.length - 1);
+      const itemCount = allDocs.filter(
+        (d) => d.folderPath === fullPath || d.folderPath.startsWith(`${fullPath}/`)
+      ).length;
+      const hasChildren = sortedFolderPaths.some((p) => p.startsWith(`${fullPath}/`));
+      return { name, fullPath, parentPath, depth, itemCount, hasChildren };
+    });
+
+    const q = localDocFilter.trim().toLowerCase();
+    const childFolderMap = new Map<string, { name: string; fullPath: string; itemCount: number }>();
+
+    allFolders.forEach((folderObj) => {
+      const cleanFp = folderObj.fullPath;
+
+      if (q) {
+        if (
+          cleanFp.toLowerCase().includes(q) ||
+          folderObj.name.toLowerCase().includes(q)
+        ) {
+          childFolderMap.set(cleanFp, {
+            name: folderObj.name,
+            fullPath: cleanFp,
+            itemCount: folderObj.itemCount,
+          });
+        }
+        return;
+      }
+
+      if (currentBrowsePath) {
+        if (!cleanFp.startsWith(`${currentBrowsePath}/`)) return;
+        const remainder = cleanFp.slice(currentBrowsePath.length + 1);
+        if (!remainder || remainder.includes('/')) return;
+        childFolderMap.set(cleanFp, {
+          name: remainder,
+          fullPath: cleanFp,
+          itemCount: folderObj.itemCount,
+        });
+      } else {
+        if (cleanFp.includes('/')) return;
+        childFolderMap.set(cleanFp, {
+          name: cleanFp,
+          fullPath: cleanFp,
+          itemCount: folderObj.itemCount,
         });
       }
     });
 
-    matchedFromFolder.sort(
-      (a, b) => b.score - a.score || a.relativePath.localeCompare(b.relativePath)
-    );
+    const files = q
+      ? allDocs.filter(
+          (d) =>
+            d.name.toLowerCase().includes(q) ||
+            d.relativePath.toLowerCase().includes(q)
+        )
+      : allDocs.filter((d) => (d.folderPath || '') === currentBrowsePath);
 
-    const combined = [
-      ...sessionList.map((s) => ({ ...s, score: 200, matchedFolder: 'Cargado en sesión' })),
-      ...matchedFromFolder,
-    ];
+    const crumbsRaw = currentBrowsePath.split('/').filter(Boolean);
+    const breadcrumbs = crumbsRaw.map((seg, idx) => ({
+      name: seg,
+      path: crumbsRaw.slice(0, idx + 1).join('/'),
+    }));
 
-    const q = localDocFilter.trim().toLowerCase();
-    if (!q) return combined;
-    return combined.filter(
-      (d) =>
-        d.name.toLowerCase().includes(q) || d.relativePath.toLowerCase().includes(q)
-    );
-  }, [selectedWorker, localDocs, sessionDocsByWorker, showAllFolderDocs, localDocFilter]);
+    return {
+      allDocs,
+      allFolders,
+      subFolders: Array.from(childFolderMap.values()).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      ),
+      files,
+      breadcrumbs,
+    };
+  }, [
+    selectedWorker,
+    currentFolderState.localDocs,
+    currentFolderState.folders,
+    sessionDocsByWorker,
+    localDocFilter,
+    currentBrowsePath,
+  ]);
 
-  const matchedCountForWorker = useMemo(() => {
-    if (!selectedWorker) return 0;
-    const sessionCount = (sessionDocsByWorker[selectedWorker.workerId] || []).length;
-    const folderMatches = localDocs.filter(
-      (d) =>
-        matchLocalDocToWorker(d, selectedWorker.workerName, selectedWorker.workerId)
-          .matched
-    ).length;
-    return sessionCount + folderMatches;
-  }, [selectedWorker, localDocs, sessionDocsByWorker]);
+  const matchedCountForWorker = explorerView.allDocs.length;
 
   const handleChooseWorker = (workerId: string) => {
     setActiveId(workerId);
     setOpenTabs(DEFAULT_CLOSED_TABS);
     setEditingAnthro(false);
+    setLocalDocFilter('');
+    setDocDeleteCandidate(null);
+    setShowNewFolderInput(false);
+    setNewFolderNameInput('');
+    setIsWorkerListMinimized(true);
     handleClosePreview();
     onSelectWorkerId?.(workerId);
   };
 
+  const handleMaximizeWorkerList = () => {
+    setIsWorkerListMinimized(false);
+    window.setTimeout(() => {
+      workerSearchInputRef.current?.focus();
+      workerSearchInputRef.current?.select();
+    }, 50);
+  };
+
+  const notifyLocal = useCallback(
+    (msg: string, type: 'success' | 'error' | 'info' = 'info', targetWorkerId?: string) => {
+      const wid = targetWorkerId || activeWorkerId;
+      if (wid) {
+        updateWorkerFolderState(wid, { statusNote: msg });
+      }
+      onNotify?.(msg, type);
+    },
+    [activeWorkerId, onNotify, updateWorkerFolderState]
+  );
+
+  const loadFromDirectoryHandle = useCallback(
+    async (
+      handle: FileSystemDirectoryHandle,
+      workerId: string,
+      options?: { requestWrite?: boolean; silent?: boolean }
+    ): Promise<FileSystemDirectoryHandle | null> => {
+      if (!workerId) return null;
+      setScanningFolder(true);
+      try {
+        const mode: 'read' | 'readwrite' = options?.requestWrite ? 'readwrite' : 'read';
+        let granted = await ensureDirectoryPermission(handle, mode);
+        if (!granted && mode === 'readwrite') {
+          granted = await ensureDirectoryPermission(handle, 'read');
+        }
+        if (!granted) {
+          notifyLocal(
+            'Se necesita permiso de lectura sobre la carpeta seleccionada.',
+            'error',
+            workerId
+          );
+          return null;
+        }
+        const [docs, dirs] = await Promise.all([
+          scanDirectoryHandle(handle),
+          scanDirectoryFolders(handle),
+        ]);
+        const folderLabel = handle.name || 'Carpeta PC';
+        saveLastFolderNameToLocal(workerId, folderLabel);
+        updateWorkerFolderState(workerId, {
+          rootHandle: handle,
+          savedHandleHint: handle,
+          savedFolderNameHint: folderLabel,
+          connectedFolderName: folderLabel,
+          connectionMode: 'fs-api',
+          localDocs: docs,
+          folders: dirs,
+        });
+        setCurrentFolderPathByWorker((prev) => ({ ...prev, [workerId]: '' }));
+        await saveDirectoryHandleToIndexedDB(handle, workerId);
+        if (!options?.silent) {
+          notifyLocal(
+            `Carpeta individual "${folderLabel}" conectada (${docs.length} PDF/Excel encontrados, 0 consumo Firebase).`,
+            'success',
+            workerId
+          );
+        }
+        return handle;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo leer la carpeta seleccionada.';
+        notifyLocal(msg, 'error', workerId);
+        return null;
+      } finally {
+        setScanningFolder(false);
+      }
+    },
+    [notifyLocal, updateWorkerFolderState]
+  );
+
   const toggleTab = (key: HistoryTabKey) => {
-    setOpenTabs((prev) => ({ ...prev, [key]: !prev[key] }));
+    const willOpen = !openTabs[key];
+    setOpenTabs((prev) => ({ ...prev, [key]: willOpen }));
+    if (
+      key === 'localFiles' &&
+      willOpen &&
+      activeWorkerId &&
+      currentFolderState.connectionMode === 'none' &&
+      currentFolderState.savedHandleHint
+    ) {
+      void loadFromDirectoryHandle(currentFolderState.savedHandleHint, activeWorkerId, {
+        silent: true,
+      });
+    }
   };
 
   const anyTabOpen = Object.values(openTabs).some(Boolean);
@@ -516,74 +989,54 @@ export function ClinicalHistoryView({
       localFiles: nextVal,
       certificates: nextVal,
     });
+    if (
+      nextVal &&
+      activeWorkerId &&
+      currentFolderState.connectionMode === 'none' &&
+      currentFolderState.savedHandleHint
+    ) {
+      void loadFromDirectoryHandle(currentFolderState.savedHandleHint, activeWorkerId, {
+        silent: true,
+      });
+    }
   };
 
-  const notifyLocal = useCallback(
-    (msg: string, type: 'success' | 'error' | 'info' = 'info') => {
-      setLocalStatusNote(msg);
-      onNotify?.(msg, type);
-    },
-    [onNotify]
-  );
-
-  const loadFromDirectoryHandle = useCallback(
-    async (handle: FileSystemDirectoryHandle) => {
-      setScanningFolder(true);
-      try {
-        const granted = await ensureDirectoryPermission(handle, 'read');
-        if (!granted) {
-          notifyLocal(
-            'Se necesita permiso de lectura sobre la carpeta seleccionada.',
-            'error'
-          );
-          return false;
-        }
-        const docs = await scanDirectoryHandle(handle);
-        setRootHandle(handle);
-        setSavedHandleHint(handle);
-        setConnectedFolderName(handle.name || 'Carpeta PC');
-        setConnectionMode('fs-api');
-        setLocalDocs(docs);
-        await saveDirectoryHandleToIndexedDB(handle);
-        notifyLocal(
-          `Carpeta "${handle.name}" conectada (${docs.length} PDF/Excel encontrados, 0 consumo Firebase).`,
-          'success'
-        );
-        return true;
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'No se pudo leer la carpeta seleccionada.';
-        notifyLocal(msg, 'error');
-        return false;
-      } finally {
-        setScanningFolder(false);
-      }
-    },
-    [notifyLocal]
-  );
-
   const handleConnectFolder = async () => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
     if (isDirectoryPickerSupported()) {
       try {
         const picker = (
           window as unknown as {
-            showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
+            showDirectoryPicker: (opts?: {
+              mode?: string;
+              startIn?: FileSystemHandle | string;
+            }) => Promise<FileSystemDirectoryHandle>;
           }
         ).showDirectoryPicker;
+        const startIn =
+          currentFolderState.rootHandle ||
+          currentFolderState.savedHandleHint ||
+          'documents';
         let handle: FileSystemDirectoryHandle;
         try {
-          handle = await picker({ mode: 'readwrite' });
+          handle = await picker({ mode: 'readwrite', startIn });
         } catch (err) {
           const domName = err instanceof DOMException ? err.name : '';
           if (domName === 'AbortError') return;
           if (domName === 'SecurityError') {
-            // Iframe / sandbox block -> seamless fallback to directory input
             fallbackDirInputRef.current?.click();
             return;
           }
-          handle = await picker({ mode: 'read' });
+          try {
+            handle = await picker({ mode: 'read', startIn });
+          } catch (innerErr) {
+            const innerName = innerErr instanceof DOMException ? innerErr.name : '';
+            if (innerName === 'AbortError') return;
+            handle = await picker({ mode: 'read' });
+          }
         }
-        await loadFromDirectoryHandle(handle);
+        await loadFromDirectoryHandle(handle, wid);
         return;
       } catch (err) {
         const domName = err instanceof DOMException ? err.name : '';
@@ -595,17 +1048,35 @@ export function ClinicalHistoryView({
 
   const handleFallbackDirectorySelected = (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0 || !selectedWorker) return;
+    const wid = selectedWorker.workerId;
     setScanningFolder(true);
     try {
-      const { rootFolderName, entries } = scanFileListFromInput(files);
-      setRootHandle(null);
-      setConnectedFolderName(rootFolderName);
-      setConnectionMode('input-tree');
-      setLocalDocs(entries);
+      const { rootFolderName, entries, folders: scannedFolders } =
+        scanFileListFromInput(files);
+      const dirs = Array.from(
+        new Set([...scannedFolders, ...extractSubfoldersFromEntries(entries)])
+      ).sort((a, b) => a.localeCompare(b));
+      saveLastFolderNameToLocal(wid, rootFolderName);
+      updateWorkerFolderState(wid, {
+        rootHandle: null,
+        connectedFolderName: rootFolderName,
+        savedFolderNameHint: rootFolderName,
+        connectionMode: 'input-tree',
+        localDocs: entries,
+        folders: dirs,
+      });
+      persistWorkerCacheToIDB(wid, {
+        folderName: rootFolderName,
+        connectionMode: 'input-tree',
+        folders: dirs,
+        localDocs: entries,
+      });
+      setCurrentFolderPathByWorker((prev) => ({ ...prev, [wid]: '' }));
       notifyLocal(
-        `Carpeta "${rootFolderName}" vinculada en modo lectura (${entries.length} PDF/Excel detectados, sin usar Firebase).`,
-        'success'
+        `Carpeta "${rootFolderName}" guardada localmente para ${selectedWorker.workerName} (${dirs.length} subcarpeta(s), ${entries.length} PDF/Word/Excel · 0 Firebase).`,
+        'success',
+        wid
       );
     } finally {
       setScanningFolder(false);
@@ -614,24 +1085,60 @@ export function ClinicalHistoryView({
   };
 
   const handleRefreshConnectedFolder = async () => {
-    if (!rootHandle) {
+    if (!selectedWorker) return;
+    const target = currentFolderState.rootHandle || currentFolderState.savedHandleHint;
+    if (!target) {
       fallbackDirInputRef.current?.click();
       return;
     }
-    await loadFromDirectoryHandle(rootHandle);
+    await loadFromDirectoryHandle(target, selectedWorker.workerId);
   };
 
   const handleDisconnectFolder = async () => {
-    setRootHandle(null);
-    setSavedHandleHint(null);
-    setConnectedFolderName('');
-    setConnectionMode('none');
-    setLocalDocs([]);
-    setLocalStatusNote('');
-    await clearSavedDirectoryHandle();
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    saveLastFolderNameToLocal(wid, '');
+    setFolderByWorker((prev) => ({
+      ...prev,
+      [wid]: { ...EMPTY_WORKER_FOLDER_STATE },
+    }));
+    setSessionDocsByWorker((prev) => {
+      if (!prev[wid]) return prev;
+      const next = { ...prev };
+      delete next[wid];
+      return next;
+    });
+    setCurrentFolderPathByWorker((prev) => ({ ...prev, [wid]: '' }));
+    handleClosePreview();
+    await Promise.all([
+      clearSavedDirectoryHandle(wid),
+      clearWorkerLocalCacheFromIDB(wid),
+    ]);
   };
 
-  const handleOpenPreview = async (entry: LocalFolderDocEntry) => {
+  const cloneWordBlocks = (blocks: WordXmlBlock[]): WordXmlBlock[] =>
+    blocks.map((b) =>
+      b.kind === 'paragraph'
+        ? { kind: 'paragraph', paragraph: { ...b.paragraph, path: [...b.paragraph.path] } }
+        : {
+            kind: 'table',
+            id: b.id,
+            rows: b.rows.map((r) =>
+              r.map((cell) => ({
+                ...cell,
+                paragraphs: cell.paragraphs.map((p) => ({
+                  ...p,
+                  path: [...p.path],
+                })),
+              }))
+            ),
+          }
+    );
+
+  const handleOpenPreview = async (
+    entry: LocalFolderDocEntry,
+    options?: { startEdit?: boolean }
+  ) => {
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl('');
@@ -639,6 +1146,13 @@ export function ClinicalHistoryView({
     setPreviewDoc(entry);
     setPreviewExcelSheets([]);
     setActiveExcelSheetIdx(0);
+    setPreviewWordBlocks([]);
+    setEditedWordBlocks([]);
+    setPreviewWordHtml('');
+    setPreviewWordWarnings([]);
+    setPreviewWordIsLegacy(false);
+    setIsEditingDoc(false);
+    setHasUnsavedDocEdits(false);
     setPreviewError('');
     setPreviewLoading(true);
 
@@ -652,8 +1166,26 @@ export function ClinicalHistoryView({
         const objUrl = URL.createObjectURL(fileObj);
         setPreviewUrl(objUrl);
       } else if (entry.kind === 'excel') {
-        const sheets = await parseExcelFilePreview(fileObj);
+        const sheets = await parseFormattedExcelWorkbook(fileObj);
         setPreviewExcelSheets(sheets);
+      } else if (entry.kind === 'word') {
+        const xmlRes = await parseWordXmlBlocks(fileObj);
+        if (xmlRes.isLegacyDoc || xmlRes.blocks.length === 0) {
+          const wordRes = await parseWordFilePreview(fileObj);
+          setPreviewWordHtml(wordRes.html);
+          setPreviewWordWarnings(wordRes.warnings);
+          setPreviewWordIsLegacy(wordRes.isLegacyDoc || xmlRes.blocks.length === 0);
+          setPreviewWordBlocks([]);
+        } else {
+          setPreviewWordBlocks(xmlRes.blocks);
+          setPreviewWordIsLegacy(false);
+          setPreviewWordWarnings([]);
+          setWordRenderVersion((v) => v + 1);
+        }
+        if (options?.startEdit) {
+          setEditedWordBlocks(cloneWordBlocks(xmlRes.blocks));
+          setIsEditingDoc(true);
+        }
       }
     } catch (err) {
       setPreviewError(
@@ -671,19 +1203,285 @@ export function ClinicalHistoryView({
     setPreviewDoc(null);
     setPreviewUrl('');
     setPreviewExcelSheets([]);
+    setPreviewWordBlocks([]);
+    setEditedWordBlocks([]);
+    setPreviewWordHtml('');
+    setPreviewWordWarnings([]);
+    setPreviewWordIsLegacy(false);
+    setIsEditingDoc(false);
+    setHasUnsavedDocEdits(false);
     setPreviewError('');
+    setExcelExternalDoc(null);
+  };
+
+  const handleEnterEditMode = () => {
+    if (!previewDoc || previewDoc.kind !== 'word') return;
+    setEditedWordBlocks(cloneWordBlocks(previewWordBlocks));
+    setHasUnsavedDocEdits(false);
+    setIsEditingDoc(true);
+  };
+
+  const handleCancelEditMode = () => {
+    setIsEditingDoc(false);
+    setHasUnsavedDocEdits(false);
+    setEditedWordBlocks([]);
+  };
+
+  const handleWordParagraphChange = (paragraphId: string, nextText: string) => {
+    setEditedWordBlocks((prev) =>
+      prev.map((block) => {
+        if (block.kind === 'paragraph') {
+          if (block.paragraph.id !== paragraphId) return block;
+          return {
+            ...block,
+            paragraph: { ...block.paragraph, text: nextText },
+          };
+        }
+        return {
+          ...block,
+          rows: block.rows.map((row) =>
+            row.map((cell) => ({
+              ...cell,
+              paragraphs: cell.paragraphs.map((p) =>
+                p.id === paragraphId ? { ...p, text: nextText } : p
+              ),
+            }))
+          ),
+        };
+      })
+    );
+    setHasUnsavedDocEdits(true);
+  };
+
+  const execWordCommand = (command: string, value?: string) => {
+    if (!wordEditorRef.current) return;
+    wordEditorRef.current.focus();
+    try {
+      document.execCommand(command, false, value);
+      setHasUnsavedDocEdits(true);
+    } catch {
+      // ignore unsupported command
+    }
+  };
+
+  const handleSaveEditedDoc = async () => {
+    if (!previewDoc || !selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    setSavingDocEdit(true);
+
+    try {
+      const originalFile =
+        previewDoc.file ||
+        (previewDoc.fileHandle ? await previewDoc.fileHandle.getFile() : undefined);
+
+      let blob: Blob;
+      let targetFileName = previewDoc.name;
+      let nextWordHtml = previewWordHtml;
+
+      if (previewDoc.kind === 'word') {
+        if (!previewWordIsLegacy && editedWordBlocks.length > 0 && originalFile) {
+          blob = await patchOriginalDocxWithBlocks(originalFile, editedWordBlocks);
+        } else {
+          const rawHtml = wordEditorRef.current?.innerHTML ?? previewWordHtml;
+          nextWordHtml = sanitizeWordHtml(rawHtml);
+          blob = await buildWordDocxBlobFromHtml(nextWordHtml);
+          if (previewDoc.ext === 'doc') {
+            targetFileName = previewDoc.name.replace(/\.doc$/i, '.docx');
+          }
+        }
+      } else {
+        return;
+      }
+
+      const writeRes = await overwriteLocalFileOnDisk(
+        previewDoc,
+        currentFolderState.rootHandle,
+        blob,
+        targetFileName
+      );
+      if (!writeRes.ok || !writeRes.file) {
+        notifyLocal(
+          writeRes.error || 'No se pudieron guardar los cambios en el documento.',
+          'error',
+          wid
+        );
+        return;
+      }
+
+      const updatedFile = writeRes.file;
+      const updatedExt =
+        targetFileName.split('.').pop()?.toLowerCase() || previewDoc.ext;
+      const updatedRelPath = previewDoc.folderPath
+        ? `${previewDoc.folderPath}/${targetFileName}`
+        : targetFileName;
+
+      if (writeRes.writtenToDisk && currentFolderState.rootHandle) {
+        const [refreshed, dirs] = await Promise.all([
+          scanDirectoryHandle(currentFolderState.rootHandle),
+          scanDirectoryFolders(currentFolderState.rootHandle),
+        ]);
+        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        const matched =
+          refreshed.find((d) => d.relativePath === updatedRelPath) ||
+          refreshed.find((d) => d.name === targetFileName);
+        if (matched) {
+          setPreviewDoc(matched);
+        }
+      } else if (previewDoc.sessionOnly) {
+        const updatedEntry: LocalFolderDocEntry = {
+          ...previewDoc,
+          name: targetFileName,
+          ext: updatedExt,
+          relativePath: updatedRelPath,
+          file: updatedFile,
+          size: updatedFile.size,
+          lastModified: updatedFile.lastModified,
+        };
+        const nextSessList = (sessionDocsByWorker[wid] || []).map((item) =>
+          item.id === previewDoc.id ? updatedEntry : item
+        );
+        setSessionDocsByWorker((prev) => ({
+          ...prev,
+          [wid]: nextSessList,
+        }));
+        persistWorkerCacheToIDB(wid, { sessionDocs: nextSessList });
+        setPreviewDoc(updatedEntry);
+      } else {
+        const updatedEntry: LocalFolderDocEntry = {
+          ...previewDoc,
+          name: targetFileName,
+          ext: updatedExt,
+          relativePath: updatedRelPath,
+          file: updatedFile,
+          fileHandle: writeRes.fileHandle ?? previewDoc.fileHandle,
+          size: updatedFile.size,
+          lastModified: updatedFile.lastModified,
+        };
+        const nextLocalDocs = currentFolderState.localDocs.map((item) =>
+          item.id === previewDoc.id ? updatedEntry : item
+        );
+        updateWorkerFolderState(wid, {
+          localDocs: nextLocalDocs,
+        });
+        persistWorkerCacheToIDB(wid, { localDocs: nextLocalDocs });
+        setPreviewDoc(updatedEntry);
+      }
+
+      if (previewDoc.kind === 'word') {
+        const xmlRes = await parseWordXmlBlocks(updatedFile);
+        if (!xmlRes.isLegacyDoc && xmlRes.blocks.length > 0) {
+          setPreviewWordBlocks(xmlRes.blocks);
+          setEditedWordBlocks([]);
+          setPreviewWordIsLegacy(false);
+          setPreviewWordWarnings([]);
+          setWordRenderVersion((v) => v + 1);
+        } else {
+          setPreviewWordHtml(nextWordHtml);
+          setPreviewWordIsLegacy(false);
+          setPreviewWordWarnings([]);
+        }
+      }
+
+      setIsEditingDoc(false);
+      setHasUnsavedDocEdits(false);
+      notifyLocal(
+        writeRes.writtenToDisk
+          ? `Cambios guardados en "${targetFileName}" manteniendo el formato original.`
+          : `Cambios guardados localmente en "${targetFileName}" con el formato original (0 Firebase). Usa Descargar si deseas guardar una copia en tu equipo.`,
+        'success',
+        wid
+      );
+    } catch (err) {
+      notifyLocal(
+        err instanceof Error ? err.message : 'Error al guardar cambios del documento.',
+        'error',
+        wid
+      );
+    } finally {
+      setSavingDocEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteDoc = async (entry: LocalFolderDocEntry) => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    setDeletingDoc(true);
+    try {
+      if (entry.sessionOnly) {
+        const nextSessList = (sessionDocsByWorker[wid] || []).filter(
+          (d) => d.id !== entry.id
+        );
+        setSessionDocsByWorker((prev) => ({
+          ...prev,
+          [wid]: nextSessList,
+        }));
+        persistWorkerCacheToIDB(wid, { sessionDocs: nextSessList });
+        if (previewDoc?.id === entry.id) {
+          handleClosePreview();
+        }
+        setDocDeleteCandidate(null);
+        notifyLocal(`Documento "${entry.name}" eliminado de la lista local.`, 'info', wid);
+        return;
+      }
+
+      if (currentFolderState.connectionMode === 'fs-api' && currentFolderState.rootHandle) {
+        const delRes = await deleteLocalFileFromDirectory(
+          currentFolderState.rootHandle,
+          entry
+        );
+        if (!delRes.ok) {
+          notifyLocal(
+            delRes.error || `No se pudo eliminar "${entry.name}" de la carpeta.`,
+            'error',
+            wid
+          );
+          return;
+        }
+        const [refreshed, dirs] = await Promise.all([
+          scanDirectoryHandle(currentFolderState.rootHandle),
+          scanDirectoryFolders(currentFolderState.rootHandle),
+        ]);
+        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        if (previewDoc?.id === entry.id) {
+          handleClosePreview();
+        }
+        setDocDeleteCandidate(null);
+        notifyLocal(
+          `Documento "${entry.name}" eliminado de la carpeta local de ${selectedWorker.workerName}.`,
+          'success',
+          wid
+        );
+        return;
+      }
+
+      // Modo input-tree (almacenado en IndexedDB local, 0 Firebase)
+      const nextLocalDocs = currentFolderState.localDocs.filter(
+        (d) => d.id !== entry.id
+      );
+      updateWorkerFolderState(wid, {
+        localDocs: nextLocalDocs,
+      });
+      persistWorkerCacheToIDB(wid, { localDocs: nextLocalDocs });
+      if (previewDoc?.id === entry.id) {
+        handleClosePreview();
+      }
+      setDocDeleteCandidate(null);
+      notifyLocal(`Documento "${entry.name}" quitado de la lista local.`, 'info', wid);
+    } finally {
+      setDeletingDoc(false);
+    }
   };
 
   const handleDownloadLocalDoc = async (entry: LocalFolderDocEntry) => {
     try {
-      if (entry.fileHandle && rootHandle) {
-        await ensureDirectoryPermission(rootHandle, 'read');
+      if (entry.fileHandle && currentFolderState.rootHandle) {
+        await ensureDirectoryPermission(currentFolderState.rootHandle, 'read');
       }
       const fileObj =
         entry.file || (entry.fileHandle ? await entry.fileHandle.getFile() : null);
       if (!fileObj) {
         notifyLocal(
-          'No se pudo acceder al archivo local para descargarlo. Reconecta tu carpeta e intenta nuevamente.',
+          'No se pudo acceder al archivo local para descargarlo. Reconecta la carpeta de este trabajador e intenta nuevamente.',
           'error'
         );
         return;
@@ -705,81 +1503,508 @@ export function ClinicalHistoryView({
     }
   };
 
-  const processUploadedLocalFiles = async (fileList: FileList | File[]) => {
-    if (!selectedWorker) return;
-    const files = Array.from(fileList).filter((f) => Boolean(detectLocalDocKind(f.name)));
-    if (files.length === 0) {
+  const handleOpenSourceFolderForExcel = async (entry: LocalFolderDocEntry) => {
+    if (entry.kind !== 'excel') return;
+    setExcelExternalDoc(entry);
+    if (previewDoc?.id !== entry.id) {
+      void handleOpenPreview(entry);
+    }
+
+    const activeRoot =
+      currentFolderState.rootHandle || currentFolderState.savedHandleHint;
+    const folderLabel =
+      currentFolderState.connectedFolderName ||
+      currentFolderState.savedFolderNameHint ||
+      activeRoot?.name ||
+      '';
+
+    const openFilePicker = (
+      window as unknown as {
+        showOpenFilePicker?: (opts?: {
+          multiple?: boolean;
+          startIn?: FileSystemHandle | string;
+          types?: Array<{
+            description?: string;
+            accept: Record<string, string[]>;
+          }>;
+        }) => Promise<FileSystemFileHandle[]>;
+      }
+    ).showOpenFilePicker;
+
+    if ((activeRoot || entry.fileHandle) && typeof openFilePicker === 'function') {
+      try {
+        const picked = await openFilePicker({
+          multiple: false,
+          startIn: activeRoot || entry.fileHandle || 'documents',
+          types: [
+            {
+              description: 'Hojas de cálculo Excel',
+              accept: {
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+                'application/vnd.ms-excel': ['.xls'],
+                'text/csv': ['.csv'],
+              },
+            },
+          ],
+        });
+        if (picked && picked[0]) {
+          const pickedFile = await picked[0].getFile();
+          if (pickedFile) {
+            const sheets = await parseFormattedExcelWorkbook(pickedFile);
+            setPreviewExcelSheets(sheets);
+            notifyLocal(
+              `Archivo "${pickedFile.name}" abierto desde su carpeta de origen${folderLabel ? ` (${folderLabel})` : ''} · 0 Firebase.`,
+              'success'
+            );
+          }
+        }
+        return;
+      } catch (err) {
+        const domName = err instanceof DOMException ? err.name : '';
+        if (domName === 'AbortError') return;
+      }
+    }
+
+    if (currentFolderState.connectionMode === 'input-tree' && folderLabel) {
       notifyLocal(
-        'Selecciona archivos PDF, Excel (.xlsx, .xls, .csv) o imágenes válidas.',
-        'error'
+        isInsideIframe
+          ? `Carpeta conectada: "${folderLabel}/${entry.relativePath}". En esta vista integrada Chrome restringe el vínculo en vivo; haz clic en «Abrir en pestaña completa» para abrir y sincronizar directo desde tu carpeta en Excel (0 Firebase).`
+          : `Carpeta de origen conectada: "${folderLabel}/${entry.relativePath}". Ábrelo directo desde esa carpeta en tu PC con Excel sin descargar copias (0 Firebase).`,
+        'info'
       );
       return;
     }
 
-    if (rootHandle && connectionMode === 'fs-api') {
+    if (isInsideIframe) {
+      notifyLocal(
+        `Archivo guardado localmente en tu navegador (0 Firebase). Chrome restringe el vínculo directo a carpetas de tu PC dentro de la vista previa integrada: usa «Abrir en pestaña completa» para abrir "${entry.name}" directo desde su carpeta de origen.`,
+        'info'
+      );
+      return;
+    }
+
+    notifyLocal(
+      folderLabel
+        ? `Carpeta de origen: "${folderLabel}/${entry.relativePath}". Ábrelo directo desde esa carpeta en tu PC con Microsoft Excel sin descargar copias.`
+        : `"${entry.name}" está guardado en tu navegador (0 Firebase). Usa «Conectar Carpeta» para vincular su carpeta original de tu PC.`,
+      'info'
+    );
+  };
+
+  const handleCopySourceFolderPath = async (entry: LocalFolderDocEntry) => {
+    const folderName =
+      currentFolderState.connectedFolderName ||
+      currentFolderState.savedFolderNameHint ||
+      '';
+    const textToCopy = folderName
+      ? `${folderName}/${entry.relativePath}`
+      : entry.relativePath || entry.name;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      notifyLocal(`Ruta copiada: "${textToCopy}".`, 'success');
+    } catch {
+      notifyLocal(`Archivo en carpeta de origen: "${textToCopy}".`, 'info');
+    }
+  };
+
+  const handleReloadActiveDocFromFolder = useCallback(
+    async (silentIfUnchanged = false) => {
+      if (
+        !selectedWorker ||
+        currentFolderState.connectionMode !== 'fs-api' ||
+        !currentFolderState.rootHandle
+      ) {
+        return;
+      }
+      const wid = selectedWorker.workerId;
+      setSyncingExcelDoc(true);
+      try {
+        const [refreshed, dirs] = await Promise.all([
+          scanDirectoryHandle(currentFolderState.rootHandle),
+          scanDirectoryFolders(currentFolderState.rootHandle),
+        ]);
+        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+
+        if (previewDoc && !previewDoc.sessionOnly) {
+          const matched =
+            refreshed.find((d) => d.relativePath === previewDoc.relativePath) ||
+            refreshed.find((d) => d.name === previewDoc.name);
+          if (matched) {
+            const changed =
+              matched.lastModified !== previewDoc.lastModified ||
+              matched.size !== previewDoc.size;
+            if (changed || !silentIfUnchanged) {
+              setPreviewDoc(matched);
+              const freshFile =
+                matched.file ||
+                (matched.fileHandle ? await matched.fileHandle.getFile() : null);
+              if (freshFile && matched.kind === 'excel') {
+                const sheets = await parseFormattedExcelWorkbook(freshFile);
+                setPreviewExcelSheets(sheets);
+              }
+              if (changed) {
+                notifyLocal(
+                  `"${matched.name}" actualizado automáticamente desde su carpeta de origen.`,
+                  'success',
+                  wid
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignorar errores transitorios mientras Excel guarda o bloquea el archivo
+      } finally {
+        setSyncingExcelDoc(false);
+      }
+    },
+    [
+      selectedWorker,
+      currentFolderState.connectionMode,
+      currentFolderState.rootHandle,
+      previewDoc,
+      updateWorkerFolderState,
+      notifyLocal,
+    ]
+  );
+
+  // Al regresar al navegador después de abrir/editar el Excel en su carpeta de origen, recargar cambios
+  useEffect(() => {
+    if (
+      currentFolderState.connectionMode !== 'fs-api' ||
+      !currentFolderState.rootHandle ||
+      previewDoc?.kind !== 'excel'
+    ) {
+      return;
+    }
+    const onFocus = () => {
+      void handleReloadActiveDocFromFolder(true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [
+    currentFolderState.connectionMode,
+    currentFolderState.rootHandle,
+    previewDoc?.kind,
+    handleReloadActiveDocFromFolder,
+  ]);
+
+  const handleNavigateFolder = (nextPath: string) => {
+    if (!selectedWorker) return;
+    setCurrentFolderPathByWorker((prev) => ({
+      ...prev,
+      [selectedWorker.workerId]: nextPath,
+    }));
+    setLocalDocFilter('');
+    setShowNewFolderInput(false);
+
+    if (nextPath) {
+      const parts = nextPath.split('/').filter(Boolean);
+      setExpandedSidebarFolders((prev) => {
+        const next = { ...prev };
+        for (let i = 0; i < parts.length; i++) {
+          next[parts.slice(0, i + 1).join('/')] = true;
+        }
+        return next;
+      });
+    } else {
+      // Al salir a la carpeta raíz, recoger todas las subcarpetas expandidas en el árbol
+      setExpandedSidebarFolders({});
+    }
+  };
+
+  const handleGoUpFolder = () => {
+    if (!currentBrowsePath) return;
+    const exitedPath = currentBrowsePath;
+    const parts = currentBrowsePath.split('/').filter(Boolean);
+    parts.pop();
+    const parentPath = parts.join('/');
+
+    // Recoger la rama de la carpeta de la que acabamos de salir
+    setExpandedSidebarFolders((prev) => {
+      const next = { ...prev };
+      Object.keys(next).forEach((k) => {
+        if (k === exitedPath || k.startsWith(`${exitedPath}/`)) {
+          delete next[k];
+        }
+      });
+      return next;
+    });
+
+    if (selectedWorker) {
+      setCurrentFolderPathByWorker((prev) => ({
+        ...prev,
+        [selectedWorker.workerId]: parentPath,
+      }));
+    }
+    setLocalDocFilter('');
+    setShowNewFolderInput(false);
+  };
+
+  const toggleSidebarFolderExpanded = (folderPath: string) => {
+    setExpandedSidebarFolders((prev) => ({
+      ...prev,
+      [folderPath]: !prev[folderPath],
+    }));
+  };
+
+  const handleCollapseAllTabs = () => {
+    setOpenTabs(DEFAULT_CLOSED_TABS);
+    setExpandedSidebarFolders({});
+    handleClosePreview();
+  };
+
+  const handleCreateSubfolder = async () => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    const rawName = newFolderNameInput.trim();
+    if (!rawName) return;
+
+    setCreatingFolder(true);
+    try {
+      if (currentFolderState.rootHandle) {
+        const res = await createSubfolderInDirectory(
+          currentFolderState.rootHandle,
+          currentBrowsePath,
+          rawName
+        );
+        if (!res.ok) {
+          notifyLocal(
+            res.error || 'No se pudo crear la subcarpeta.',
+            'error',
+            wid
+          );
+          return;
+        }
+        const dirs = await scanDirectoryFolders(currentFolderState.rootHandle);
+        updateWorkerFolderState(wid, { folders: dirs });
+        setShowNewFolderInput(false);
+        setNewFolderNameInput('');
+        handleNavigateFolder(res.folderPath);
+        notifyLocal(
+          `Carpeta "${res.folderPath}" creada directamente en tu PC (0 Firebase).`,
+          'success',
+          wid
+        );
+      } else {
+        const cleanName = rawName.replace(/[<>:"/\\|?*]/g, ' ').trim();
+        if (!cleanName) return;
+        const fullPath = currentBrowsePath
+          ? `${currentBrowsePath}/${cleanName}`
+          : cleanName;
+        const nextFolders = Array.from(
+          new Set([...(currentFolderState.folders || []), fullPath])
+        ).sort((a, b) => a.localeCompare(b));
+        updateWorkerFolderState(wid, { folders: nextFolders });
+        persistWorkerCacheToIDB(wid, { folders: nextFolders });
+        setShowNewFolderInput(false);
+        setNewFolderNameInput('');
+        handleNavigateFolder(fullPath);
+        notifyLocal(
+          `Subcarpeta "${fullPath}" guardada localmente en la mini ventana (0 Firebase).`,
+          'info',
+          wid
+        );
+      }
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
+  const processUploadedLocalFiles = async (
+    fileList: FileList | File[],
+    overrideRootHandle?: FileSystemDirectoryHandle | null,
+    pickedHandles?: FileSystemFileHandle[]
+  ) => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    const targetSubfolder = currentFolderPathByWorker[wid] || '';
+    const rawFiles = Array.from(fileList);
+    const validPairs: Array<{ file: File; handle?: FileSystemFileHandle }> = [];
+    rawFiles.forEach((file, i) => {
+      if (detectLocalDocKind(file.name)) {
+        validPairs.push({ file, handle: pickedHandles?.[i] });
+      }
+    });
+
+    if (validPairs.length === 0) {
+      notifyLocal(
+        'Selecciona archivos PDF, Word (.docx, .doc), Excel (.xlsx, .xls, .csv) o imágenes válidas.',
+        'error',
+        wid
+      );
+      return;
+    }
+
+    let activeRoot = overrideRootHandle || currentFolderState.rootHandle;
+    if (!activeRoot && currentFolderState.savedHandleHint) {
+      activeRoot = await loadFromDirectoryHandle(
+        currentFolderState.savedHandleHint,
+        wid,
+        { requestWrite: true, silent: true }
+      );
+    }
+
+    if (activeRoot) {
       let savedCount = 0;
+      let existingCount = 0;
+      let lastFileName = '';
       let lastPath = '';
-      for (const file of files) {
-        const res = await saveFileIntoWorkerLocalFolder(
-          rootHandle,
-          selectedWorker.workerName,
-          selectedWorker.workerId,
-          file
+      let lastError = '';
+      for (const { file } of validPairs) {
+        const res = await saveFileDirectlyIntoDirectory(
+          activeRoot,
+          file,
+          targetSubfolder
         );
         if (res.ok) {
           savedCount += 1;
+          if (res.alreadyExisted) existingCount += 1;
+          lastFileName = file.name;
           lastPath = res.savedPath;
+        } else if (res.error) {
+          lastError = res.error;
         }
       }
       if (savedCount > 0) {
-        const refreshed = await scanDirectoryHandle(rootHandle);
-        setLocalDocs(refreshed);
-        notifyLocal(
-          `${savedCount} archivo(s) guardado(s) directamente en tu carpeta PC (${lastPath}) sin usar Firebase.`,
-          'success'
-        );
+        const [refreshed, dirs] = await Promise.all([
+          scanDirectoryHandle(activeRoot),
+          scanDirectoryFolders(activeRoot),
+        ]);
+        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        if (existingCount === savedCount) {
+          notifyLocal(
+            `Archivo(s) ya disponible(s) en la carpeta de ${selectedWorker.workerName} (${lastPath}).`,
+            'success',
+            wid
+          );
+        } else {
+          notifyLocal(
+            `${savedCount} archivo(s) guardado(s) directamente en "${lastPath}" sin usar Firebase.`,
+            'success',
+            wid
+          );
+        }
         if (savedCount === 1) {
-          const found = refreshed.find((d) => d.relativePath === lastPath);
+          const targetRel = targetSubfolder
+            ? `${targetSubfolder}/${lastFileName}`
+            : lastFileName;
+          const found =
+            refreshed.find((d) => d.relativePath === targetRel) ||
+            refreshed.find((d) => d.name === lastFileName);
           if (found) void handleOpenPreview(found);
         }
         return;
       }
+      if (lastError) {
+        notifyLocal(
+          `${lastError} El archivo quedó guardado en el navegador (0 Firebase).`,
+          'info',
+          wid
+        );
+      }
     }
 
-    // Modo sesión local (sin Firebase y sin permisos de escritura directa en disco)
+    // Guardar en caché local del navegador (IndexedDB, 0 Firebase)
     const addedEntries: LocalFolderDocEntry[] = [];
-    files.forEach((file, idx) => {
+    validPairs.forEach(({ file, handle }, idx) => {
       const det = detectLocalDocKind(file.name);
       if (!det) return;
+      const rel = targetSubfolder ? `${targetSubfolder}/${file.name}` : file.name;
       addedEntries.push({
         id: `sess_${Date.now()}_${idx}_${file.name}`,
         name: file.name,
-        relativePath: `${selectedWorker.workerName}/${file.name}`,
-        folderPath: selectedWorker.workerName,
+        relativePath: rel,
+        folderPath: targetSubfolder,
         kind: det.kind,
         ext: det.ext,
         size: file.size,
         lastModified: file.lastModified,
         file,
+        fileHandle: handle,
         sessionOnly: true,
       });
     });
 
+    const nextSessList = [...addedEntries, ...(sessionDocsByWorker[wid] || [])];
     setSessionDocsByWorker((prev) => ({
       ...prev,
-      [selectedWorker.workerId]: [
-        ...addedEntries,
-        ...(prev[selectedWorker.workerId] || []),
-      ],
+      [wid]: nextSessList,
     }));
+    persistWorkerCacheToIDB(wid, { sessionDocs: nextSessList });
 
-    notifyLocal(
-      `${addedEntries.length} archivo(s) cargado(s) localmente para previsualización (0 recursos de Firebase). Para grabarlos directo en tu disco, conecta la carpeta con permiso de escritura desde Chrome/Edge.`,
-      'info'
-    );
+    if (!activeRoot) {
+      notifyLocal(
+        `${addedEntries.length} archivo(s) guardado(s) localmente en la mini ventana (0 consumo de Firebase).`,
+        'success',
+        wid
+      );
+    }
     if (addedEntries.length === 1) {
       void handleOpenPreview(addedEntries[0]);
     }
+  };
+
+  const handleTriggerUploadFiles = async () => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    let activeRoot = currentFolderState.rootHandle;
+    if (!activeRoot && currentFolderState.savedHandleHint) {
+      activeRoot = await loadFromDirectoryHandle(
+        currentFolderState.savedHandleHint,
+        wid,
+        { requestWrite: true, silent: true }
+      );
+    }
+
+    const openFilePicker = (
+      window as unknown as {
+        showOpenFilePicker?: (opts?: {
+          multiple?: boolean;
+          startIn?: FileSystemHandle | string;
+          types?: Array<{
+            description?: string;
+            accept: Record<string, string[]>;
+          }>;
+        }) => Promise<FileSystemFileHandle[]>;
+      }
+    ).showOpenFilePicker;
+
+    if (typeof openFilePicker === 'function') {
+      try {
+        const handles = await openFilePicker({
+          multiple: true,
+          startIn: activeRoot || 'documents',
+          types: [
+            {
+              description: 'Documentos Clínicos (PDF, Word, Excel, Imágenes)',
+              accept: {
+                'application/pdf': ['.pdf'],
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+                'application/msword': ['.doc'],
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+                'application/vnd.ms-excel': ['.xls'],
+                'text/csv': ['.csv'],
+                'image/png': ['.png'],
+                'image/jpeg': ['.jpg', '.jpeg'],
+                'image/webp': ['.webp'],
+              },
+            },
+          ],
+        });
+        if (handles.length > 0) {
+          const pickedFiles = await Promise.all(handles.map((fh) => fh.getFile()));
+          await processUploadedLocalFiles(pickedFiles, activeRoot, handles);
+        }
+        return;
+      } catch (err) {
+        const domName = err instanceof DOMException ? err.name : '';
+        if (domName === 'AbortError') return;
+        // SecurityError (iframe) u otro bloqueo -> respaldo transparente con input estándar
+      }
+    }
+
+    uploadInputRef.current?.click();
   };
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -916,76 +2141,117 @@ export function ClinicalHistoryView({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Selector lateral de Trabajadores */}
-      <aside className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 lg:sticky lg:top-20">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Historia Clínica ({workers.length})</span>
-          </h2>
-          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-            {filteredWorkers.length} coinc.
-          </span>
-        </div>
+      {/* Selector lateral colapsable de Trabajadores */}
+      {isWorkerListMinimized ? (
+        <div className="lg:col-span-12 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+              <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                Historia Clínica activa ({workers.length} trabajadores)
+              </div>
+              <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                {w.workerName} · <span className="font-mono">{w.workerId}</span> · {wCompany}
+              </div>
+            </div>
+          </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar trabajador, cédula, empresa..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
-          />
+          <button
+            type="button"
+            onClick={handleMaximizeWorkerList}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition shrink-0 whitespace-nowrap"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>Buscar otra historia clínica</span>
+            <Maximize2 className="w-3.5 h-3.5 opacity-80" />
+          </button>
         </div>
+      ) : (
+        <aside className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 lg:sticky lg:top-20">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+              <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Historia Clínica ({workers.length})</span>
+            </h2>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                {filteredWorkers.length} coinc.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsWorkerListMinimized(true)}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 cursor-pointer transition"
+                title="Minimizar lista de trabajadores"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
 
-        <div className="max-h-[420px] lg:max-h-[62vh] overflow-y-auto custom-scroll space-y-1.5 pr-1">
-          {filteredWorkers.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-              Sin coincidencias para "{searchQuery}".
-            </p>
-          ) : (
-            filteredWorkers.map((item) => {
-              const isSelected = item.workerId === w.workerId;
-              const comp = normalizeCompanyName(item.company) || 'PECSAMBIENTE';
-              return (
-                <button
-                  key={item.workerId}
-                  type="button"
-                  onClick={() => handleChooseWorker(item.workerId)}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl border transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/30'
-                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {item.workerName}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                        item.estado === 'Retirado'
-                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                          : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                      }`}
-                    >
-                      {item.estado === 'Retirado' ? 'Retirado' : 'Activo'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    <span className="font-mono font-bold tabular-nums">{item.workerId}</span>
-                    <span className="truncate font-bold">{comp}</span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </aside>
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              ref={workerSearchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar trabajador, cédula, empresa..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+            />
+          </div>
+
+          <div className="max-h-[420px] lg:max-h-[62vh] overflow-y-auto custom-scroll space-y-1.5 pr-1">
+            {filteredWorkers.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                Sin coincidencias para "{searchQuery}".
+              </p>
+            ) : (
+              filteredWorkers.map((item) => {
+                const isSelected = item.workerId === w.workerId;
+                const comp = normalizeCompanyName(item.company) || 'PECSAMBIENTE';
+                return (
+                  <button
+                    key={item.workerId}
+                    type="button"
+                    onClick={() => handleChooseWorker(item.workerId)}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/30'
+                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {item.workerName}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          item.estado === 'Retirado'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                            : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {item.estado === 'Retirado' ? 'Retirado' : 'Activo'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      <span className="font-mono font-bold tabular-nums">{item.workerId}</span>
+                      <span className="truncate font-bold">{comp}</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+      )}
 
       {/* Panel Derecho: Datos Personales Visibles + Pestañas Recogidas */}
-      <section className="lg:col-span-8 space-y-4">
+      <section
+        className={`${isWorkerListMinimized ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-4`}
+      >
         {/* Cabecera del Trabajador + Datos Personales (siempre visibles, identificación en negrita) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -1616,6 +2882,16 @@ export function ClinicalHistoryView({
                   )}
                 </div>
               )}
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => toggleTab('priority')}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Recoger pestaña</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1833,6 +3109,16 @@ export function ClinicalHistoryView({
                   );
                 })()
               )}
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => toggleTab('immunizations')}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Recoger pestaña</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1919,6 +3205,16 @@ export function ClinicalHistoryView({
                   </table>
                 </div>
               )}
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => toggleTab('morbidity')}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Recoger pestaña</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1942,12 +3238,12 @@ export function ClinicalHistoryView({
               <HardDrive className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Archivos de Carpeta Local en PC (PDF / Excel)
+                  Carpeta Individual de {w.workerName} (PDF / Word / Excel)
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {connectionMode !== 'none'
-                    ? `Conectado a "${connectedFolderName}" · ${matchedCountForWorker} archivo(s) de este trabajador (0 consumo Firebase)`
-                    : 'Conecta tu carpeta local para buscar por nombre del trabajador, cargar, previsualizar y descargar sin usar Firebase'}
+                  {currentFolderState.connectionMode !== 'none'
+                    ? `Carpeta individual conectada: "${currentFolderState.connectedFolderName}" · ${matchedCountForWorker} archivo(s) (0 consumo Firebase)`
+                    : `Conecta una carpeta exclusiva para ${w.workerName} para cargar, previsualizar, editar, descargar o eliminar sin usar Firebase`}
                 </p>
               </div>
             </div>
@@ -1982,40 +3278,63 @@ export function ClinicalHistoryView({
               <input
                 ref={uploadInputRef}
                 type="file"
-                accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp"
+                accept=".pdf,.doc,.docx,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp"
                 multiple
                 onChange={handleFileInputChange}
                 className="hidden"
               />
 
-              {/* Controles de conexión local */}
+              {/* Controles de conexión local individual */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
                 <div className="space-y-0.5 min-w-0">
                   <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <FolderOpen className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                     <span className="truncate">
-                      {connectionMode !== 'none'
-                        ? `Carpeta conectada: ${connectedFolderName}`
-                        : 'Sin carpeta de PC conectada'}
+                      {currentFolderState.connectionMode !== 'none'
+                        ? `Carpeta de ${w.workerName}: ${currentFolderState.connectedFolderName}`
+                        : `Sin carpeta individual conectada para ${w.workerName}`}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Lectura directa desde tu equipo · identifica subcarpetas o archivos por nombre/cédula · no usa Firebase.
+                    Cada historia clínica conserva su propia carpeta independiente en tu PC · no usa Firebase.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {connectionMode === 'none' && savedHandleHint && (
-                    <button
-                      type="button"
-                      onClick={() => void loadFromDirectoryHandle(savedHandleHint)}
-                      disabled={scanningFolder}
-                      className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Reconectar "{savedHandleHint.name}"</span>
-                    </button>
-                  )}
+                  {currentFolderState.connectionMode === 'none' &&
+                    currentFolderState.savedHandleHint && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          currentFolderState.savedHandleHint &&
+                          void loadFromDirectoryHandle(
+                            currentFolderState.savedHandleHint,
+                            w.workerId
+                          )
+                        }
+                        disabled={scanningFolder}
+                        className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>
+                          Abrir carpeta guardada "{currentFolderState.savedHandleHint.name}"
+                        </span>
+                      </button>
+                    )}
+
+                  {currentFolderState.connectionMode === 'none' &&
+                    !currentFolderState.savedHandleHint &&
+                    currentFolderState.savedFolderNameHint && (
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectFolder()}
+                        disabled={scanningFolder}
+                        className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Reabrir "{currentFolderState.savedFolderNameHint}"</span>
+                      </button>
+                    )}
 
                   <button
                     type="button"
@@ -2027,13 +3346,26 @@ export function ClinicalHistoryView({
                     <span>
                       {scanningFolder
                         ? 'Escaneando...'
-                        : connectionMode !== 'none'
-                          ? 'Cambiar Carpeta PC'
-                          : 'Conectar Carpeta de mi PC'}
+                        : currentFolderState.connectionMode !== 'none'
+                          ? 'Cambiar Carpeta'
+                          : 'Conectar Carpeta Individual'}
                     </span>
                   </button>
 
-                  {connectionMode !== 'none' && (
+                  {isInsideIframe && currentFolderState.connectionMode !== 'fs-api' && (
+                    <a
+                      href={typeof window !== 'undefined' ? window.location.href : '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1 transition"
+                      title="Abrir fuera de la vista previa integrada para conectar carpetas de tu PC en vivo sin restricciones del navegador"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Abrir en pestaña completa</span>
+                    </a>
+                  )}
+
+                  {currentFolderState.connectionMode !== 'none' && (
                     <>
                       <button
                         type="button"
@@ -2057,13 +3389,13 @@ export function ClinicalHistoryView({
                 </div>
               </div>
 
-              {localStatusNote && (
+              {currentFolderState.statusNote && (
                 <div className="px-3 py-2 rounded-xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 text-xs text-teal-900 dark:text-teal-200 font-semibold">
-                  {localStatusNote}
+                  {currentFolderState.statusNote}
                 </div>
               )}
 
-              {/* Zona para cargar archivos hacia la carpeta local / visor sin Firebase */}
+              {/* Mini Ventana Exploradora de Carpeta (Navegación, Apertura y Subida Local sin Firebase) */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -2071,182 +3403,942 @@ export function ClinicalHistoryView({
                 }}
                 onDragLeave={() => setIsDraggingUpload(false)}
                 onDrop={handleDropFiles}
-                className={`p-3.5 rounded-xl border-2 border-dashed transition flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                className={`rounded-2xl border overflow-hidden shadow-sm transition bg-white dark:bg-slate-950 ${
                   isDraggingUpload
-                    ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30'
-                    : 'border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/20'
+                    ? 'border-teal-500 ring-2 ring-teal-500/30'
+                    : 'border-slate-300 dark:border-slate-700'
                 }`}
               >
-                <div className="text-xs space-y-0.5">
-                  <div className="font-bold text-slate-800 dark:text-slate-100">
-                    Cargar PDF o Excel para <span className="text-teal-700 dark:text-teal-400">{w.workerName}</span>
+                {/* Barra de título estilo mini ventana */}
+                <div className="px-3.5 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-400" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                    </div>
+                    <FolderOpen className="w-4 h-4 text-teal-400 shrink-0" />
+                    <span className="text-xs font-extrabold truncate">
+                      {currentFolderState.connectionMode !== 'none'
+                        ? currentFolderState.connectedFolderName
+                        : `Carpeta de ${w.workerName}`}
+                    </span>
+                    <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">
+                      0% Firebase · Solo PC
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {connectionMode === 'fs-api'
-                      ? 'Se guardará directamente en la subcarpeta del trabajador en tu PC (sin Firebase).'
-                      : 'Arrastra o selecciona archivos PDF/Excel para previsualizarlos aquí sin gastar Firebase.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => uploadInputRef.current?.click()}
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Cargar PDF / Excel</span>
-                </button>
-              </div>
 
-              {/* Filtros de archivos encontrados */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={localDocFilter}
-                    onChange={(e) => setLocalDocFilter(e.target.value)}
-                    placeholder="Filtrar archivos por nombre o ruta..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-                {localDocs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllFolderDocs((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                      showAllFolderDocs
-                        ? 'bg-teal-600 text-white border-teal-600'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {showAllFolderDocs
-                      ? `Viendo toda la carpeta (${localDocs.length})`
-                      : `Solo coincidencias de trabajador (${matchedCountForWorker} de ${localDocs.length})`}
-                  </button>
-                )}
-              </div>
-
-              {/* Lista de archivos PDF / Excel del trabajador */}
-              {workerLocalDocs.length === 0 ? (
-                <div className="p-6 text-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-1">
-                  <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                    {connectionMode === 'none'
-                      ? 'Conecta una carpeta de tu PC o carga archivos PDF/Excel arriba para previsualizarlos.'
-                      : `No se encontraron archivos PDF/Excel con el nombre "${w.workerName}" o C.I. "${w.workerId}".`}
-                  </p>
-                  {connectionMode !== 'none' && localDocs.length > 0 && !showAllFolderDocs && (
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setShowAllFolderDocs(true)}
-                      className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+                      onClick={() => setExplorerViewMode('grid')}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        explorerViewMode === 'grid'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                      title="Vista de íconos"
                     >
-                      Mostrar todos los {localDocs.length} archivos de la carpeta →
+                      <LayoutGrid className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setExplorerViewMode('list')}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        explorerViewMode === 'list'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                      title="Vista de lista"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsExplorerExpanded((prev) => !prev)}
+                      className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+                      title={
+                        isExplorerExpanded
+                          ? 'Reducir altura de ventana'
+                          : 'Ampliar mini ventana'
+                      }
+                    >
+                      {isExplorerExpanded ? (
+                        <Minimize2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleTab('localFiles')}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                      title="Recoger esta pestaña"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Recoger</span>
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-72 overflow-y-auto custom-scroll">
-                  {workerLocalDocs.map((docItem) => {
-                    const isActivePreview = previewDoc?.id === docItem.id;
-                    return (
-                      <div
-                        key={docItem.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => void handleOpenPreview(docItem)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            void handleOpenPreview(docItem);
-                          }
-                        }}
-                        className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition cursor-pointer ${
-                          isActivePreview
-                            ? 'bg-teal-50/90 dark:bg-teal-950/45 ring-1 ring-inset ring-teal-400/60'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+
+                {/* Barra de navegación, ruta (breadcrumbs), filtro y subida en carpeta actual */}
+                <div className="px-3 py-2.5 bg-slate-100/90 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    {currentBrowsePath && (
+                      <button
+                        type="button"
+                        onClick={handleGoUpFolder}
+                        className="px-2 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                        title="Salir de esta carpeta y recoger su rama"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Salir</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleNavigateFolder('')}
+                      className={`p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer transition shrink-0 ${
+                        !currentBrowsePath
+                          ? 'bg-teal-600 border-teal-600 text-white'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                      title="Ir a la carpeta raíz y recoger subcarpetas"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                    </button>
+
+                    {/* Barra de dirección clicable */}
+                    <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-[11px] overflow-x-auto min-w-[160px] flex-1">
+                      <button
+                        type="button"
+                        onClick={() => handleNavigateFolder('')}
+                        className={`font-bold whitespace-nowrap cursor-pointer hover:text-teal-600 dark:hover:text-teal-400 ${
+                          !currentBrowsePath
+                            ? 'text-teal-700 dark:text-teal-400'
+                            : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {docItem.kind === 'pdf' ? (
-                            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                          ) : docItem.kind === 'excel' ? (
-                            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          ) : (
-                            <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-900 dark:text-white truncate">
-                                {docItem.name}
-                              </span>
-                              {isActivePreview && (
-                                <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold shrink-0">
-                                  Seleccionado
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {docItem.relativePath} · {formatFileSize(docItem.size)}
-                              {docItem.sessionOnly ? ' · Solo sesión local (sin Firebase)' : ' · Local PC'}
-                            </div>
+                        {currentFolderState.connectedFolderName || 'Raíz'}
+                      </button>
+                      {explorerView.breadcrumbs.map((crumb, cIdx) => {
+                        const isLast = cIdx === explorerView.breadcrumbs.length - 1;
+                        return (
+                          <div key={crumb.path} className="flex items-center gap-1 shrink-0">
+                            <ChevronRight className="w-3 h-3 text-slate-400" />
+                            <button
+                              type="button"
+                              onClick={() => handleNavigateFolder(crumb.path)}
+                              className={`font-bold whitespace-nowrap cursor-pointer hover:text-teal-600 dark:hover:text-teal-400 ${
+                                isLast
+                                  ? 'text-teal-700 dark:text-teal-400'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {crumb.name}
+                            </button>
                           </div>
-                        </div>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                        <div
-                          className="flex items-center gap-1.5 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => void handleOpenPreview(docItem)}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                              isActivePreview
-                                ? 'bg-teal-700 text-white'
-                                : 'bg-teal-600 hover:bg-teal-500 text-white'
-                            }`}
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>{isActivePreview ? 'En vista previa' : 'Previsualizar'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadLocalDoc(docItem)}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
-                            title="Descargar documento localmente"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Descargar</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="relative w-44 sm:w-48">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={localDocFilter}
+                        onChange={(e) => setLocalDocFilter(e.target.value)}
+                        placeholder="Buscar en carpeta..."
+                        className="w-full pl-7 pr-2.5 py-1.5 text-[11px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewFolderInput((prev) => !prev);
+                        setNewFolderNameInput('');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                      title="Crear subcarpeta aquí"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      <span>Nueva carpeta</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleTriggerUploadFiles()}
+                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                      title="Subir PDF, Word, Excel o imágenes dentro de esta carpeta (sin usar Firebase)"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Subir aquí</span>
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              {/* Visor integrado de PDF / Excel / Imagen */}
-              {previewDoc && (
-                <div className="rounded-2xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] uppercase tracking-wider font-extrabold text-teal-300">
-                        Documento seleccionado para previsualizar y descargar (0 Firebase)
-                      </div>
-                      <div className="text-xs font-bold truncate">
-                        {previewDoc.name} · {formatFileSize(previewDoc.size)}
-                      </div>
-                      <div className="text-[11px] text-slate-300 truncate">
-                        {previewDoc.relativePath}
+                {/* Creador rápido de subcarpeta */}
+                {showNewFolderInput && (
+                  <div className="px-3.5 py-2.5 bg-amber-50/70 dark:bg-amber-950/20 border-b border-amber-200 dark:border-amber-800/60 flex flex-wrap items-center gap-2">
+                    <FolderPlus className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <input
+                      type="text"
+                      value={newFolderNameInput}
+                      onChange={(e) => setNewFolderNameInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleCreateSubfolder();
+                        } else if (e.key === 'Escape') {
+                          setShowNewFolderInput(false);
+                        }
+                      }}
+                      placeholder={`Nombre de subcarpeta dentro de ${currentBrowsePath || 'Raíz'}...`}
+                      className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={creatingFolder || !newFolderNameInput.trim()}
+                      onClick={() => void handleCreateSubfolder()}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {creatingFolder ? 'Creando...' : 'Crear carpeta'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewFolderInput(false)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+
+                {/* Confirmación segura de eliminación */}
+                {docDeleteCandidate && (
+                  <div className="m-3 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 text-xs text-rose-900 dark:text-rose-200">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-extrabold">
+                          ¿Eliminar "{docDeleteCandidate.name}"?
+                        </div>
+                        <p className="text-[11px] text-rose-700 dark:text-rose-300">
+                          {currentFolderState.connectionMode === 'fs-api' &&
+                          !docDeleteCandidate.sessionOnly
+                            ? 'Esta acción eliminará el archivo de la carpeta conectada en tu PC.'
+                            : 'Se quitará el documento de los archivos cargados en esta historia clínica.'}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
+                        disabled={deletingDoc}
+                        onClick={() => setDocDeleteCandidate(null)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingDoc}
+                        onClick={() => void handleConfirmDeleteDoc(docDeleteCandidate)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{deletingDoc ? 'Eliminando...' : 'Confirmar eliminación'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Lienzo interior de la mini ventana: panel izquierdo de Carpetas + contenido derecho */}
+                <div className="flex flex-col md:flex-row">
+                  {/* Panel lateral persistente de Carpetas */}
+                  <aside
+                    className={`w-full md:w-60 lg:w-64 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/70 p-2.5 overflow-y-auto custom-scroll ${
+                      isExplorerExpanded
+                        ? 'max-h-[200px] md:max-h-[540px]'
+                        : 'max-h-[160px] md:max-h-[360px]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 px-1.5 pb-2 mb-1.5 border-b border-slate-200 dark:border-slate-800">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Carpetas ({explorerView.allFolders.length})
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {Object.values(expandedSidebarFolders).some(Boolean) && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedSidebarFolders({})}
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800 inline-flex items-center gap-0.5 cursor-pointer transition"
+                            title="Recoger subcarpetas abiertas"
+                          >
+                            <ChevronUp className="w-3 h-3" />
+                            <span>Recoger</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNewFolderInput(true);
+                            setNewFolderNameInput('');
+                          }}
+                          className="px-1.5 py-0.5 rounded-md text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 cursor-pointer transition"
+                          title="Crear nueva subcarpeta"
+                        >
+                          <FolderPlus className="w-3 h-3" />
+                          <span>Nueva</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleNavigateFolder('')}
+                        className={`w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
+                          !currentBrowsePath
+                            ? 'bg-teal-600 text-white font-bold shadow-xs'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 font-semibold'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <FolderOpen
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              !currentBrowsePath
+                                ? 'text-white'
+                                : 'text-teal-600 dark:text-teal-400'
+                            }`}
+                          />
+                          <span className="truncate">
+                            {currentFolderState.connectedFolderName || 'Carpeta Raíz'}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
+                            !currentBrowsePath
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {explorerView.allDocs.length}
+                        </span>
+                      </button>
+
+                      {explorerView.allFolders
+                        .filter((folderItem) => {
+                          if (!folderItem.parentPath) return true;
+                          const parts = folderItem.parentPath.split('/').filter(Boolean);
+                          for (let i = 0; i < parts.length; i++) {
+                            const anc = parts.slice(0, i + 1).join('/');
+                            if (!expandedSidebarFolders[anc]) return false;
+                          }
+                          return true;
+                        })
+                        .map((folderItem) => {
+                          const isActiveFolder = currentBrowsePath === folderItem.fullPath;
+                          const isBranchExpanded = Boolean(
+                            expandedSidebarFolders[folderItem.fullPath]
+                          );
+                          const indentClasses = ['pl-1', 'pl-4', 'pl-7', 'pl-10', 'pl-12'];
+                          const indentCls =
+                            indentClasses[Math.min(folderItem.depth, indentClasses.length - 1)];
+                          return (
+                            <div
+                              key={folderItem.fullPath}
+                              className={`w-full ${indentCls} pr-1.5 py-1 rounded-lg flex items-center justify-between gap-1 transition ${
+                                isActiveFolder
+                                  ? 'bg-amber-500/20 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 font-extrabold ring-1 ring-amber-400/50'
+                                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 font-medium'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1 min-w-0 flex-1">
+                                {folderItem.hasChildren ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSidebarFolderExpanded(folderItem.fullPath);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-slate-300/70 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 shrink-0 cursor-pointer"
+                                    title={
+                                      isBranchExpanded
+                                        ? 'Recoger subcarpetas'
+                                        : 'Desplegar subcarpetas'
+                                    }
+                                  >
+                                    {isBranchExpanded ? (
+                                      <ChevronDown className="w-3 h-3" />
+                                    ) : (
+                                      <ChevronRight className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="w-4 shrink-0" />
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleNavigateFolder(folderItem.fullPath)}
+                                  title={folderItem.fullPath}
+                                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-xs py-0.5 cursor-pointer"
+                                >
+                                  {isActiveFolder ? (
+                                    <FolderOpen className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                  ) : (
+                                    <Folder className="w-3.5 h-3.5 text-amber-500 fill-amber-400/30 shrink-0" />
+                                  )}
+                                  <span className="truncate">{folderItem.name}</span>
+                                </button>
+                              </div>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
+                                {folderItem.itemCount}
+                              </span>
+                            </div>
+                          );
+                        })}
+
+                      {explorerView.allFolders.length === 0 && (
+                        <p className="px-2 py-2 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                          Sin subcarpetas aún. Conecta una carpeta con subcarpetas o crea una nueva arriba.
+                        </p>
+                      )}
+                    </div>
+                  </aside>
+
+                  {/* Panel derecho: primero Carpetas, luego Documentos + drag & drop */}
+                  <div
+                    className={`flex-1 min-w-0 p-3.5 overflow-y-auto custom-scroll transition ${
+                      isExplorerExpanded ? 'min-h-[380px] max-h-[540px]' : 'min-h-[240px] max-h-[360px]'
+                    } ${
+                      isDraggingUpload
+                        ? 'bg-teal-50/70 dark:bg-teal-950/30'
+                        : 'bg-slate-50/50 dark:bg-slate-950'
+                    }`}
+                  >
+                    {isDraggingUpload && (
+                      <div className="mb-3 p-3 rounded-xl border-2 border-dashed border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-center text-xs font-bold text-teal-800 dark:text-teal-200">
+                        Suelta los archivos aquí para guardarlos en "{currentBrowsePath || currentFolderState.connectedFolderName || 'Carpeta'}" (0 Firebase)
+                      </div>
+                    )}
+
+                  {explorerView.subFolders.length === 0 &&
+                  explorerView.files.length === 0 ? (
+                    <div className="py-10 px-4 text-center space-y-3">
+                      <FolderOpen className="w-10 h-10 text-slate-400 mx-auto" />
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          {localDocFilter.trim()
+                            ? `No se encontraron archivos ni carpetas que coincidan con "${localDocFilter}".`
+                            : currentFolderState.connectionMode === 'none'
+                              ? `Conecta la carpeta de ${w.workerName} o sube documentos aquí directamente.`
+                              : `Esta carpeta (${currentBrowsePath || currentFolderState.connectedFolderName}) está vacía.`}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Puedes arrastrar y soltar PDF, Word, Excel o imágenes dentro de esta ventana sin gastar datos de Firebase.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {currentFolderState.connectionMode === 'none' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleConnectFolder()}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            <span>Conectar Carpeta PC</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleTriggerUploadFiles()}
+                          className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Subir documentos aquí</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {/* 1. CARPETAS PRIMERO */}
+                      {explorerView.subFolders.length > 0 && (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowExplorerFoldersSection((prev) => !prev)}
+                            className="w-full flex items-center justify-between gap-2 px-1 py-0.5 text-left cursor-pointer group"
+                          >
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                              <Folder className="w-3.5 h-3.5 text-amber-500 fill-amber-400/30" />
+                              <span>Carpetas ({explorerView.subFolders.length})</span>
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200 inline-flex items-center gap-0.5">
+                              {showExplorerFoldersSection ? (
+                                <>
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                  <span>Recoger</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                  <span>Desplegar</span>
+                                </>
+                              )}
+                            </span>
+                          </button>
+
+                          {showExplorerFoldersSection &&
+                            (explorerViewMode === 'grid' ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                                {explorerView.subFolders.map((sub) => (
+                                  <button
+                                    key={sub.fullPath}
+                                    type="button"
+                                    onClick={() => handleNavigateFolder(sub.fullPath)}
+                                    className="group p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 hover:bg-amber-100/70 dark:hover:bg-amber-950/40 text-left flex items-center gap-3 cursor-pointer transition"
+                                  >
+                                    <Folder className="w-8 h-8 text-amber-500 fill-amber-400/30 shrink-0" />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate group-hover:text-amber-800 dark:group-hover:text-amber-300">
+                                        {sub.name}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                        {sub.itemCount} archivo(s) · Abrir carpeta
+                                      </div>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-amber-200/80 dark:border-amber-900/50 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
+                                {explorerView.subFolders.map((sub) => (
+                                  <button
+                                    key={sub.fullPath}
+                                    type="button"
+                                    onClick={() => handleNavigateFolder(sub.fullPath)}
+                                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 dark:hover:bg-amber-950/25 cursor-pointer transition text-left"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <Folder className="w-4 h-4 text-amber-500 fill-amber-400/30 shrink-0" />
+                                      <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                                        {sub.name}
+                                      </span>
+                                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Carpeta · {sub.itemCount} arch.
+                                      </span>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                  </button>
+                                ))}
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
+                      {/* 2. DOCUMENTOS DESPUÉS */}
+                      {explorerView.files.length > 0 && (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowExplorerDocsSection((prev) => !prev)}
+                            className="w-full flex items-center justify-between gap-2 px-1 py-0.5 text-left cursor-pointer group"
+                          >
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                              <span>Documentos ({explorerView.files.length})</span>
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200 inline-flex items-center gap-0.5">
+                              {showExplorerDocsSection ? (
+                                <>
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                  <span>Recoger</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                  <span>Desplegar</span>
+                                </>
+                              )}
+                            </span>
+                          </button>
+
+                          {showExplorerDocsSection &&
+                            (explorerViewMode === 'grid' ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                                {explorerView.files.map((docItem) => {
+                                  const isActivePreview = previewDoc?.id === docItem.id;
+                                  const canEditDoc = docItem.kind === 'word';
+                                  return (
+                                    <div
+                                      key={docItem.id}
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() => void handleOpenPreview(docItem)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          void handleOpenPreview(docItem);
+                                        }
+                                      }}
+                                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 transition cursor-pointer ${
+                                        isActivePreview
+                                          ? 'border-teal-500 bg-teal-50/80 dark:bg-teal-950/40 ring-1 ring-teal-500/40'
+                                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-400/70 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                      }`}
+                                    >
+                                      <div className="flex items-start gap-2.5 min-w-0">
+                                        <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+                                          {docItem.kind === 'pdf' ? (
+                                            <FileText className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+                                          ) : docItem.kind === 'excel' ? (
+                                            <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                                          ) : docItem.kind === 'word' ? (
+                                            <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                                          ) : (
+                                            <ImageIcon className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                                          )}
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                          <div
+                                            className="text-xs font-bold text-slate-900 dark:text-white truncate"
+                                            title={docItem.name}
+                                          >
+                                            {docItem.name}
+                                          </div>
+                                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                            {docItem.ext.toUpperCase()} · {formatFileSize(docItem.size)}
+                                          </div>
+                                          {localDocFilter.trim() && docItem.folderPath && (
+                                            <div className="text-[10px] text-teal-700 dark:text-teal-400 truncate">
+                                              /{docItem.folderPath}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div
+                                        className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-100 dark:border-slate-800"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenPreview(docItem)}
+                                          className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                                            isActivePreview && !isEditingDoc
+                                              ? 'bg-teal-700 text-white'
+                                              : 'bg-teal-600 hover:bg-teal-500 text-white'
+                                          }`}
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>Abrir</span>
+                                        </button>
+
+                                        {canEditDoc && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleOpenPreview(docItem, { startEdit: true })
+                                            }
+                                            className="px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                            title="Editar Word"
+                                          >
+                                            <Pencil className="w-3 h-3" />
+                                            <span>Editar</span>
+                                          </button>
+                                        )}
+
+                                        {docItem.kind === 'excel' && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleOpenSourceFolderForExcel(docItem)
+                                            }
+                                            className="px-2 py-1 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                            title="Abrir desde su carpeta de origen en Excel"
+                                          >
+                                            <ExternalLink className="w-3 h-3" />
+                                            <span>Carpeta</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDownloadLocalDoc(docItem)}
+                                          className="p-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition"
+                                          title="Descargar copia local"
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setDocDeleteCandidate(docItem)}
+                                          className="ml-auto p-1 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition"
+                                          title="Eliminar documento"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
+                                {explorerView.files.map((docItem) => {
+                                  const isActivePreview = previewDoc?.id === docItem.id;
+                                  const canEditDoc = docItem.kind === 'word';
+                                  return (
+                                    <div
+                                      key={docItem.id}
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() => void handleOpenPreview(docItem)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          void handleOpenPreview(docItem);
+                                        }
+                                      }}
+                                      className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition cursor-pointer ${
+                                        isActivePreview
+                                          ? 'bg-teal-50/90 dark:bg-teal-950/45 ring-1 ring-inset ring-teal-400/60'
+                                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                        {docItem.kind === 'pdf' ? (
+                                          <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                                        ) : docItem.kind === 'excel' ? (
+                                          <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        ) : docItem.kind === 'word' ? (
+                                          <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                                        ) : (
+                                          <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                                        )}
+                                        <div className="min-w-0">
+                                          <div className="flex items-center gap-2">
+                                            <span className="font-bold text-slate-900 dark:text-white truncate">
+                                              {docItem.name}
+                                            </span>
+                                            {isActivePreview && (
+                                              <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold shrink-0">
+                                                Abierto
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                            {docItem.relativePath} · {formatFileSize(docItem.size)}
+                                            {docItem.sessionOnly
+                                              ? ' · Solo sesión local (sin Firebase)'
+                                              : ' · Local PC'}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div
+                                        className="flex flex-wrap items-center gap-1.5 shrink-0"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenPreview(docItem)}
+                                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                            isActivePreview && !isEditingDoc
+                                              ? 'bg-teal-700 text-white'
+                                              : 'bg-teal-600 hover:bg-teal-500 text-white'
+                                          }`}
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span>
+                                            {isActivePreview && !isEditingDoc
+                                              ? 'Abierto'
+                                              : 'Abrir'}
+                                          </span>
+                                        </button>
+
+                                        {canEditDoc && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleOpenPreview(docItem, { startEdit: true })
+                                            }
+                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                              isActivePreview && isEditingDoc
+                                                ? 'bg-blue-700 text-white'
+                                                : 'bg-blue-600 hover:bg-blue-500 text-white'
+                                            }`}
+                                            title="Editar Word directamente"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5" />
+                                            <span>Editar</span>
+                                          </button>
+                                        )}
+
+                                        {docItem.kind === 'excel' && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleOpenSourceFolderForExcel(docItem)
+                                            }
+                                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                                            title="Abrir desde su carpeta de origen en Excel (sin descargar copia)"
+                                          >
+                                            <ExternalLink className="w-3.5 h-3.5" />
+                                            <span>Abrir desde carpeta</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDownloadLocalDoc(docItem)}
+                                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                                          title="Descargar documento localmente"
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                          <span>Descargar</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setDocDeleteCandidate(docItem)}
+                                          className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition"
+                                          title="Eliminar documento"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  </div>
+                </div>
+
+                {/* Barra de estado inferior de la mini ventana */}
+                <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                  <span className="truncate">
+                    {explorerView.subFolders.length} carpeta(s) · {explorerView.files.length} archivo(s) en /{currentBrowsePath || ''}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-teal-700 dark:text-teal-400">
+                      Arrastra archivos aquí (0 Firebase)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleTab('localFiles')}
+                      className="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                      <span>Recoger pestaña</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCollapseAllTabs}
+                      className="px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                      <span>Recoger todas</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Visor y Editor integrado de PDF / Word / Excel / Imagen */}
+              {previewDoc && (
+                <div className="rounded-2xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider font-extrabold text-teal-300">
+                        {isEditingDoc
+                          ? `Editando ${previewDoc.kind === 'word' ? 'documento Word' : 'hoja Excel'} (0 Firebase)`
+                          : 'Documento seleccionado para previsualizar y descargar (0 Firebase)'}
+                      </div>
+                      <div className="text-xs font-bold truncate">
+                        {previewDoc.name} · {formatFileSize(previewDoc.size)}
+                        {hasUnsavedDocEdits ? ' · Cambios sin guardar' : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-300 truncate">
+                        {previewDoc.relativePath}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {previewDoc.kind === 'word' &&
+                        !previewLoading &&
+                        !previewError &&
+                        (isEditingDoc ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={savingDocEdit}
+                              onClick={() => void handleSaveEditedDoc()}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60 whitespace-nowrap"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>
+                                {savingDocEdit ? 'Guardando...' : 'Guardar cambios'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingDocEdit}
+                              onClick={handleCancelEditMode}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                            >
+                              Cancelar edición
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleEnterEditMode}
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Editar</span>
+                          </button>
+                        ))}
+
+                      {previewDoc.kind === 'excel' && !previewLoading && !previewError && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenSourceFolderForExcel(previewDoc)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                          title="Abrir desde su carpeta de origen en Excel (sin descargar copia)"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Abrir desde carpeta</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
                         onClick={() => void handleDownloadLocalDoc(previewDoc)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                        className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Descargar seleccionado</span>
+                        <span>Descargar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDocDeleteCandidate(previewDoc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        title="Eliminar este documento"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar</span>
                       </button>
                       <button
                         type="button"
@@ -2262,7 +4354,7 @@ export function ClinicalHistoryView({
                   <div className="p-3">
                     {previewLoading ? (
                       <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-                        Cargando vista previa local...
+                        Cargando documento local...
                       </div>
                     ) : previewError ? (
                       <div className="py-8 text-center text-xs text-rose-600 dark:text-rose-400 font-semibold">
@@ -2282,91 +4374,539 @@ export function ClinicalHistoryView({
                           className="max-h-[520px] object-contain rounded-lg"
                         />
                       </div>
-                    ) : previewDoc.kind === 'excel' ? (
-                      previewExcelSheets.length === 0 ? (
-                        <div className="py-8 text-center text-xs text-slate-500">
-                          Este libro Excel no contiene hojas visibles.
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {previewExcelSheets.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {previewExcelSheets.map((sh, sIdx) => (
-                                <button
-                                  key={sh.name}
-                                  type="button"
-                                  onClick={() => setActiveExcelSheetIdx(sIdx)}
-                                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                    activeExcelSheetIdx === sIdx
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                  }`}
-                                >
-                                  {sh.name}
-                                </button>
-                              ))}
-                            </div>
-                          )}
+                    ) : previewDoc.kind === 'word' ? (
+                      <div className="space-y-3">
+                        {previewWordWarnings.length > 0 && (
+                          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-200">
+                            {previewWordWarnings[0]}
+                          </div>
+                        )}
 
-                          {(() => {
-                            const activeSheet =
-                              previewExcelSheets[activeExcelSheetIdx] ||
-                              previewExcelSheets[0];
-                            if (!activeSheet || activeSheet.rows.length === 0) {
-                              return (
-                                <div className="py-6 text-center text-xs text-slate-500">
-                                  Hoja vacía.
-                                </div>
-                              );
-                            }
-                            const maxCols = activeSheet.rows.reduce(
-                              (mx, r) => Math.max(mx, r.length),
-                              0
-                            );
-                            return (
-                              <div className="overflow-auto max-h-[460px] border border-slate-200 dark:border-slate-800 rounded-xl custom-scroll">
-                                <table className="w-full text-left text-[11px] border-collapse">
-                                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 z-10">
-                                    <tr>
-                                      <th className="py-1.5 px-2 border-b border-r border-slate-200 dark:border-slate-700 text-slate-400 font-mono w-10 text-center">
-                                        #
-                                      </th>
-                                      {Array.from({ length: maxCols }, (_, ci) => (
-                                        <th
-                                          key={ci}
-                                          className="py-1.5 px-2.5 border-b border-r border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap"
+                        {isEditingDoc ? (
+                          !previewWordIsLegacy && editedWordBlocks.length > 0 ? (
+                            <div className="space-y-2.5">
+                              <div className="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/70 text-[11px] text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+                                <span>
+                                  Modo edición conservando el formato original: modifica cualquier campo, tabla o párrafo y presiona <strong>Guardar cambios</strong> para mantener logos, encabezados, márgenes y bordes intactos.
+                                </span>
+                              </div>
+
+                              <div className="bg-slate-200/80 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 max-h-[620px] overflow-y-auto custom-scroll">
+                                <div className="bg-white text-slate-900 rounded-lg shadow-sm border border-slate-300 p-5 sm:p-7 max-w-4xl mx-auto space-y-2.5">
+                                  {editedWordBlocks.map((block) => {
+                                    if (block.kind === 'paragraph') {
+                                      const p = block.paragraph;
+                                      const isEmptySpacer =
+                                        !p.text.trim() && !p.originalText.trim();
+                                      const lineCount = Math.max(
+                                        1,
+                                        p.text.split('\n').length
+                                      );
+                                      return (
+                                        <div
+                                          key={p.id}
+                                          className={`flex items-start gap-2 ${
+                                            p.isBullet ? 'pl-4' : ''
+                                          }`}
                                         >
-                                          {activeSheet.rows[0]?.[ci] || `Col ${ci + 1}`}
-                                        </th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                                    {activeSheet.rows.slice(1).map((row, rIdx) => (
+                                          {p.isBullet && (
+                                            <span className="mt-1.5 text-slate-600 select-none">
+                                              •
+                                            </span>
+                                          )}
+                                          <textarea
+                                            rows={lineCount}
+                                            value={p.text}
+                                            onChange={(e) =>
+                                              handleWordParagraphChange(p.id, e.target.value)
+                                            }
+                                            placeholder={
+                                              isEmptySpacer ? 'Espacio / línea vacía' : 'Escribir texto...'
+                                            }
+                                            style={{
+                                              textAlign: p.align || 'left',
+                                              color: p.color || '#0f172a',
+                                              fontSize: p.fontSize
+                                                ? `${Math.max(11, Math.min(20, p.fontSize))}px`
+                                                : p.isHeading
+                                                  ? '15px'
+                                                  : '12px',
+                                              fontWeight:
+                                                p.bold || p.isHeading ? 700 : 400,
+                                            }}
+                                            className={`w-full rounded px-2 py-1 border resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                                              isEmptySpacer
+                                                ? 'border-dashed border-slate-200 bg-slate-50/50 text-[11px] min-h-[26px]'
+                                                : 'border-slate-200 hover:border-blue-300 bg-white focus:border-blue-500'
+                                            }`}
+                                          />
+                                        </div>
+                                      );
+                                    }
+
+                                    return (
+                                      <div
+                                        key={block.id}
+                                        className="overflow-x-auto border border-slate-300 rounded-lg"
+                                      >
+                                        <table className="w-full border-collapse text-xs">
+                                          <tbody>
+                                            {block.rows.map((row, rIdx) => (
+                                              <tr key={rIdx}>
+                                                {row.map((cell, cIdx) => {
+                                                  if (cell.hiddenByMerge) return null;
+                                                  return (
+                                                    <td
+                                                      key={cIdx}
+                                                      colSpan={
+                                                        cell.colSpan > 1
+                                                          ? cell.colSpan
+                                                          : undefined
+                                                      }
+                                                      rowSpan={
+                                                        cell.rowSpan > 1
+                                                          ? cell.rowSpan
+                                                          : undefined
+                                                      }
+                                                      style={{
+                                                        backgroundColor:
+                                                          cell.bgColor || '#ffffff',
+                                                      }}
+                                                      className="border border-slate-300 p-1.5 align-top min-w-[90px]"
+                                                    >
+                                                      <div className="space-y-1">
+                                                        {cell.paragraphs.map((cp) => (
+                                                          <textarea
+                                                            key={cp.id}
+                                                            rows={Math.max(
+                                                              1,
+                                                              cp.text.split('\n').length
+                                                            )}
+                                                            value={cp.text}
+                                                            onChange={(e) =>
+                                                              handleWordParagraphChange(
+                                                                cp.id,
+                                                                e.target.value
+                                                              )
+                                                            }
+                                                            style={{
+                                                              textAlign: cp.align || 'left',
+                                                              color: cp.color || '#0f172a',
+                                                              fontWeight: cp.bold ? 700 : 400,
+                                                            }}
+                                                            className="w-full px-1.5 py-0.5 text-[11px] rounded border border-transparent hover:border-slate-300 focus:border-blue-500 bg-transparent focus:bg-white resize-y focus:outline-none"
+                                                          />
+                                                        ))}
+                                                      </div>
+                                                    </td>
+                                                  );
+                                                })}
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {/* Barra de formato tipo Word para .doc antiguos o documentos nuevos */}
+                              <div className="flex flex-wrap items-center gap-1 p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('bold');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Negrita"
+                                >
+                                  <Bold className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('italic');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Cursiva"
+                                >
+                                  <Italic className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('underline');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Subrayado"
+                                >
+                                  <Underline className="w-4 h-4" />
+                                </button>
+
+                                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" />
+
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('formatBlock', 'H1');
+                                  }}
+                                  className="px-2 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Título principal"
+                                >
+                                  H1
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('formatBlock', 'H2');
+                                  }}
+                                  className="px-2 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Subtítulo"
+                                >
+                                  H2
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('formatBlock', 'P');
+                                  }}
+                                  className="px-2 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Párrafo normal"
+                                >
+                                  Párrafo
+                                </button>
+
+                                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" />
+
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('insertUnorderedList');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Lista con viñetas"
+                                >
+                                  <List className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('insertOrderedList');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Lista numerada"
+                                >
+                                  <ListOrdered className="w-4 h-4" />
+                                </button>
+
+                                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" />
+
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('justifyLeft');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Alinear izquierda"
+                                >
+                                  <AlignLeft className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('justifyCenter');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Centrar"
+                                >
+                                  <AlignCenter className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('justifyRight');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Alinear derecha"
+                                >
+                                  <AlignRight className="w-4 h-4" />
+                                </button>
+
+                                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" />
+
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('undo');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Deshacer"
+                                >
+                                  <Undo2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    execWordCommand('redo');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Rehacer"
+                                >
+                                  <Redo2 className="w-4 h-4" />
+                                </button>
+                              </div>
+
+                              <div className="bg-slate-100 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 max-h-[520px] overflow-y-auto custom-scroll">
+                                <div
+                                  ref={wordEditorRef}
+                                  contentEditable
+                                  suppressContentEditableWarning
+                                  onInput={() => setHasUnsavedDocEdits(true)}
+                                  className="bg-white text-slate-900 rounded-lg shadow-sm border border-slate-200 p-6 sm:p-8 min-h-[380px] max-w-3xl mx-auto text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/40 [&_h1]:text-xl [&_h1]:font-extrabold [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-bold [&_h3]:mb-1.5 [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-2.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-2.5 [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2.5 [&_th]:py-1.5 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2.5 [&_td]:py-1.5"
+                                />
+                              </div>
+                            </div>
+                          )
+                        ) : !previewWordIsLegacy && previewWordBlocks.length > 0 ? (
+                          <div className="bg-slate-200/80 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-auto max-h-[640px] custom-scroll p-2 sm:p-4">
+                            <div
+                              ref={docxPreviewContainerRef}
+                              className="min-w-fit mx-auto [&_.docx-wrapper]:!bg-transparent [&_.docx-wrapper]:!p-0 [&_section.docx]:!shadow-md [&_section.docx]:!mx-auto"
+                            />
+                          </div>
+                        ) : (
+                          <div className="bg-slate-100 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 max-h-[520px] overflow-y-auto custom-scroll">
+                            <div
+                              className="bg-white text-slate-900 rounded-lg shadow-sm border border-slate-200 p-6 sm:p-8 min-h-[260px] max-w-3xl mx-auto text-sm leading-relaxed [&_h1]:text-xl [&_h1]:font-extrabold [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-bold [&_h3]:mb-1.5 [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-2.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-2.5 [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2.5 [&_th]:py-1.5 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2.5 [&_td]:py-1.5"
+                              dangerouslySetInnerHTML={{
+                                __html: sanitizeWordHtml(previewWordHtml),
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : previewDoc.kind === 'excel' ? (
+                      (() => {
+                        const sheetsList = previewExcelSheets;
+
+                        if (sheetsList.length === 0) {
+                          return (
+                            <div className="py-8 text-center text-xs text-slate-500">
+                              Este libro Excel no contiene hojas visibles.
+                            </div>
+                          );
+                        }
+
+                        const safeSheetIdx = Math.min(
+                          activeExcelSheetIdx,
+                          sheetsList.length - 1
+                        );
+                        const activeSheet = sheetsList[safeSheetIdx] || sheetsList[0];
+
+                        return (
+                          <div className="space-y-2.5">
+                            {excelExternalDoc?.id === previewDoc.id && (
+                              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="text-xs text-emerald-950 dark:text-emerald-100 space-y-0.5 min-w-0 flex-1">
+                                  <div className="font-extrabold flex items-center gap-1.5">
+                                    <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    <span>Abrir Excel desde su carpeta de origen (0 Firebase)</span>
+                                  </div>
+                                  <p className="text-[11px] text-emerald-800 dark:text-emerald-200">
+                                    {currentFolderState.connectionMode === 'fs-api' &&
+                                    !previewDoc.sessionOnly
+                                      ? `Carpeta vinculada: "${currentFolderState.connectedFolderName}" · Archivo: "${previewDoc.relativePath}". En el explorador de Windows/Mac haz clic derecho sobre el archivo → Abrir para editarlo en Microsoft Excel sin crear copias; al guardar allá se recargará aquí al volver.`
+                                      : currentFolderState.connectionMode === 'input-tree' &&
+                                          !previewDoc.sessionOnly
+                                        ? `Carpeta: "${currentFolderState.connectedFolderName}" · Archivo: "${previewDoc.relativePath}". ${
+                                            isInsideIframe
+                                              ? 'En esta vista previa integrada Chrome bloquea la escritura directa en disco; abre en pestaña completa si deseas vínculo en vivo con tu carpeta.'
+                                              : 'Ábrelo desde esa carpeta en tu PC con Microsoft Excel sin descargar copias.'
+                                          }`
+                                        : isInsideIframe
+                                          ? `Archivo guardado localmente en tu navegador (0 Firebase). En esta vista previa integrada el navegador bloquea el acceso directo a carpetas del disco; usa «Abrir en pestaña completa» para vincular la carpeta original de ${w.workerName}.`
+                                          : `Archivo guardado localmente en tu navegador (0 Firebase). Conecta la carpeta de ${w.workerName} si deseas vincularlo directo con tu PC sin descargar copias.`}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopySourceFolderPath(previewDoc)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copiar ruta</span>
+                                  </button>
+                                  {currentFolderState.connectionMode === 'fs-api' &&
+                                    !previewDoc.sessionOnly && (
+                                      <button
+                                        type="button"
+                                        disabled={syncingExcelDoc}
+                                        onClick={() => void handleReloadActiveDocFromFolder(false)}
+                                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                      >
+                                        <RefreshCw className="w-3.5 h-3.5" />
+                                        <span>Recargar de carpeta</span>
+                                      </button>
+                                    )}
+                                  {isInsideIframe &&
+                                    (!currentFolderState.rootHandle || previewDoc.sessionOnly) && (
+                                      <a
+                                        href={typeof window !== 'undefined' ? window.location.href : '#'}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <span>Abrir en pestaña completa</span>
+                                      </a>
+                                    )}
+                                  {(!currentFolderState.rootHandle || previewDoc.sessionOnly) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleConnectFolder()}
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <FolderOpen className="w-3.5 h-3.5" />
+                                      <span>Conectar carpeta</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setExcelExternalDoc(null)}
+                                    className="p-1 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+                                    title="Cerrar aviso"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {sheetsList.map((sh, sIdx) => (
+                                  <button
+                                    key={`${sh.name}_${sIdx}`}
+                                    type="button"
+                                    onClick={() => setActiveExcelSheetIdx(sIdx)}
+                                    className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                      safeSheetIdx === sIdx
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {sh.name}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {!activeSheet || activeSheet.grid.length === 0 ? (
+                              <div className="py-6 text-center text-xs text-slate-500">
+                                Hoja vacía.
+                              </div>
+                            ) : (
+                              <div className="overflow-auto max-h-[560px] border border-slate-300 dark:border-slate-700 rounded-xl bg-white custom-scroll">
+                                <table className="border-collapse text-slate-900 bg-white">
+                                  <colgroup>
+                                    <col style={{ width: '38px' }} />
+                                    {activeSheet.colWidths.map((wPx, ci) => (
+                                      <col key={ci} style={{ width: `${wPx}px` }} />
+                                    ))}
+                                  </colgroup>
+                                  <tbody>
+                                    {activeSheet.grid.map((row, rIdx) => (
                                       <tr
                                         key={rIdx}
-                                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                                        style={{
+                                          height: `${activeSheet.rowHeights[rIdx] || 28}px`,
+                                        }}
                                       >
-                                        <td className="py-1 px-2 border-r border-slate-200 dark:border-slate-800 text-slate-400 font-mono text-center tabular-nums">
-                                          {rIdx + 2}
+                                        <td className="px-1.5 bg-slate-100 border border-slate-300 text-slate-500 font-mono text-[10px] text-center tabular-nums select-none">
+                                          {rIdx + 1}
                                         </td>
-                                        {Array.from({ length: maxCols }, (_, ci) => (
-                                          <td
-                                            key={ci}
-                                            className="py-1 px-2.5 border-r border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap"
-                                          >
-                                            {row[ci] ?? ''}
-                                          </td>
-                                        ))}
+                                        {row.map((cell, cIdx) => {
+                                          if (cell.hiddenByMerge) return null;
+                                          const cellStyle: React.CSSProperties = {
+                                            backgroundColor: cell.bgColor || '#ffffff',
+                                            color: cell.textColor || '#0f172a',
+                                            fontWeight: cell.bold ? 700 : 400,
+                                            fontStyle: cell.italic ? 'italic' : 'normal',
+                                            textDecoration: cell.underline
+                                              ? 'underline'
+                                              : 'none',
+                                            fontSize: cell.fontSize
+                                              ? `${Math.max(10, Math.min(18, cell.fontSize))}px`
+                                              : '11px',
+                                            textAlign: cell.align || 'left',
+                                            verticalAlign: cell.vAlign || 'middle',
+                                            borderTop: cell.borderTop
+                                              ? '1px solid #64748b'
+                                              : '1px solid #e2e8f0',
+                                            borderRight: cell.borderRight
+                                              ? '1px solid #64748b'
+                                              : '1px solid #e2e8f0',
+                                            borderBottom: cell.borderBottom
+                                              ? '1px solid #64748b'
+                                              : '1px solid #e2e8f0',
+                                            borderLeft: cell.borderLeft
+                                              ? '1px solid #64748b'
+                                              : '1px solid #e2e8f0',
+                                          };
+                                          return (
+                                            <td
+                                              key={cIdx}
+                                              colSpan={
+                                                cell.colSpan && cell.colSpan > 1
+                                                  ? cell.colSpan
+                                                  : undefined
+                                              }
+                                              rowSpan={
+                                                cell.rowSpan && cell.rowSpan > 1
+                                                  ? cell.rowSpan
+                                                  : undefined
+                                              }
+                                              style={cellStyle}
+                                              className="p-0"
+                                            >
+                                              <div
+                                                className={`px-2 py-1 ${
+                                                  cell.wrapText
+                                                    ? 'whitespace-pre-wrap break-words'
+                                                    : 'whitespace-nowrap'
+                                                }`}
+                                              >
+                                                {cell.value}
+                                              </div>
+                                            </td>
+                                          );
+                                        })}
                                       </tr>
                                     ))}
                                   </tbody>
                                 </table>
                               </div>
-                            );
-                          })()}
-                        </div>
-                      )
+                            )}
+                          </div>
+                        );
+                      })()
                     ) : null}
                   </div>
                 </div>
@@ -2453,6 +4993,16 @@ export function ClinicalHistoryView({
                   </table>
                 </div>
               )}
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => toggleTab('certificates')}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Recoger pestaña</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
