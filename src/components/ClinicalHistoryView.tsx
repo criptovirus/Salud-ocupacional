@@ -44,6 +44,7 @@ import {
   ListOrdered,
   Maximize2,
   Minimize2,
+  Monitor,
   Pencil,
   Phone,
   Redo2,
@@ -299,8 +300,9 @@ export function ClinicalHistoryView({
   const [deletingDoc, setDeletingDoc] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
-  const [excelExternalDoc, setExcelExternalDoc] =
+  const [desktopOpenDoc, setDesktopOpenDoc] =
     useState<LocalFolderDocEntry | null>(null);
+  const [desktopBlobUrl, setDesktopBlobUrl] = useState('');
   const [syncingExcelDoc, setSyncingExcelDoc] = useState(false);
 
   // Antropometría editable inline en Historia Clínica + registro histórico unificado
@@ -1211,7 +1213,7 @@ export function ClinicalHistoryView({
     setIsEditingDoc(false);
     setHasUnsavedDocEdits(false);
     setPreviewError('');
-    setExcelExternalDoc(null);
+    setDesktopOpenDoc(null);
   };
 
   const handleEnterEditMode = () => {
@@ -1503,12 +1505,42 @@ export function ClinicalHistoryView({
     }
   };
 
-  const handleOpenSourceFolderForExcel = async (entry: LocalFolderDocEntry) => {
-    if (entry.kind !== 'excel') return;
-    setExcelExternalDoc(entry);
-    if (previewDoc?.id !== entry.id) {
-      void handleOpenPreview(entry);
+  useEffect(() => {
+    if (!desktopOpenDoc) {
+      setDesktopBlobUrl('');
+      return;
     }
+    let cancelled = false;
+    let createdUrl = '';
+
+    const buildUrl = async () => {
+      try {
+        const fileObj =
+          desktopOpenDoc.file ||
+          (desktopOpenDoc.fileHandle ? await desktopOpenDoc.fileHandle.getFile() : null);
+        if (!fileObj || cancelled) return;
+        createdUrl = URL.createObjectURL(fileObj);
+        setDesktopBlobUrl(createdUrl);
+      } catch {
+        if (!cancelled) setDesktopBlobUrl('');
+      }
+    };
+
+    void buildUrl();
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [desktopOpenDoc]);
+
+  const handleOpenDocOnDesktop = async (
+    entry: LocalFolderDocEntry,
+    options?: { forcePicker?: boolean }
+  ) => {
+    setDesktopOpenDoc(entry);
 
     const activeRoot =
       currentFolderState.rootHandle || currentFolderState.savedHandleHint;
@@ -1522,6 +1554,7 @@ export function ClinicalHistoryView({
       window as unknown as {
         showOpenFilePicker?: (opts?: {
           multiple?: boolean;
+          excludeAcceptAllOption?: boolean;
           startIn?: FileSystemHandle | string;
           types?: Array<{
             description?: string;
@@ -1531,29 +1564,61 @@ export function ClinicalHistoryView({
       }
     ).showOpenFilePicker;
 
-    if ((activeRoot || entry.fileHandle) && typeof openFilePicker === 'function') {
+    const pickerTypeByKind: Record<
+      LocalFolderDocEntry['kind'],
+      { description: string; accept: Record<string, string[]> }
+    > = {
+      excel: {
+        description: 'Hojas de cálculo Excel',
+        accept: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+          'application/vnd.ms-excel': ['.xls'],
+          'text/csv': ['.csv'],
+        },
+      },
+      word: {
+        description: 'Documentos Word',
+        accept: {
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+          'application/msword': ['.doc'],
+        },
+      },
+      pdf: {
+        description: 'Documentos PDF',
+        accept: {
+          'application/pdf': ['.pdf'],
+        },
+      },
+      image: {
+        description: 'Imágenes',
+        accept: {
+          'image/*': ['.png', '.jpg', '.jpeg', '.webp'],
+        },
+      },
+    };
+
+    const shouldTryPicker =
+      !isInsideIframe &&
+      typeof openFilePicker === 'function' &&
+      (Boolean(activeRoot || entry.fileHandle) || options?.forcePicker);
+
+    if (shouldTryPicker) {
       try {
         const picked = await openFilePicker({
           multiple: false,
+          excludeAcceptAllOption: false,
           startIn: activeRoot || entry.fileHandle || 'documents',
-          types: [
-            {
-              description: 'Hojas de cálculo Excel',
-              accept: {
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-                'application/vnd.ms-excel': ['.xls'],
-                'text/csv': ['.csv'],
-              },
-            },
-          ],
+          types: [pickerTypeByKind[entry.kind]],
         });
         if (picked && picked[0]) {
           const pickedFile = await picked[0].getFile();
           if (pickedFile) {
-            const sheets = await parseFormattedExcelWorkbook(pickedFile);
-            setPreviewExcelSheets(sheets);
+            if (previewDoc?.id === entry.id && entry.kind === 'excel') {
+              const sheets = await parseFormattedExcelWorkbook(pickedFile);
+              setPreviewExcelSheets(sheets);
+            }
             notifyLocal(
-              `Archivo "${pickedFile.name}" abierto desde su carpeta de origen${folderLabel ? ` (${folderLabel})` : ''} · 0 Firebase.`,
+              `Archivo "${pickedFile.name}" abierto desde tu carpeta${folderLabel ? ` (${folderLabel})` : ''} · 0 Firebase.`,
               'success'
             );
           }
@@ -1568,8 +1633,8 @@ export function ClinicalHistoryView({
     if (currentFolderState.connectionMode === 'input-tree' && folderLabel) {
       notifyLocal(
         isInsideIframe
-          ? `Carpeta conectada: "${folderLabel}/${entry.relativePath}". En esta vista integrada Chrome restringe el vínculo en vivo; haz clic en «Abrir en pestaña completa» para abrir y sincronizar directo desde tu carpeta en Excel (0 Firebase).`
-          : `Carpeta de origen conectada: "${folderLabel}/${entry.relativePath}". Ábrelo directo desde esa carpeta en tu PC con Excel sin descargar copias (0 Firebase).`,
+          ? `Carpeta conectada: "${folderLabel}/${entry.relativePath}". Usa la barra superior de la mini ventana para abrirlo en tu PC o en pestaña completa (0 Firebase).`
+          : `Archivo "${entry.name}" listo para abrir en escritorio desde la barra superior de la mini ventana (0 Firebase).`,
         'info'
       );
       return;
@@ -1577,16 +1642,14 @@ export function ClinicalHistoryView({
 
     if (isInsideIframe) {
       notifyLocal(
-        `Archivo guardado localmente en tu navegador (0 Firebase). Chrome restringe el vínculo directo a carpetas de tu PC dentro de la vista previa integrada: usa «Abrir en pestaña completa» para abrir "${entry.name}" directo desde su carpeta de origen.`,
+        `"${entry.name}" listo en la barra «Abrir en escritorio» de la mini ventana (0 Firebase).`,
         'info'
       );
       return;
     }
 
     notifyLocal(
-      folderLabel
-        ? `Carpeta de origen: "${folderLabel}/${entry.relativePath}". Ábrelo directo desde esa carpeta en tu PC con Microsoft Excel sin descargar copias.`
-        : `"${entry.name}" está guardado en tu navegador (0 Firebase). Usa «Conectar Carpeta» para vincular su carpeta original de tu PC.`,
+      `"${entry.name}" listo en la barra «Abrir en escritorio» de la mini ventana (0 Firebase).`,
       'info'
     );
   };
@@ -3656,6 +3719,127 @@ export function ClinicalHistoryView({
                   </div>
                 )}
 
+                {/* Barra integrada en la mini ventana para abrir cualquier documento en escritorio (0 Firebase) */}
+                {desktopOpenDoc && (
+                  <div className="m-3 p-3 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="text-xs text-emerald-950 dark:text-emerald-100 space-y-0.5 min-w-0 flex-1">
+                      <div className="font-extrabold flex items-center gap-1.5">
+                        <Monitor className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate">
+                          Abrir en escritorio: {desktopOpenDoc.name}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-800 dark:text-emerald-200">
+                        {currentFolderState.connectionMode === 'fs-api' &&
+                        !desktopOpenDoc.sessionOnly
+                          ? `Carpeta vinculada: "${currentFolderState.connectedFolderName}/${desktopOpenDoc.relativePath}". Ábrelo directo con la app de tu escritorio sin crear copias; los cambios guardados se recargan al volver.`
+                          : currentFolderState.connectionMode === 'input-tree' &&
+                              !desktopOpenDoc.sessionOnly
+                            ? `Carpeta: "${currentFolderState.connectedFolderName}/${desktopOpenDoc.relativePath}". Puedes abrirlo en tu aplicación de escritorio o copiar la ruta directa de tu PC (0 Firebase).`
+                            : `Guardado localmente en el navegador (${desktopOpenDoc.relativePath} · 0 Firebase). Puedes abrirlo con la aplicación de tu PC o conectar su carpeta original.`}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {desktopBlobUrl && (
+                        <a
+                          href={desktopBlobUrl}
+                          download={desktopOpenDoc.name}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                          title="Abrir este documento en la aplicación instalada en tu escritorio (Excel, Word, PDF o visor de imágenes)"
+                        >
+                          <Monitor className="w-3.5 h-3.5" />
+                          <span>Abrir en app del PC</span>
+                        </a>
+                      )}
+
+                      {desktopBlobUrl &&
+                        (desktopOpenDoc.kind === 'pdf' ||
+                          desktopOpenDoc.kind === 'image') && (
+                          <a
+                            href={desktopBlobUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                            title="Abrir en ventana independiente para imprimir o guardar"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Ver en ventana</span>
+                          </a>
+                        )}
+
+                      {!isInsideIframe && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOpenDocOnDesktop(desktopOpenDoc, { forcePicker: true })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          title="Abrir explorador de carpetas de Windows/Mac directo en tu carpeta"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>Explorar en PC</span>
+                        </button>
+                      )}
+
+                      {isInsideIframe &&
+                        (!currentFolderState.rootHandle || desktopOpenDoc.sessionOnly) && (
+                          <a
+                            href={typeof window !== 'undefined' ? window.location.href : '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Abrir en pestaña completa</span>
+                          </a>
+                        )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySourceFolderPath(desktopOpenDoc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar ruta</span>
+                      </button>
+
+                      {currentFolderState.connectionMode === 'fs-api' &&
+                        !desktopOpenDoc.sessionOnly && (
+                          <button
+                            type="button"
+                            disabled={syncingExcelDoc}
+                            onClick={() => void handleReloadActiveDocFromFolder(false)}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Recargar cambios</span>
+                          </button>
+                        )}
+
+                      {(!currentFolderState.rootHandle || desktopOpenDoc.sessionOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectFolder()}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>Conectar carpeta</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setDesktopOpenDoc(null)}
+                        className="p-1 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+                        title="Cerrar barra"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Lienzo interior de la mini ventana: panel izquierdo de Carpetas + contenido derecho */}
                 <div className="flex flex-col md:flex-row">
                   {/* Panel lateral persistente de Carpetas */}
@@ -3811,10 +3995,12 @@ export function ClinicalHistoryView({
                     </div>
                   </aside>
 
-                  {/* Panel derecho: primero Carpetas, luego Documentos + drag & drop */}
+                  {/* Panel derecho: primero Carpetas y luego Documentos dentro de la carpeta actual */}
                   <div
                     className={`flex-1 min-w-0 p-3.5 overflow-y-auto custom-scroll transition ${
-                      isExplorerExpanded ? 'min-h-[380px] max-h-[540px]' : 'min-h-[240px] max-h-[360px]'
+                      isExplorerExpanded
+                        ? 'min-h-[380px] max-h-[540px]'
+                        : 'min-h-[240px] max-h-[360px]'
                     } ${
                       isDraggingUpload
                         ? 'bg-teal-50/70 dark:bg-teal-950/30'
@@ -4054,19 +4240,19 @@ export function ClinicalHistoryView({
                                           </button>
                                         )}
 
-                                        {docItem.kind === 'excel' && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void handleOpenSourceFolderForExcel(docItem)
-                                            }
-                                            className="px-2 py-1 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
-                                            title="Abrir desde su carpeta de origen en Excel"
-                                          >
-                                            <ExternalLink className="w-3 h-3" />
-                                            <span>Carpeta</span>
-                                          </button>
-                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenDocOnDesktop(docItem)}
+                                          className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                                            desktopOpenDoc?.id === docItem.id
+                                              ? 'bg-emerald-800 text-white ring-1 ring-emerald-400'
+                                              : 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                                          }`}
+                                          title="Abrir este documento en el escritorio (PC)"
+                                        >
+                                          <Monitor className="w-3 h-3" />
+                                          <span>Escritorio</span>
+                                        </button>
 
                                         <button
                                           type="button"
@@ -4182,19 +4368,19 @@ export function ClinicalHistoryView({
                                           </button>
                                         )}
 
-                                        {docItem.kind === 'excel' && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void handleOpenSourceFolderForExcel(docItem)
-                                            }
-                                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
-                                            title="Abrir desde su carpeta de origen en Excel (sin descargar copia)"
-                                          >
-                                            <ExternalLink className="w-3.5 h-3.5" />
-                                            <span>Abrir desde carpeta</span>
-                                          </button>
-                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenDocOnDesktop(docItem)}
+                                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                            desktopOpenDoc?.id === docItem.id
+                                              ? 'bg-emerald-800 text-white ring-1 ring-emerald-400'
+                                              : 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                                          }`}
+                                          title="Abrir este documento en tu escritorio (PC)"
+                                        >
+                                          <Monitor className="w-3.5 h-3.5" />
+                                          <span>Abrir en escritorio</span>
+                                        </button>
 
                                         <button
                                           type="button"
@@ -4230,7 +4416,8 @@ export function ClinicalHistoryView({
                 {/* Barra de estado inferior de la mini ventana */}
                 <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
                   <span className="truncate">
-                    {explorerView.subFolders.length} carpeta(s) · {explorerView.files.length} archivo(s) en /{currentBrowsePath || ''}
+                    {explorerView.subFolders.length} carpeta(s) · {explorerView.files.length}{' '}
+                    archivo(s) en /{currentBrowsePath || ''}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-teal-700 dark:text-teal-400">
@@ -4256,25 +4443,23 @@ export function ClinicalHistoryView({
                 </div>
               </div>
 
-              {/* Visor y Editor integrado de PDF / Word / Excel / Imagen */}
+              {/* Visor / Editor integrado en la misma vista (formato original Word / Excel / PDF / Imagen) */}
               {previewDoc && (
-                <div className="rounded-2xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] uppercase tracking-wider font-extrabold text-teal-300">
+                      <div className="text-[11px] uppercase tracking-wider font-extrabold text-teal-300">
                         {isEditingDoc
                           ? `Editando ${previewDoc.kind === 'word' ? 'documento Word' : 'hoja Excel'} (0 Firebase)`
-                          : 'Documento seleccionado para previsualizar y descargar (0 Firebase)'}
+                          : 'Vista previa integrada (conservando formato original · 0 Firebase)'}
                       </div>
                       <div className="text-xs font-bold truncate">
                         {previewDoc.name} · {formatFileSize(previewDoc.size)}
                         {hasUnsavedDocEdits ? ' · Cambios sin guardar' : ''}
                       </div>
-                      <div className="text-[11px] text-slate-300 truncate">
-                        {previewDoc.relativePath}
-                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {previewDoc.kind === 'word' &&
                         !previewLoading &&
                         !previewError &&
@@ -4284,7 +4469,7 @@ export function ClinicalHistoryView({
                               type="button"
                               disabled={savingDocEdit}
                               onClick={() => void handleSaveEditedDoc()}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60 whitespace-nowrap"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-60 whitespace-nowrap"
                             >
                               <Save className="w-3.5 h-3.5" />
                               <span>
@@ -4295,7 +4480,7 @@ export function ClinicalHistoryView({
                               type="button"
                               disabled={savingDocEdit}
                               onClick={handleCancelEditMode}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-bold cursor-pointer transition whitespace-nowrap"
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-bold cursor-pointer transition whitespace-nowrap"
                             >
                               Cancelar edición
                             </button>
@@ -4304,29 +4489,29 @@ export function ClinicalHistoryView({
                           <button
                             type="button"
                             onClick={handleEnterEditMode}
-                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                             <span>Editar</span>
                           </button>
                         ))}
 
-                      {previewDoc.kind === 'excel' && !previewLoading && !previewError && (
+                      {!previewLoading && !previewError && (
                         <button
                           type="button"
-                          onClick={() => void handleOpenSourceFolderForExcel(previewDoc)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-                          title="Abrir desde su carpeta de origen en Excel (sin descargar copia)"
+                          onClick={() => void handleOpenDocOnDesktop(previewDoc)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                          title="Abrir este documento en tu escritorio (PC)"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Abrir desde carpeta</span>
+                          <Monitor className="w-3.5 h-3.5" />
+                          <span>Abrir en escritorio</span>
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => void handleDownloadLocalDoc(previewDoc)}
-                        className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Descargar</span>
@@ -4334,7 +4519,7 @@ export function ClinicalHistoryView({
                       <button
                         type="button"
                         onClick={() => setDocDeleteCandidate(previewDoc)}
-                        className="px-2.5 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        className="px-2 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                         title="Eliminar este documento"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -4391,7 +4576,7 @@ export function ClinicalHistoryView({
                                 </span>
                               </div>
 
-                              <div className="bg-slate-200/80 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 max-h-[620px] overflow-y-auto custom-scroll">
+                              <div className="bg-slate-200/80 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 max-h-[540px] overflow-y-auto custom-scroll">
                                 <div className="bg-white text-slate-900 rounded-lg shadow-sm border border-slate-300 p-5 sm:p-7 max-w-4xl mx-auto space-y-2.5">
                                   {editedWordBlocks.map((block) => {
                                     if (block.kind === 'paragraph') {
@@ -4684,7 +4869,7 @@ export function ClinicalHistoryView({
                             </div>
                           )
                         ) : !previewWordIsLegacy && previewWordBlocks.length > 0 ? (
-                          <div className="bg-slate-200/80 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-auto max-h-[640px] custom-scroll p-2 sm:p-4">
+                          <div className="bg-slate-200/80 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-auto max-h-[560px] custom-scroll p-2 sm:p-4">
                             <div
                               ref={docxPreviewContainerRef}
                               className="min-w-fit mx-auto [&_.docx-wrapper]:!bg-transparent [&_.docx-wrapper]:!p-0 [&_section.docx]:!shadow-md [&_section.docx]:!mx-auto"
@@ -4721,83 +4906,6 @@ export function ClinicalHistoryView({
 
                         return (
                           <div className="space-y-2.5">
-                            {excelExternalDoc?.id === previewDoc.id && (
-                              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2.5">
-                                <div className="text-xs text-emerald-950 dark:text-emerald-100 space-y-0.5 min-w-0 flex-1">
-                                  <div className="font-extrabold flex items-center gap-1.5">
-                                    <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                    <span>Abrir Excel desde su carpeta de origen (0 Firebase)</span>
-                                  </div>
-                                  <p className="text-[11px] text-emerald-800 dark:text-emerald-200">
-                                    {currentFolderState.connectionMode === 'fs-api' &&
-                                    !previewDoc.sessionOnly
-                                      ? `Carpeta vinculada: "${currentFolderState.connectedFolderName}" · Archivo: "${previewDoc.relativePath}". En el explorador de Windows/Mac haz clic derecho sobre el archivo → Abrir para editarlo en Microsoft Excel sin crear copias; al guardar allá se recargará aquí al volver.`
-                                      : currentFolderState.connectionMode === 'input-tree' &&
-                                          !previewDoc.sessionOnly
-                                        ? `Carpeta: "${currentFolderState.connectedFolderName}" · Archivo: "${previewDoc.relativePath}". ${
-                                            isInsideIframe
-                                              ? 'En esta vista previa integrada Chrome bloquea la escritura directa en disco; abre en pestaña completa si deseas vínculo en vivo con tu carpeta.'
-                                              : 'Ábrelo desde esa carpeta en tu PC con Microsoft Excel sin descargar copias.'
-                                          }`
-                                        : isInsideIframe
-                                          ? `Archivo guardado localmente en tu navegador (0 Firebase). En esta vista previa integrada el navegador bloquea el acceso directo a carpetas del disco; usa «Abrir en pestaña completa» para vincular la carpeta original de ${w.workerName}.`
-                                          : `Archivo guardado localmente en tu navegador (0 Firebase). Conecta la carpeta de ${w.workerName} si deseas vincularlo directo con tu PC sin descargar copias.`}
-                                  </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCopySourceFolderPath(previewDoc)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                    <span>Copiar ruta</span>
-                                  </button>
-                                  {currentFolderState.connectionMode === 'fs-api' &&
-                                    !previewDoc.sessionOnly && (
-                                      <button
-                                        type="button"
-                                        disabled={syncingExcelDoc}
-                                        onClick={() => void handleReloadActiveDocFromFolder(false)}
-                                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                                      >
-                                        <RefreshCw className="w-3.5 h-3.5" />
-                                        <span>Recargar de carpeta</span>
-                                      </button>
-                                    )}
-                                  {isInsideIframe &&
-                                    (!currentFolderState.rootHandle || previewDoc.sessionOnly) && (
-                                      <a
-                                        href={typeof window !== 'undefined' ? window.location.href : '#'}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
-                                      >
-                                        <ExternalLink className="w-3.5 h-3.5" />
-                                        <span>Abrir en pestaña completa</span>
-                                      </a>
-                                    )}
-                                  {(!currentFolderState.rootHandle || previewDoc.sessionOnly) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleConnectFolder()}
-                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <FolderOpen className="w-3.5 h-3.5" />
-                                      <span>Conectar carpeta</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => setExcelExternalDoc(null)}
-                                    className="p-1 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
-                                    title="Cerrar aviso"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            )}
 
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -4823,7 +4931,7 @@ export function ClinicalHistoryView({
                                 Hoja vacía.
                               </div>
                             ) : (
-                              <div className="overflow-auto max-h-[560px] border border-slate-300 dark:border-slate-700 rounded-xl bg-white custom-scroll">
+                              <div className="overflow-auto max-h-[540px] border border-slate-300 dark:border-slate-700 rounded-xl bg-white custom-scroll">
                                 <table className="border-collapse text-slate-900 bg-white">
                                   <colgroup>
                                     <col style={{ width: '38px' }} />
