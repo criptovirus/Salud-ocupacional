@@ -107,16 +107,19 @@ export function LoginScreen({
   return (
     <div className="fixed inset-0 z-50 bg-gradient-to-br from-navy-950 via-navy-900 to-slate-900 flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-200 dark:border-slate-800 space-y-5 my-auto">
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-navy-900 text-emerald-400 flex items-center justify-center mx-auto shadow-sm">
-            <Stethoscope className="w-7 h-7" />
+        <div className="text-center space-y-3">
+          <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="login-icon-ring absolute inset-0 rounded-2xl bg-emerald-400/25 dark:bg-emerald-400/20"
+            />
+            <div className="login-icon-badge relative w-16 h-16 rounded-2xl bg-gradient-to-br from-navy-900 via-navy-800 to-emerald-900 text-emerald-400 flex items-center justify-center shadow-lg ring-1 ring-emerald-400/30">
+              <Stethoscope className="w-8 h-8 login-stethoscope-beat" />
+            </div>
           </div>
           <h1 className="text-xl font-extrabold text-navy-900 dark:text-white leading-tight pt-1">
-            Sistema Documental en SSO
+            Sistema Documental de Salud Ocupacional
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            PECKSAMBIENTE S.A. · Salud Ocupacional, Alto Riesgo y Morbilidad MD-19
-          </p>
         </div>
 
         {isLoadingSession ? (

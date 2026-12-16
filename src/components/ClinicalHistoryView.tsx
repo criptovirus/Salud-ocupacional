@@ -296,6 +296,7 @@ export function ClinicalHistoryView({
   const [isWorkerListMinimized, setIsWorkerListMinimized] = useState<boolean>(
     () => Boolean(selectedWorkerId)
   );
+  const [selectionAnimTick, setSelectionAnimTick] = useState(0);
 
   // Todas las pestañas clínicas inician recogidas (false); solo Datos Personales visibles
   const [openTabs, setOpenTabs] =
@@ -682,6 +683,10 @@ export function ClinicalHistoryView({
     };
   }, [activeWorkerId, folderByWorker]);
 
+  const folderByWorkerRef = useRef(folderByWorker);
+  folderByWorkerRef.current = folderByWorker;
+  const masterLinkedKeyByWorkerRef = useRef<Record<string, string>>({});
+
   const updateWorkerFolderState = useCallback(
     (workerId: string, patch: Partial<WorkerFolderState>) => {
       if (!workerId) return;
@@ -857,13 +862,20 @@ export function ClinicalHistoryView({
   }, []);
 
   // Auto-vincular subcarpeta del trabajador dentro de la Carpeta Maestra (Áreas / Trabajador)
-  useEffect(() => {
-    if (!selectedWorker) return;
-    const wid = selectedWorker.workerId;
-    if (!masterHandle && !masterFallbackTree) return;
-    if (individualOverrideByWorker[wid]) return;
+  const selectedWorkerNameForMaster = selectedWorker?.workerName || '';
+  const selectedWorkerAreaForMaster = selectedWorker
+    ? getWorkAreaLabel(selectedWorker)
+    : '';
+  const isIndividualOverrideForActive = Boolean(
+    activeWorkerId && individualOverrideByWorker[activeWorkerId]
+  );
 
-    const existing = folderByWorker[wid];
+  useEffect(() => {
+    if (!activeWorkerId || !selectedWorkerNameForMaster) return;
+    if (!masterHandle && !masterFallbackTree) return;
+    if (isIndividualOverrideForActive) return;
+
+    const existing = folderByWorkerRef.current[activeWorkerId];
     if (
       existing &&
       existing.connectionMode !== 'none' &&
@@ -872,18 +884,33 @@ export function ClinicalHistoryView({
       return;
     }
 
+    const masterSourceKey = masterHandle
+      ? `fs:${masterHandle.name}`
+      : masterFallbackTree
+        ? `tree:${masterFallbackTree.rootFolderName}`
+        : '';
+    if (
+      masterSourceKey &&
+      masterLinkedKeyByWorkerRef.current[activeWorkerId] === masterSourceKey &&
+      existing &&
+      existing.sourceMode === 'master'
+    ) {
+      return;
+    }
+
     let cancelled = false;
-    const workerArea = getWorkAreaLabel(selectedWorker);
+    const wid = activeWorkerId;
 
     if (masterHandle) {
+      masterLinkedKeyByWorkerRef.current[wid] = masterSourceKey;
       void (async () => {
         setScanningFolder(true);
         try {
           const match = await findWorkerSubfolderInMaster(
             masterHandle,
-            selectedWorker.workerName,
-            selectedWorker.workerId,
-            workerArea
+            selectedWorkerNameForMaster,
+            wid,
+            selectedWorkerAreaForMaster
           );
           if (cancelled) return;
           if (match) {
@@ -907,7 +934,8 @@ export function ClinicalHistoryView({
             });
           } else {
             updateWorkerFolderState(wid, {
-              statusNote: `Carpeta Maestra "${masterHandle.name}" activa: no se encontró subcarpeta para ${selectedWorker.workerName}. Puedes conectarla manualmente si lo deseas.`,
+              sourceMode: 'master',
+              statusNote: `Carpeta Maestra "${masterHandle.name}" activa: no se encontró subcarpeta para ${selectedWorkerNameForMaster}. Puedes conectarla manualmente si lo deseas.`,
             });
           }
         } finally {
@@ -920,12 +948,13 @@ export function ClinicalHistoryView({
     }
 
     if (masterFallbackTree) {
+      masterLinkedKeyByWorkerRef.current[wid] = masterSourceKey;
       const match = extractWorkerDocsFromMasterTree(
         masterFallbackTree.entries,
         masterFallbackTree.folders,
-        selectedWorker.workerName,
-        selectedWorker.workerId,
-        workerArea
+        selectedWorkerNameForMaster,
+        wid,
+        selectedWorkerAreaForMaster
       );
       if (match) {
         updateWorkerFolderState(wid, {
@@ -941,14 +970,20 @@ export function ClinicalHistoryView({
             ? `Carpeta vinculada desde "${masterFallbackTree.rootFolderName} / ${match.detectedArea} / ${match.folderName}" (${match.entries.length} archivo(s) · 0 Firebase).`
             : `Carpeta vinculada desde "${masterFallbackTree.rootFolderName} / ${match.folderName}" (${match.entries.length} archivo(s) · 0 Firebase).`,
         });
+      } else {
+        updateWorkerFolderState(wid, {
+          sourceMode: 'master',
+          statusNote: `Carpeta Maestra "${masterFallbackTree.rootFolderName}" activa: no se encontró subcarpeta para ${selectedWorkerNameForMaster}. Puedes conectarla manualmente si lo deseas.`,
+        });
       }
     }
   }, [
-    selectedWorker,
+    activeWorkerId,
+    selectedWorkerNameForMaster,
+    selectedWorkerAreaForMaster,
     masterHandle,
     masterFallbackTree,
-    individualOverrideByWorker,
-    folderByWorker,
+    isIndividualOverrideForActive,
     updateWorkerFolderState,
   ]);
 
@@ -1079,6 +1114,7 @@ export function ClinicalHistoryView({
 
   const handleChooseWorker = (workerId: string) => {
     setActiveId(workerId);
+    setSelectionAnimTick((t) => t + 1);
     setOpenTabs(DEFAULT_CLOSED_TABS);
     setEditingAnthro(false);
     setLocalDocFilter('');
@@ -1093,9 +1129,9 @@ export function ClinicalHistoryView({
   const handleMaximizeWorkerList = () => {
     setIsWorkerListMinimized(false);
     window.setTimeout(() => {
-      workerSearchInputRef.current?.focus();
+      workerSearchInputRef.current?.focus({ preventScroll: true });
       workerSearchInputRef.current?.select();
-    }, 50);
+    }, 180);
   };
 
   const notifyLocal = useCallback(
@@ -1184,6 +1220,7 @@ export function ClinicalHistoryView({
       }
       const label = handle.name || 'Carpeta Maestra';
       saveMasterFolderName(label);
+      masterLinkedKeyByWorkerRef.current = {};
       await saveMasterDirectoryHandleToIDB(handle);
       setMasterHintHandle(handle);
       setMasterHandle(handle);
@@ -1249,6 +1286,7 @@ export function ClinicalHistoryView({
         new Set([...scannedFolders, ...extractSubfoldersFromEntries(entries)])
       ).sort((a, b) => a.localeCompare(b));
       saveMasterFolderName(rootFolderName);
+      masterLinkedKeyByWorkerRef.current = {};
       setMasterHandle(null);
       setMasterFolderName(rootFolderName);
       setMasterFallbackTree({ rootFolderName, entries, folders: dirs });
@@ -1264,6 +1302,7 @@ export function ClinicalHistoryView({
 
   const handleDisconnectMasterFolder = async () => {
     saveMasterFolderName('');
+    masterLinkedKeyByWorkerRef.current = {};
     setMasterHandle(null);
     setMasterHintHandle(null);
     setMasterFolderName('');
@@ -1442,6 +1481,7 @@ export function ClinicalHistoryView({
   const handleUseMasterForWorker = () => {
     if (!selectedWorker) return;
     const wid = selectedWorker.workerId;
+    delete masterLinkedKeyByWorkerRef.current[wid];
     setIndividualOverrideByWorker((prev) => {
       const next = { ...prev };
       delete next[wid];
@@ -2761,118 +2801,157 @@ export function ClinicalHistoryView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Selector lateral colapsable de Trabajadores */}
-      {isWorkerListMinimized ? (
-        <div className="lg:col-span-12 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
-              <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                Historia Clínica activa ({workers.length} trabajadores)
+    <div className="history-view-enter">
+      {/* Navegador en barra superior con transición suave al seleccionar historia clínica */}
+      <div
+        className="history-top-nav-shell"
+        data-open={isWorkerListMinimized ? 'true' : 'false'}
+        aria-hidden={!isWorkerListMinimized}
+      >
+        <div className="history-top-nav-inner">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-shadow duration-300">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+                <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                {w.workerName} · <span className="font-mono">{w.workerId}</span> · {wCompany}
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  Historia Clínica activa ({workers.length} trabajadores)
+                </div>
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  {w.workerName} · <span className="font-mono">{w.workerId}</span> · {wCompany}
+                </div>
               </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={handleMaximizeWorkerList}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition shrink-0 whitespace-nowrap"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>Buscar otra historia clínica</span>
-            <Maximize2 className="w-3.5 h-3.5 opacity-80" />
-          </button>
+            <button
+              type="button"
+              tabIndex={isWorkerListMinimized ? 0 : -1}
+              onClick={handleMaximizeWorkerList}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 active:scale-[0.98] text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all duration-200 shrink-0 whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Buscar otra historia clínica</span>
+              <Maximize2 className="w-3.5 h-3.5 opacity-80" />
+            </button>
+          </div>
         </div>
-      ) : (
-        <aside className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 lg:sticky lg:top-20">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
-              <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Historia Clínica ({workers.length})</span>
-            </h2>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-                {filteredWorkers.length} coinc.
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsWorkerListMinimized(true)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 cursor-pointer transition"
-                title="Minimizar lista de trabajadores"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+      </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              ref={workerSearchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar trabajador, cédula, empresa..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
-            />
-          </div>
-
-          <div className="max-h-[420px] lg:max-h-[62vh] overflow-y-auto custom-scroll space-y-1.5 pr-1">
-            {filteredWorkers.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-                Sin coincidencias para "{searchQuery}".
-              </p>
-            ) : (
-              filteredWorkers.map((item) => {
-                const isSelected = item.workerId === w.workerId;
-                const comp = normalizeCompanyName(item.company) || 'PECSAMBIENTE';
-                return (
+      {/* Contenedor dividido con transición fluida entre navegador lateral y vista completa */}
+      <div
+        className="history-split-grid"
+        data-minimized={isWorkerListMinimized ? 'true' : 'false'}
+      >
+        <div
+          className="history-sidebar-shell lg:sticky lg:top-20"
+          data-minimized={isWorkerListMinimized ? 'true' : 'false'}
+          aria-hidden={isWorkerListMinimized}
+        >
+          <div className="history-sidebar-inner">
+            <aside className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Historia Clínica ({workers.length})</span>
+                </h2>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {filteredWorkers.length} coinc.
+                  </span>
                   <button
-                    key={item.workerId}
                     type="button"
-                    onClick={() => handleChooseWorker(item.workerId)}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl border transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/30'
-                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+                    tabIndex={isWorkerListMinimized ? -1 : 0}
+                    onClick={() => setIsWorkerListMinimized(true)}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 cursor-pointer transition"
+                    title="Mover navegador arriba"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {item.workerName}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                          item.estado === 'Retirado'
-                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                            : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={workerSearchInputRef}
+                  type="text"
+                  tabIndex={isWorkerListMinimized ? -1 : 0}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar trabajador, cédula, empresa..."
+                  className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    tabIndex={isWorkerListMinimized ? -1 : 0}
+                    onClick={() => {
+                      setSearchQuery('');
+                      workerSearchInputRef.current?.focus({ preventScroll: true });
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition cursor-pointer"
+                    title="Limpiar búsqueda"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-[420px] lg:max-h-[62vh] overflow-y-auto custom-scroll space-y-1.5 pr-1">
+                {filteredWorkers.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                    Sin coincidencias para "{searchQuery}".
+                  </p>
+                ) : (
+                  filteredWorkers.map((item) => {
+                    const isSelected = item.workerId === w.workerId;
+                    const comp = normalizeCompanyName(item.company) || 'PECSAMBIENTE';
+                    return (
+                      <button
+                        key={item.workerId}
+                        type="button"
+                        tabIndex={isWorkerListMinimized ? -1 : 0}
+                        onClick={() => handleChooseWorker(item.workerId)}
+                        className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all duration-200 cursor-pointer active:scale-[0.99] ${
+                          isSelected
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/30 shadow-xs'
+                            : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700/70 hover:bg-white dark:hover:bg-slate-800/70'
                         }`}
                       >
-                        {item.estado === 'Retirado' ? 'Retirado' : 'Activo'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                      <span className="font-mono font-bold tabular-nums">{item.workerId}</span>
-                      <span className="truncate font-bold">{comp}</span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {item.workerName}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                              item.estado === 'Retirado'
+                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {item.estado === 'Retirado' ? 'Retirado' : 'Activo'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <span className="font-mono font-bold tabular-nums">{item.workerId}</span>
+                          <span className="truncate font-bold">{comp}</span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
           </div>
-        </aside>
-      )}
+        </div>
 
-      {/* Panel Derecho: Datos Personales Visibles + Pestañas Recogidas */}
-      <section
-        className={`${isWorkerListMinimized ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-4`}
-      >
+        {/* Panel Derecho: Datos Personales Visibles + Pestañas Recogidas */}
+        <section className="min-w-0">
+          <div
+            key={`${w.workerId}-${selectionAnimTick}`}
+            className="history-worker-content-enter space-y-4"
+          >
         {/* Cabecera del Trabajador + Datos Personales (siempre visibles, identificación en negrita) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -4055,7 +4134,7 @@ export function ClinicalHistoryView({
 
               {/* Controles de conexión local individual */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
-                <div className="space-y-0.5 min-w-0">
+                <div className="space-y-0.5 min-w-[220px] flex-1">
                   <div className="text-xs font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
                     <FolderOpen className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                     <span className="truncate">
@@ -4077,7 +4156,7 @@ export function ClinicalHistoryView({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {(masterHandle || masterFallbackTree) &&
                     individualOverrideByWorker[w.workerId] && (
                       <button
@@ -4129,9 +4208,9 @@ export function ClinicalHistoryView({
                     type="button"
                     onClick={() => void handleConnectFolder()}
                     disabled={scanningFolder}
-                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    className="min-w-[146px] justify-center px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
-                    <FolderOpen className="w-3.5 h-3.5" />
+                    <FolderOpen className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {scanningFolder
                         ? 'Escaneando...'
@@ -6147,7 +6226,9 @@ export function ClinicalHistoryView({
             </>
           );
         })()}
-      </section>
+          </div>
+        </section>
+      </div>
 
       {/* Modal EMO (Exámenes Médicos Ocupacionales) */}
       {emoModalOpen && (
