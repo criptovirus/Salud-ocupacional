@@ -3700,59 +3700,65 @@ export function ImmunizationsView({
                                   </span>
                                 </button>
 
-                                {isOpen && (
-                                  <div className="pt-1.5 space-y-1.5 border-t border-slate-200 dark:border-slate-700/80">
-                                    <div>
-                                      <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                        N° de Lote colocado
-                                      </label>
-                                      <AutocompleteInput
-                                        value={det.lote || ''}
-                                        onValueChange={(v) => updateDetail('lote', v)}
-                                        suggestions={loteSuggestions}
-                                        onRemoveSuggestion={(phrase) =>
-                                          setFieldHistory(removeFieldPhrase('imm.lote', phrase))
-                                        }
-                                        placeholder="Ej. LOT-2026-A1"
-                                        className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-mono uppercase"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                        Persona que lo colocó
-                                      </label>
-                                      <AutocompleteInput
-                                        value={det.aplicadoPor || ''}
-                                        onValueChange={(v) => updateDetail('aplicadoPor', v)}
-                                        suggestions={aplicadorSuggestions}
-                                        onRemoveSuggestion={(phrase) =>
-                                          setFieldHistory(
-                                            removeFieldPhrase('imm.aplicadoPor', phrase)
-                                          )
-                                        }
-                                        placeholder="Nombre del vacunador / médico"
-                                        className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                        Institución encargada
-                                      </label>
-                                      <AutocompleteInput
-                                        value={det.institucion || ''}
-                                        onValueChange={(v) => updateDetail('institucion', v)}
-                                        suggestions={institucionSuggestions}
-                                        onRemoveSuggestion={(phrase) =>
-                                          setFieldHistory(
-                                            removeFieldPhrase('imm.institucion', phrase)
-                                          )
-                                        }
-                                        placeholder="Ej. MSP / IESS / Dispensario"
-                                        className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
-                                      />
+                                <div
+                                  className="collapsible-panel-shell"
+                                  data-open={isOpen}
+                                  aria-hidden={!isOpen}
+                                >
+                                  <div className="collapsible-panel-inner">
+                                    <div className="pt-1.5 space-y-1.5 border-t border-slate-200 dark:border-slate-700/80">
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                          N° de Lote colocado
+                                        </label>
+                                        <AutocompleteInput
+                                          value={det.lote || ''}
+                                          onValueChange={(v) => updateDetail('lote', v)}
+                                          suggestions={loteSuggestions}
+                                          onRemoveSuggestion={(phrase) =>
+                                            setFieldHistory(removeFieldPhrase('imm.lote', phrase))
+                                          }
+                                          placeholder="Ej. LOT-2026-A1"
+                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-mono uppercase"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                          Persona que lo colocó
+                                        </label>
+                                        <AutocompleteInput
+                                          value={det.aplicadoPor || ''}
+                                          onValueChange={(v) => updateDetail('aplicadoPor', v)}
+                                          suggestions={aplicadorSuggestions}
+                                          onRemoveSuggestion={(phrase) =>
+                                            setFieldHistory(
+                                              removeFieldPhrase('imm.aplicadoPor', phrase)
+                                            )
+                                          }
+                                          placeholder="Nombre del vacunador / médico"
+                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                                          Institución encargada
+                                        </label>
+                                        <AutocompleteInput
+                                          value={det.institucion || ''}
+                                          onValueChange={(v) => updateDetail('institucion', v)}
+                                          suggestions={institucionSuggestions}
+                                          onRemoveSuggestion={(phrase) =>
+                                            setFieldHistory(
+                                              removeFieldPhrase('imm.institucion', phrase)
+                                            )
+                                          }
+                                          placeholder="Ej. MSP / IESS / Dispensario"
+                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
+                                        />
+                                      </div>
                                     </div>
                                   </div>
-                                )}
+                                </div>
                               </div>
                             );
                           })}

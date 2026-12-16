@@ -655,6 +655,16 @@ export function PriorityGroupsView({
         },
       });
     }
+
+    const resizeTimer = window.setTimeout(() => {
+      chartGroupsInstanceRef.current?.resize();
+      chartPathInstanceRef.current?.resize();
+      chartAreasInstanceRef.current?.resize();
+    }, 580);
+
+    return () => {
+      window.clearTimeout(resizeTimer);
+    };
   }, [statsDrawerOpen, activeBottomTab, isDark, filteredWorkers, pathStats, priorityGroupsCatalog]);
 
   useEffect(() => {
@@ -2454,8 +2464,13 @@ export function PriorityGroupsView({
           </div>
         </div>
 
-        {statsDrawerOpen && (
-          <div>
+        <div
+          className="collapsible-panel-shell"
+          data-open={statsDrawerOpen}
+          aria-hidden={!statsDrawerOpen}
+        >
+          <div className="collapsible-panel-inner">
+            <div>
             {activeBottomTab === 'charts' ? (
               <div className="p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-4 bg-slate-50/70 dark:bg-slate-800/30 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
@@ -2628,8 +2643,9 @@ export function PriorityGroupsView({
                 </div>
               </div>
             )}
+            </div>
           </div>
-        )}
+        </div>
       </section>
 
       {/* MODAL 1: CREAR / EDITAR FICHA BASE DEL TRABAJADOR */}

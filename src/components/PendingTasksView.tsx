@@ -23,7 +23,6 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
-  ChevronDown,
   ChevronRight,
   ChevronsDown,
   ChevronsUp,
@@ -40,6 +39,7 @@ import {
   Layers,
   ListTodo,
   Lock,
+  Package,
   Pencil,
   PieChart,
   Plus,
@@ -48,6 +48,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Stethoscope,
   StickyNote,
   Syringe,
   Target,
@@ -63,6 +64,8 @@ import {
 } from 'lucide-react';
 import {
   type AppTab,
+  type BotiquinInspection,
+  type InventoryItem,
   type PendActivity,
   type PendColor,
   type PendPriority,
@@ -100,7 +103,14 @@ type PendFilter =
   | 'overdue'
   | 'completed';
 
-type ClinicalFilter = 'all' | 'cita-medica' | 'vacuna' | 'urgent';
+type ClinicalFilter =
+  | 'all'
+  | 'cita-medica'
+  | 'vacuna'
+  | 'emo'
+  | 'botiquin'
+  | 'inventario'
+  | 'urgent';
 
 function normalizePersonKey(raw?: string): string {
   return String(raw || '')
@@ -140,6 +150,8 @@ interface PendingTasksViewProps {
   priorityWorkers: PriorityWorkerRecord[];
   immunizationWorkers: VaccineWorkerRecord[];
   sharedWorkers?: WorkerProfile[];
+  botiquinInspections?: BotiquinInspection[];
+  inventoryItems?: InventoryItem[];
   currentUser: UserAccount;
   teamUsers: TeamMemberDirectoryItem[];
   canEdit: boolean;
@@ -446,6 +458,8 @@ export function PendingTasksView({
   priorityWorkers,
   immunizationWorkers,
   sharedWorkers = [],
+  botiquinInspections = [],
+  inventoryItems = [],
   currentUser,
   teamUsers,
   canEdit,
@@ -462,6 +476,8 @@ export function PendingTasksView({
   const [clinicalFilter, setClinicalFilter] = useState<ClinicalFilter>('all');
   const [clinicalSearch, setClinicalSearch] = useState('');
   const [clinicalCollapsed, setClinicalCollapsed] = useState(true);
+  const [expandedSecIds, setExpandedSecIds] = useState<Record<string, boolean>>({});
+  const [expandedSubKeys, setExpandedSubKeys] = useState<Record<string, boolean>>({});
 
   const [alertMenuOpen, setAlertMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -570,16 +586,24 @@ export function PendingTasksView({
     [sharedWorkers, priorityWorkers, immunizationWorkers]
   );
 
-  // Clinical reminders computed live from Grupos Prioritarios + Inmunizaciones (excluyendo personal retirado)
+  // Recordatorios unificados en tiempo real: Citas, Vacunas, EMO, Botiquines e Inventario (sin certificados alto riesgo)
   const clinicalData = useMemo(
     () =>
       buildClinicalReminders(
         priorityWorkers,
         immunizationWorkers,
         30,
-        sharedWorkers
+        sharedWorkers,
+        botiquinInspections,
+        inventoryItems
       ),
-    [priorityWorkers, immunizationWorkers, sharedWorkers]
+    [
+      priorityWorkers,
+      immunizationWorkers,
+      sharedWorkers,
+      botiquinInspections,
+      inventoryItems,
+    ]
   );
 
   const filteredClinicalReminders = useMemo(() => {
@@ -589,6 +613,15 @@ export function PendingTasksView({
         return false;
       }
       if (clinicalFilter === 'vacuna' && item.source !== 'vacuna') {
+        return false;
+      }
+      if (clinicalFilter === 'emo' && item.source !== 'emo') {
+        return false;
+      }
+      if (clinicalFilter === 'botiquin' && item.source !== 'botiquin') {
+        return false;
+      }
+      if (clinicalFilter === 'inventario' && item.source !== 'inventario') {
         return false;
       }
       if (
@@ -1061,7 +1094,7 @@ export function PendingTasksView({
             name: secName.trim(),
             color: secColor,
             icon: secIcon,
-            collapsed: false,
+            collapsed: true,
             subsections: [],
           },
         ];
@@ -1123,18 +1156,21 @@ export function PendingTasksView({
       }
       return {
         ...sec,
-        collapsed: false,
+        collapsed: true,
         subsections: [
           ...sec.subsections,
           {
             id: uid('sub'),
             name: subName.trim(),
-            collapsed: false,
+            collapsed: true,
             activities: [],
           },
         ],
       };
     });
+    if (!subEditId) {
+      setExpandedSecIds((prev) => ({ ...prev, [subParentSecId]: true }));
+    }
     void onSaveSections(next);
     setSubModalOpen(false);
     onNotify(
@@ -1343,12 +1379,19 @@ export function PendingTasksView({
           };
           return {
             ...sb,
-            collapsed: false,
+            collapsed: true,
             activities: [...sb.activities, newAct],
           };
         }),
       };
     });
+    if (!actEditId) {
+      setExpandedSecIds((prev) => ({ ...prev, [actSecId]: true }));
+      setExpandedSubKeys((prev) => ({
+        ...prev,
+        [`${actSecId}::${actSubId}`]: true,
+      }));
+    }
 
     const isRetiredDraft = retiredLookup.isActivityForRetiredPersonnel({
       id: actEditId || 'draft',
@@ -1475,36 +1518,33 @@ export function PendingTasksView({
     );
   };
 
-  // Collapse toggles
+  // Collapse toggles (todas las pestañas inician recogidas sin escribir en Firebase)
   const toggleSecCollapse = (secId: string) => {
-    const next = sections.map((s) =>
-      s.id === secId ? { ...s, collapsed: !s.collapsed } : s
-    );
-    void onSaveSections(next);
+    setExpandedSecIds((prev) => ({ ...prev, [secId]: !prev[secId] }));
   };
 
   const toggleSubCollapse = (secId: string, subId: string) => {
-    const next = sections.map((s) =>
-      s.id === secId
-        ? {
-            ...s,
-            subsections: s.subsections.map((sb) =>
-              sb.id === subId ? { ...sb, collapsed: !sb.collapsed } : sb
-            ),
-          }
-        : s
-    );
-    void onSaveSections(next);
+    const subKey = `${secId}::${subId}`;
+    setExpandedSubKeys((prev) => ({ ...prev, [subKey]: !prev[subKey] }));
   };
 
   const toggleAllCollapse = (expand: boolean) => {
     setClinicalCollapsed(!expand);
-    const next = sections.map((s) => ({
-      ...s,
-      collapsed: !expand,
-      subsections: s.subsections.map((sb) => ({ ...sb, collapsed: !expand })),
-    }));
-    void onSaveSections(next);
+    if (expand) {
+      const nextSecs: Record<string, boolean> = {};
+      const nextSubs: Record<string, boolean> = {};
+      sections.forEach((s) => {
+        nextSecs[s.id] = true;
+        s.subsections.forEach((sb) => {
+          nextSubs[`${s.id}::${sb.id}`] = true;
+        });
+      });
+      setExpandedSecIds(nextSecs);
+      setExpandedSubKeys(nextSubs);
+    } else {
+      setExpandedSecIds({});
+      setExpandedSubKeys({});
+    }
   };
 
   // Quick notes handlers
@@ -1842,7 +1882,7 @@ export function PendingTasksView({
                 <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/50">
                   <span className="font-semibold text-sm flex items-center gap-2 text-slate-900 dark:text-white">
                     <AlarmClock className="w-4 h-4 text-rose-500" />
-                    Recordatorios, Citas y Vacunas
+                    Alertas Clínicas, EMO y Suministros
                   </span>
                   <button
                     type="button"
@@ -1855,57 +1895,79 @@ export function PendingTasksView({
                 <div className="max-h-80 overflow-y-auto custom-scroll divide-y divide-slate-100 dark:divide-slate-800 p-2 text-sm">
                   {totalAlertsCount === 0 ? (
                     <div className="p-4 text-center text-xs text-slate-400">
-                      No tienes actividades vencidas ni recordatorios médicos urgentes.
+                      No tienes actividades vencidas ni alertas médicas/suministros urgentes.
                     </div>
                   ) : (
                     <>
-                      {urgentClinicalReminders.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setAlertMenuOpen(false);
-                            onNavigateTab(
-                              item.source === 'cita-medica'
-                                ? 'priority-groups'
-                                : 'immunizations',
-                              {
-                                workerId: item.workerId,
-                                cedula: item.cedula,
-                                workerName: item.workerName,
-                              }
-                            );
-                          }}
-                          className="w-full text-left p-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-start gap-2.5 cursor-pointer"
-                        >
-                          <span
-                            className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
-                              item.urgency === 'overdue'
-                                ? 'bg-rose-600'
-                                : item.urgency === 'today'
-                                  ? 'bg-orange-500'
-                                  : 'bg-amber-500'
-                            }`}
-                          />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                              {item.title}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {item.subtitle}
-                            </p>
-                            <p
-                              className={`text-[10px] font-semibold mt-0.5 ${
+                      {urgentClinicalReminders.map((item) => {
+                        const targetTab: AppTab =
+                          item.source === 'cita-medica'
+                            ? 'priority-groups'
+                            : item.source === 'vacuna'
+                              ? 'immunizations'
+                              : item.source === 'emo'
+                                ? 'clinical-history'
+                                : item.source === 'botiquin'
+                                  ? 'botiquines'
+                                  : 'inventory';
+                        const sourceLabel =
+                          item.source === 'cita-medica'
+                            ? 'Grupos Prioritarios'
+                            : item.source === 'vacuna'
+                              ? 'Inmunizaciones'
+                              : item.source === 'emo'
+                                ? 'Historia Clínica (EMO)'
+                                : item.source === 'botiquin'
+                                  ? 'Botiquines'
+                                  : 'Inventario';
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setAlertMenuOpen(false);
+                              onNavigateTab(
+                                targetTab,
+                                item.workerId || item.cedula || item.workerName
+                                  ? {
+                                      workerId: item.workerId,
+                                      cedula: item.cedula,
+                                      workerName: item.workerName,
+                                    }
+                                  : undefined
+                              );
+                            }}
+                            className="w-full text-left p-2.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-start gap-2.5 cursor-pointer"
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
                                 item.urgency === 'overdue'
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-amber-600 dark:text-amber-400'
+                                  ? 'bg-rose-600'
+                                  : item.urgency === 'today'
+                                    ? 'bg-orange-500'
+                                    : 'bg-amber-500'
                               }`}
-                            >
-                              {item.timeLabel} · {item.source === 'cita-medica' ? 'Grupos Prioritarios' : 'Inmunizaciones'}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {item.subtitle}
+                              </p>
+                              <p
+                                className={`text-[10px] font-semibold mt-0.5 ${
+                                  item.urgency === 'overdue'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {item.timeLabel} · {sourceLabel}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
                       {kpis.overdueList.map((item) => (
                         <div
                           key={item.act.id}
@@ -2171,6 +2233,8 @@ export function PendingTasksView({
               }))
               .filter(({ acts }) => !isFiltering || acts.length > 0);
 
+            const isSecExpanded = isFiltering || Boolean(expandedSecIds[sec.id]);
+
             return (
               <div
                 key={sec.id}
@@ -2179,26 +2243,26 @@ export function PendingTasksView({
                 <div
                   data-collapsible-tab="true"
                   className={`collapsible-tab-trigger px-4 sm:px-5 py-3.5 ${c.bg} ${
-                    !sec.collapsed
+                    isSecExpanded
                       ? `border-b ${c.border}`
                       : 'collapsible-tab-collapsed rounded-2xl'
                   } flex flex-wrap items-center justify-between gap-3`}
                 >
                   <button
                     type="button"
-                    aria-expanded={!sec.collapsed}
+                    aria-expanded={isSecExpanded}
                     onClick={() => toggleSecCollapse(sec.id)}
                     className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer select-none group"
-                    title={sec.collapsed ? 'Desplegar sección' : 'Contraer sección'}
+                    title={isSecExpanded ? 'Contraer sección' : 'Desplegar sección'}
                   >
                     <span
                       className={`p-1 rounded-lg group-hover:bg-white/60 dark:group-hover:bg-slate-800/60 ${c.text} no-print shrink-0`}
                     >
-                      {sec.collapsed ? (
-                        <ChevronRight className="w-5 h-5" />
-                      ) : (
-                        <ChevronDown className="w-5 h-5" />
-                      )}
+                      <ChevronRight
+                        className={`w-5 h-5 collapsible-chevron ${
+                          isSecExpanded ? 'rotate-90' : ''
+                        }`}
+                      />
                     </span>
                     <div
                       className={`w-9 h-9 rounded-xl bg-white dark:bg-slate-900 shadow-sm flex items-center justify-center ${c.text} shrink-0`}
@@ -2289,7 +2353,12 @@ export function PendingTasksView({
                   </div>
                 </div>
 
-                {!sec.collapsed && (
+                <div
+                  className="collapsible-panel-shell"
+                  data-open={isSecExpanded}
+                  aria-hidden={!isSecExpanded}
+                >
+                  <div className="collapsible-panel-inner">
                   <div className="p-4 sm:p-5 space-y-4">
                     {filteredSubs.length === 0 ? (
                       <div className="text-center py-6 text-xs text-slate-400">
@@ -2299,6 +2368,8 @@ export function PendingTasksView({
                     ) : (
                       filteredSubs.map(({ sub, acts }) => {
                         const subPct = getSubProgress(sub);
+                        const isSubExpanded =
+                          isFiltering || Boolean(expandedSubKeys[`${sec.id}::${sub.id}`]);
                         return (
                           <div
                             key={sub.id}
@@ -2307,28 +2378,28 @@ export function PendingTasksView({
                             <div
                               data-collapsible-tab="true"
                               className={`collapsible-tab-trigger px-4 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 ${
-                                !sub.collapsed
+                                isSubExpanded
                                   ? 'border-b border-slate-200 dark:border-slate-800'
                                   : 'collapsible-tab-collapsed rounded-xl'
                               } flex flex-wrap items-center justify-between gap-2`}
                             >
                               <button
                                 type="button"
-                                aria-expanded={!sub.collapsed}
+                                aria-expanded={isSubExpanded}
                                 onClick={() => toggleSubCollapse(sec.id, sub.id)}
                                 className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer select-none group"
                                 title={
-                                  sub.collapsed
-                                    ? 'Desplegar subsección'
-                                    : 'Contraer subsección'
+                                  isSubExpanded
+                                    ? 'Contraer subsección'
+                                    : 'Desplegar subsección'
                                 }
                               >
                                 <span className="text-slate-500 group-hover:text-slate-800 dark:group-hover:text-white no-print shrink-0">
-                                  {sub.collapsed ? (
-                                    <ChevronRight className="w-4 h-4" />
-                                  ) : (
-                                    <ChevronDown className="w-4 h-4" />
-                                  )}
+                                  <ChevronRight
+                                    className={`w-4 h-4 collapsible-chevron ${
+                                      isSubExpanded ? 'rotate-90' : ''
+                                    }`}
+                                  />
                                 </span>
                                 <span className="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-200 truncate">
                                   {sub.name}
@@ -2390,7 +2461,12 @@ export function PendingTasksView({
                               </div>
                             </div>
 
-                            {!sub.collapsed && (
+                            <div
+                              className="collapsible-panel-shell"
+                              data-open={isSubExpanded}
+                              aria-hidden={!isSubExpanded}
+                            >
+                              <div className="collapsible-panel-inner">
                               <div className="p-3 space-y-2.5">
                                 {acts.length === 0 ? (
                                   <div className="text-xs text-slate-400 italic py-3 px-4 text-center">
@@ -2641,13 +2717,15 @@ export function PendingTasksView({
                                   })
                                 )}
                               </div>
-                            )}
+                              </div>
+                            </div>
                           </div>
                         );
                       })
                     )}
                   </div>
-                )}
+                  </div>
+                </div>
               </div>
             );
           })
@@ -2676,25 +2754,24 @@ export function PendingTasksView({
             }
           >
             <span className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 no-print shrink-0">
-              {clinicalCollapsed ? (
-                <ChevronRight className="w-4 h-4" />
-              ) : (
-                <ChevronDown className="w-4 h-4" />
-              )}
+              <ChevronRight
+                className={`w-4 h-4 collapsible-chevron ${
+                  !clinicalCollapsed ? 'rotate-90' : ''
+                }`}
+              />
             </span>
             <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm shrink-0">
               <CalendarClock className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                Recordatorios Clínicos Automáticos (Citas Médicas y Vacunas)
+                Centro Unificado de Alertas Clínicas, EMO y Suministros
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Sincronizado en tiempo real con Grupos Prioritarios ({clinicalData.appointmentsCount} citas) e Inmunizaciones ({clinicalData.vaccinesCount} dosis en ventana 30d/vencidas
+                Sincronizado: {clinicalData.appointmentsCount} citas · {clinicalData.vaccinesCount} vacunas
                 {clinicalData.unstartedVaccinesCount > 0
-                  ? ` · ${clinicalData.unstartedVaccinesCount} esquemas sin iniciar`
-                  : ''}
-                )
+                  ? ` (${clinicalData.unstartedVaccinesCount} sin iniciar)`
+                  : ''} · {clinicalData.emoCount} EMO · {clinicalData.botiquinesCount} botiquines · {clinicalData.inventoryCount} insumos
               </p>
             </div>
           </button>
@@ -2703,7 +2780,7 @@ export function PendingTasksView({
             <button
               type="button"
               onClick={() => onNavigateTab('priority-groups')}
-              className="px-3 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-xs font-semibold hover:bg-sky-100 dark:hover:bg-sky-900/50 transition flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-xs font-semibold hover:bg-sky-100 dark:hover:bg-sky-900/50 transition flex items-center gap-1.5 cursor-pointer"
             >
               <HeartPulse className="w-3.5 h-3.5" />
               <span>Grupos Prioritarios</span>
@@ -2711,15 +2788,44 @@ export function PendingTasksView({
             <button
               type="button"
               onClick={() => onNavigateTab('immunizations')}
-              className="px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 transition flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Syringe className="w-3.5 h-3.5" />
               <span>Inmunizaciones</span>
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('clinical-history')}
+              className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Stethoscope className="w-3.5 h-3.5" />
+              <span>EMO / Historia</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('botiquines')}
+              className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/50 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <BriefcaseMedical className="w-3.5 h-3.5" />
+              <span>Botiquines</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('inventory')}
+              className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Package className="w-3.5 h-3.5" />
+              <span>Inventario</span>
+            </button>
           </div>
         </div>
 
-        {!clinicalCollapsed && (
+        <div
+          className="collapsible-panel-shell"
+          data-open={!clinicalCollapsed}
+          aria-hidden={clinicalCollapsed}
+        >
+          <div className="collapsible-panel-inner">
           <div className="p-4 space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 no-print">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2731,15 +2837,27 @@ export function PendingTasksView({
                     },
                     {
                       id: 'cita-medica',
-                      label: `Citas Médicas (${clinicalData.appointmentsCount})`,
+                      label: `Citas (${clinicalData.appointmentsCount})`,
                     },
                     {
                       id: 'vacuna',
                       label: `Vacunas (${clinicalData.vaccinesCount})`,
                     },
                     {
+                      id: 'emo',
+                      label: `EMO (${clinicalData.emoCount})`,
+                    },
+                    {
+                      id: 'botiquin',
+                      label: `Botiquines (${clinicalData.botiquinesCount})`,
+                    },
+                    {
+                      id: 'inventario',
+                      label: `Inventario (${clinicalData.inventoryCount})`,
+                    },
+                    {
                       id: 'urgent',
-                      label: `Vencidos / Próx. 7d (${urgentClinicalReminders.length})`,
+                      label: `Urgentes (${urgentClinicalReminders.length})`,
                     },
                   ] as Array<{ id: ClinicalFilter; label: string }>
                 ).map((tab) => (
@@ -2764,7 +2882,7 @@ export function PendingTasksView({
                   type="text"
                   value={clinicalSearch}
                   onChange={(e) => setClinicalSearch(e.target.value)}
-                  placeholder="Buscar trabajador, vacuna o cita..."
+                  placeholder="Buscar trabajador, EMO, botiquín o insumo..."
                   className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
@@ -2772,12 +2890,44 @@ export function PendingTasksView({
 
             {filteredClinicalReminders.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                No hay citas médicas ni próximas vacunas que coincidan con este filtro.
+                No hay alertas activas de citas, vacunas, EMO, botiquines o inventario con este filtro.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-96 overflow-y-auto custom-scroll pr-1">
                 {filteredClinicalReminders.map((item) => {
-                  const isCita = item.source === 'cita-medica';
+                  const targetTab: AppTab =
+                    item.source === 'cita-medica'
+                      ? 'priority-groups'
+                      : item.source === 'vacuna'
+                        ? 'immunizations'
+                        : item.source === 'emo'
+                          ? 'clinical-history'
+                          : item.source === 'botiquin'
+                            ? 'botiquines'
+                            : 'inventory';
+
+                  const sourceLabel =
+                    item.source === 'cita-medica'
+                      ? 'Cita Médica'
+                      : item.source === 'vacuna'
+                        ? 'Vacuna'
+                        : item.source === 'emo'
+                          ? 'Examen EMO'
+                          : item.source === 'botiquin'
+                            ? 'Botiquín'
+                            : 'Inventario';
+
+                  const sourceIconBg =
+                    item.source === 'cita-medica'
+                      ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
+                      : item.source === 'vacuna'
+                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                        : item.source === 'emo'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                          : item.source === 'botiquin'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                            : 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400';
+
                   const badgeClass =
                     item.urgency === 'overdue'
                       ? 'bg-rose-600 text-white'
@@ -2801,16 +2951,18 @@ export function PendingTasksView({
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
                         <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                            isCita
-                              ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
-                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
-                          }`}
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${sourceIconBg}`}
                         >
-                          {isCita ? (
+                          {item.source === 'cita-medica' ? (
                             <HeartPulse className="w-4 h-4" />
-                          ) : (
+                          ) : item.source === 'vacuna' ? (
                             <Syringe className="w-4 h-4" />
+                          ) : item.source === 'emo' ? (
+                            <Stethoscope className="w-4 h-4" />
+                          ) : item.source === 'botiquin' ? (
+                            <BriefcaseMedical className="w-4 h-4" />
+                          ) : (
+                            <Package className="w-4 h-4" />
                           )}
                         </span>
                         <div className="min-w-0 space-y-1">
@@ -2819,7 +2971,7 @@ export function PendingTasksView({
                               className={`px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}`}
                             >
                               {item.urgency === 'overdue'
-                                ? 'Vencido'
+                                ? 'Vencido / Alerta'
                                 : item.urgency === 'today'
                                   ? 'Hoy'
                                   : item.urgency === 'upcoming'
@@ -2827,7 +2979,7 @@ export function PendingTasksView({
                                     : 'Programado'}
                             </span>
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
-                              {isCita ? 'Cita Médica' : 'Vacuna'}
+                              {sourceLabel}
                             </span>
                           </div>
                           <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -2847,19 +2999,17 @@ export function PendingTasksView({
                         type="button"
                         onClick={() =>
                           onNavigateTab(
-                            isCita ? 'priority-groups' : 'immunizations',
-                            {
-                              workerId: item.workerId,
-                              cedula: item.cedula,
-                              workerName: item.workerName,
-                            }
+                            targetTab,
+                            item.workerId || item.cedula || item.workerName
+                              ? {
+                                  workerId: item.workerId,
+                                  cedula: item.cedula,
+                                  workerName: item.workerName,
+                                }
+                              : undefined
                           )
                         }
-                        title={
-                          isCita
-                            ? 'Abrir ficha en Grupos Prioritarios'
-                            : 'Abrir ficha para actualizar dosis en Inmunizaciones'
-                        }
+                        title={`Abrir en ${sourceLabel}`}
                         className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-blue-600 dark:text-blue-400 text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer no-print"
                       >
                         <span>Abrir</span>
@@ -2871,7 +3021,8 @@ export function PendingTasksView({
               </div>
             )}
           </div>
-        )}
+          </div>
+        </div>
       </section>
 
       {/* ESTADÍSTICAS AL FINAL: TARJETAS KPI + GRÁFICOS ANALÍTICOS */}
@@ -2953,15 +3104,15 @@ export function PendingTasksView({
 
           <div className="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
             <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-medium">Recordatorios Clínicos</span>
+              <span className="text-xs font-medium">Alertas Unificadas</span>
               <HeartPulse className="w-4 h-4 text-rose-500" />
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline gap-2 flex-wrap">
               <span className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums">
                 {clinicalData.reminders.length}
               </span>
               <span className="text-xs text-slate-400 tabular-nums">
-                {clinicalData.appointmentsCount} citas · {clinicalData.vaccinesCount} vacunas
+                {clinicalData.appointmentsCount} citas · {clinicalData.vaccinesCount} vac. · {clinicalData.emoCount} EMO · {clinicalData.botiquinesCount + clinicalData.inventoryCount} botiq./inv.
               </span>
             </div>
           </div>
@@ -3103,31 +3254,47 @@ export function PendingTasksView({
                   >
                     <span className="flex items-center gap-1.5">
                       <CalendarClock className="w-3.5 h-3.5" />
-                      Citas Médicas y Vacunas ({clinicalData.reminders.length})
+                      Alertas Clínicas, EMO y Suministros ({clinicalData.reminders.length})
                     </span>
-                    {showClinicalInDrawer ? (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    )}
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 collapsible-chevron ${
+                        showClinicalInDrawer ? 'rotate-90' : ''
+                      }`}
+                    />
                   </button>
-                  {showClinicalInDrawer && (
+                  <div
+                    className="collapsible-panel-shell"
+                    data-open={showClinicalInDrawer}
+                    aria-hidden={!showClinicalInDrawer}
+                  >
+                    <div className="collapsible-panel-inner">
                     <div className="space-y-1 max-h-40 overflow-y-auto custom-scroll pr-1">
-                      {clinicalData.reminders.slice(0, 8).map((item: ClinicalReminderItem) => (
+                      {clinicalData.reminders.slice(0, 8).map((item: ClinicalReminderItem) => {
+                        const targetTab: AppTab =
+                          item.source === 'cita-medica'
+                            ? 'priority-groups'
+                            : item.source === 'vacuna'
+                              ? 'immunizations'
+                              : item.source === 'emo'
+                                ? 'clinical-history'
+                                : item.source === 'botiquin'
+                                  ? 'botiquines'
+                                  : 'inventory';
+                        return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => {
                             setNotesPopoverOpen(false);
                             onNavigateTab(
-                              item.source === 'cita-medica'
-                                ? 'priority-groups'
-                                : 'immunizations',
-                              {
-                                workerId: item.workerId,
-                                cedula: item.cedula,
-                                workerName: item.workerName,
-                              }
+                              targetTab,
+                              item.workerId || item.cedula || item.workerName
+                                ? {
+                                    workerId: item.workerId,
+                                    cedula: item.cedula,
+                                    workerName: item.workerName,
+                                  }
+                                : undefined
                             );
                           }}
                           className="w-full text-left px-2 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-sky-100 dark:border-slate-800 hover:border-sky-400 transition cursor-pointer"
@@ -3145,9 +3312,11 @@ export function PendingTasksView({
                             {item.timeLabel}
                           </p>
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
-                  )}
+                    </div>
+                  </div>
                 </div>
               )}
 

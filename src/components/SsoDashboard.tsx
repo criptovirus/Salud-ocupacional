@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import {
   type AppTab,
+  type BotiquinInspection,
   type CertificateRecord,
+  type InventoryItem,
   type Md19Record,
   type PendQuickNote,
   type PendSection,
@@ -32,6 +34,8 @@ interface SsoDashboardProps {
   morbidityRecords: Md19Record[];
   immunizationWorkers: VaccineWorkerRecord[];
   priorityWorkers: PriorityWorkerRecord[];
+  botiquinInspections?: BotiquinInspection[];
+  inventoryItems?: InventoryItem[];
   pendSections: PendSection[];
   pendQuickNotes: PendQuickNote[];
   navLabels: Record<AppTab, string>;
@@ -94,6 +98,8 @@ export function SsoDashboard({
   morbidityRecords,
   immunizationWorkers,
   priorityWorkers,
+  botiquinInspections = [],
+  inventoryItems = [],
   pendSections,
   pendQuickNotes,
   navLabels,
@@ -122,9 +128,11 @@ export function SsoDashboard({
         priorityWorkers,
         immunizationWorkers,
         30,
-        workers
+        workers,
+        botiquinInspections,
+        inventoryItems
       ),
-    [priorityWorkers, immunizationWorkers, workers]
+    [priorityWorkers, immunizationWorkers, workers, botiquinInspections, inventoryItems]
   );
 
   const prioritySummary = useMemo(() => {
@@ -293,7 +301,8 @@ export function SsoDashboard({
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               Recordatorios automáticos activos: {clinicalReminders.appointmentsCount} citas médicas ·{' '}
-              {clinicalReminders.vaccinesCount} vacunas próximas/vencidas ·{' '}
+              {clinicalReminders.vaccinesCount} vacunas · {clinicalReminders.emoCount} EMO ·{' '}
+              {clinicalReminders.botiquinesCount + clinicalReminders.inventoryCount} botiquines/inv. ·{' '}
               {pendSummary.pendingActs} actividades pendientes
             </p>
           </div>

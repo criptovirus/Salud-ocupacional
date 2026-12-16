@@ -16,6 +16,7 @@ import {
   ArrowLeft,
   Award,
   Bold,
+  Building2,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -25,14 +26,17 @@ import {
   ClipboardList,
   Copy,
   Download,
+  Edit2,
   ExternalLink,
   Eye,
+  FileDown,
   FilePlus2,
   FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   HardDrive,
   HeartPulse,
   History,
@@ -54,6 +58,7 @@ import {
   Scale,
   Search,
   ShieldAlert,
+  Stethoscope,
   Syringe,
   Trash2,
   Underline,
@@ -66,12 +71,17 @@ import {
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
   MD19_AREAS,
+  MD19_MONTHS,
   normalizeBirthDateToISO,
   type AnthropometryEntry,
   type AnthropometrySource,
   type AppTab,
+  type AuditLogEntry,
   type CertificateRecord,
   type Md19Record,
+  type OccupationalExamAptitude,
+  type OccupationalExamRecord,
+  type OccupationalExamType,
   type PriorityWorkerRecord,
   type VaccineCatalogItem,
   type VaccineWorkerRecord,
@@ -89,6 +99,7 @@ import {
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
 import {
   buildWordDocxBlobFromHtml,
+  clearMasterDirectoryHandle,
   clearSavedDirectoryHandle,
   clearWorkerLocalCacheFromIDB,
   createSubfolderInDirectory,
@@ -96,9 +107,13 @@ import {
   detectLocalDocKind,
   ensureDirectoryPermission,
   extractSubfoldersFromEntries,
+  extractWorkerDocsFromMasterTree,
+  findWorkerSubfolderInMaster,
   formatFileSize,
   isDirectoryPickerSupported,
   loadLastFolderNameFromLocal,
+  loadMasterDirectoryHandle,
+  loadMasterFolderName,
   loadSavedDirectoryHandle,
   loadWorkerLocalCacheFromIDB,
   overwriteLocalFileOnDisk,
@@ -112,6 +127,8 @@ import {
   saveDirectoryHandleToIndexedDB,
   saveFileDirectlyIntoDirectory,
   saveLastFolderNameToLocal,
+  saveMasterDirectoryHandleToIDB,
+  saveMasterFolderName,
   saveWorkerLocalCacheToIDB,
   scanDirectoryFolders,
   scanDirectoryHandle,
@@ -127,6 +144,8 @@ interface WorkerFolderState {
   savedFolderNameHint: string;
   connectedFolderName: string;
   connectionMode: 'none' | 'fs-api' | 'input-tree';
+  sourceMode?: 'individual' | 'master';
+  detectedArea?: string;
   localDocs: LocalFolderDocEntry[];
   folders: string[];
   statusNote: string;
@@ -163,6 +182,7 @@ interface ClinicalHistoryViewProps {
       replaceHistoryOnly?: boolean;
     }
   ) => Promise<void> | void;
+  onSaveMorbidityRecords?: (next: Md19Record[]) => Promise<void> | void;
   onEvaluateWorker: (worker: WorkerProfile) => void;
   onDownloadPdf: (
     worker: WorkerProfile,
@@ -177,6 +197,21 @@ interface ClinicalHistoryViewProps {
     tab: Extract<AppTab, 'immunizations' | 'priority-groups'>,
     worker: WorkerProfile
   ) => void;
+  onOpenCertificatePreview?: (cert: CertificateRecord) => void;
+  onDownloadCertificatePdf?: (cert: CertificateRecord) => void;
+  onEditCertificate?: (cert: CertificateRecord) => void;
+  onDeleteCertificate?: (id: string) => void;
+  onRequestConfirm?: (
+    title: string,
+    message: string,
+    onConfirm: () => void,
+    confirmLabel?: string
+  ) => void;
+  onAuditLog?: (
+    module: string,
+    action: AuditLogEntry['action'],
+    detail: string
+  ) => void;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -184,6 +219,7 @@ type HistoryTabKey =
   | 'priority'
   | 'immunizations'
   | 'morbidity'
+  | 'emo'
   | 'localFiles'
   | 'certificates';
 
@@ -191,6 +227,7 @@ const DEFAULT_CLOSED_TABS: Record<HistoryTabKey, boolean> = {
   priority: false,
   immunizations: false,
   morbidity: false,
+  emo: false,
   localFiles: false,
   certificates: false,
 };
@@ -240,9 +277,16 @@ export function ClinicalHistoryView({
   canEdit,
   onSelectWorkerId,
   onUpdateWorker,
+  onSaveMorbidityRecords,
   onEvaluateWorker,
   onDownloadPdf,
   onOpenModuleForWorker,
+  onOpenCertificatePreview,
+  onDownloadCertificatePdf,
+  onEditCertificate,
+  onDeleteCertificate,
+  onRequestConfirm,
+  onAuditLog,
   onNotify,
 }: ClinicalHistoryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -257,12 +301,27 @@ export function ClinicalHistoryView({
   const [openTabs, setOpenTabs] =
     useState<Record<HistoryTabKey, boolean>>(DEFAULT_CLOSED_TABS);
 
-  // Estado del conector de carpeta local individual por trabajador (Cero Firebase)
+  // Estado del conector de carpeta local individual y Carpeta Maestra (Cero Firebase)
   const [folderByWorker, setFolderByWorker] = useState<
     Record<string, WorkerFolderState>
   >({});
   const [sessionDocsByWorker, setSessionDocsByWorker] = useState<
     Record<string, LocalFolderDocEntry[]>
+  >({});
+  const [masterHandle, setMasterHandle] =
+    useState<FileSystemDirectoryHandle | null>(null);
+  const [masterHintHandle, setMasterHintHandle] =
+    useState<FileSystemDirectoryHandle | null>(null);
+  const [masterFolderName, setMasterFolderName] = useState<string>(() =>
+    loadMasterFolderName()
+  );
+  const [masterFallbackTree, setMasterFallbackTree] = useState<{
+    rootFolderName: string;
+    entries: LocalFolderDocEntry[];
+    folders: string[];
+  } | null>(null);
+  const [individualOverrideByWorker, setIndividualOverrideByWorker] = useState<
+    Record<string, boolean>
   >({});
   const [scanningFolder, setScanningFolder] = useState(false);
   const [localDocFilter, setLocalDocFilter] = useState('');
@@ -313,7 +372,33 @@ export function ClinicalHistoryView({
   const [cinturaInput, setCinturaInput] = useState('');
   const [savingAnthro, setSavingAnthro] = useState(false);
 
+  // Modal de Exámenes Médicos Ocupacionales (EMO)
+  const [emoModalOpen, setEmoModalOpen] = useState(false);
+  const [emoEditId, setEmoEditId] = useState<string | null>(null);
+  const [emoType, setEmoType] = useState<OccupationalExamType>('Periódico');
+  const [emoDate, setEmoDate] = useState('');
+  const [emoNextDate, setEmoNextDate] = useState('');
+  const [emoEntity, setEmoEntity] = useState('');
+  const [emoPhysician, setEmoPhysician] = useState('');
+  const [emoAptitude, setEmoAptitude] = useState<OccupationalExamAptitude>('Apto');
+  const [emoFindings, setEmoFindings] = useState('');
+  const [emoRestrictions, setEmoRestrictions] = useState('');
+  const [savingEmo, setSavingEmo] = useState(false);
+
+  // Modal de edición inline de Atención MD-19 desde Historia Clínica
+  const [morbEditRec, setMorbEditRec] = useState<Md19Record | null>(null);
+  const [morbFecha, setMorbFecha] = useState('');
+  const [morbAreaIdx, setMorbAreaIdx] = useState(0);
+  const [morbDx, setMorbDx] = useState('');
+  const [morbMed, setMorbMed] = useState('');
+  const [morbReposo, setMorbReposo] = useState('0');
+  const [morbTipo, setMorbTipo] = useState<
+    'consulta' | 'enfComun' | 'enfOcup' | 'accidente' | 'incidente'
+  >('enfComun');
+  const [savingMorb, setSavingMorb] = useState(false);
+
   const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
+  const fallbackMasterDirInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const wordEditorRef = useRef<HTMLDivElement | null>(null);
   const docxPreviewContainerRef = useRef<HTMLDivElement | null>(null);
@@ -717,6 +802,7 @@ export function ClinicalHistoryView({
       updateWorkerFolderState(activeWorkerId, {
         savedHandleHint: h,
         savedFolderNameHint: folderLabel,
+        sourceMode: 'individual',
       });
 
       const alreadyGranted = await queryDirectoryPermission(h, 'read');
@@ -734,6 +820,7 @@ export function ClinicalHistoryView({
           savedFolderNameHint: folderLabel,
           connectedFolderName: folderLabel,
           connectionMode: 'fs-api',
+          sourceMode: 'individual',
           localDocs: docs,
           folders: dirs,
         });
@@ -748,6 +835,122 @@ export function ClinicalHistoryView({
       active = false;
     };
   }, [activeWorkerId, updateWorkerFolderState]);
+
+  // Cargar Carpeta Maestra guardada en IndexedDB al montar (0 Firebase)
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const mh = await loadMasterDirectoryHandle();
+      if (!active || !mh) return;
+      const label = mh.name || loadMasterFolderName() || 'Carpeta Maestra';
+      saveMasterFolderName(label);
+      setMasterHintHandle(mh);
+      setMasterFolderName(label);
+      const granted = await queryDirectoryPermission(mh, 'read');
+      if (active && granted) {
+        setMasterHandle(mh);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-vincular subcarpeta del trabajador dentro de la Carpeta Maestra (Áreas / Trabajador)
+  useEffect(() => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    if (!masterHandle && !masterFallbackTree) return;
+    if (individualOverrideByWorker[wid]) return;
+
+    const existing = folderByWorker[wid];
+    if (
+      existing &&
+      existing.connectionMode !== 'none' &&
+      existing.sourceMode === 'individual'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const workerArea = getWorkAreaLabel(selectedWorker);
+
+    if (masterHandle) {
+      void (async () => {
+        setScanningFolder(true);
+        try {
+          const match = await findWorkerSubfolderInMaster(
+            masterHandle,
+            selectedWorker.workerName,
+            selectedWorker.workerId,
+            workerArea
+          );
+          if (cancelled) return;
+          if (match) {
+            const [docs, dirs] = await Promise.all([
+              scanDirectoryHandle(match.dirHandle),
+              scanDirectoryFolders(match.dirHandle),
+            ]);
+            if (cancelled) return;
+            updateWorkerFolderState(wid, {
+              rootHandle: match.dirHandle,
+              connectedFolderName: match.folderName,
+              savedFolderNameHint: match.folderName,
+              connectionMode: 'fs-api',
+              sourceMode: 'master',
+              detectedArea: match.detectedArea,
+              localDocs: docs,
+              folders: dirs,
+              statusNote: match.detectedArea
+                ? `Carpeta vinculada automáticamente desde "${masterHandle.name} / ${match.detectedArea} / ${match.folderName}" (${docs.length} archivo(s) · 0 Firebase).`
+                : `Carpeta vinculada automáticamente desde Carpeta Maestra "${match.folderName}" (${docs.length} archivo(s) · 0 Firebase).`,
+            });
+          } else {
+            updateWorkerFolderState(wid, {
+              statusNote: `Carpeta Maestra "${masterHandle.name}" activa: no se encontró subcarpeta para ${selectedWorker.workerName}. Puedes conectarla manualmente si lo deseas.`,
+            });
+          }
+        } finally {
+          if (!cancelled) setScanningFolder(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (masterFallbackTree) {
+      const match = extractWorkerDocsFromMasterTree(
+        masterFallbackTree.entries,
+        masterFallbackTree.folders,
+        selectedWorker.workerName,
+        selectedWorker.workerId,
+        workerArea
+      );
+      if (match) {
+        updateWorkerFolderState(wid, {
+          rootHandle: null,
+          connectedFolderName: match.folderName,
+          savedFolderNameHint: match.folderName,
+          connectionMode: 'input-tree',
+          sourceMode: 'master',
+          detectedArea: match.detectedArea,
+          localDocs: match.entries,
+          folders: match.folders,
+          statusNote: match.detectedArea
+            ? `Carpeta vinculada desde "${masterFallbackTree.rootFolderName} / ${match.detectedArea} / ${match.folderName}" (${match.entries.length} archivo(s) · 0 Firebase).`
+            : `Carpeta vinculada desde "${masterFallbackTree.rootFolderName} / ${match.folderName}" (${match.entries.length} archivo(s) · 0 Firebase).`,
+        });
+      }
+    }
+  }, [
+    selectedWorker,
+    masterHandle,
+    masterFallbackTree,
+    individualOverrideByWorker,
+    folderByWorker,
+    updateWorkerFolderState,
+  ]);
 
   const currentBrowsePath = activeWorkerId
     ? currentFolderPathByWorker[activeWorkerId] || ''
@@ -940,9 +1143,12 @@ export function ClinicalHistoryView({
           savedFolderNameHint: folderLabel,
           connectedFolderName: folderLabel,
           connectionMode: 'fs-api',
+          sourceMode: 'individual',
+          detectedArea: undefined,
           localDocs: docs,
           folders: dirs,
         });
+        setIndividualOverrideByWorker((prev) => ({ ...prev, [workerId]: true }));
         setCurrentFolderPathByWorker((prev) => ({ ...prev, [workerId]: '' }));
         await saveDirectoryHandleToIndexedDB(handle, workerId);
         if (!options?.silent) {
@@ -964,6 +1170,116 @@ export function ClinicalHistoryView({
     },
     [notifyLocal, updateWorkerFolderState]
   );
+
+  const handleLoadSavedMasterHandle = async (handle: FileSystemDirectoryHandle) => {
+    setScanningFolder(true);
+    try {
+      let granted = await ensureDirectoryPermission(handle, 'readwrite');
+      if (!granted) {
+        granted = await ensureDirectoryPermission(handle, 'read');
+      }
+      if (!granted) {
+        onNotify?.('Se necesita permiso de lectura sobre la Carpeta Maestra.', 'error');
+        return;
+      }
+      const label = handle.name || 'Carpeta Maestra';
+      saveMasterFolderName(label);
+      await saveMasterDirectoryHandleToIDB(handle);
+      setMasterHintHandle(handle);
+      setMasterHandle(handle);
+      setMasterFolderName(label);
+      setMasterFallbackTree(null);
+      onNotify?.(
+        `Carpeta Maestra "${label}" conectada (busca automáticamente por Área y Trabajador · 0 Firebase).`,
+        'success'
+      );
+    } finally {
+      setScanningFolder(false);
+    }
+  };
+
+  const handleConnectMasterFolder = async () => {
+    if (isDirectoryPickerSupported()) {
+      try {
+        const picker = (
+          window as unknown as {
+            showDirectoryPicker: (opts?: {
+              mode?: string;
+              startIn?: FileSystemHandle | string;
+            }) => Promise<FileSystemDirectoryHandle>;
+          }
+        ).showDirectoryPicker;
+        const startIn = masterHandle || masterHintHandle || 'documents';
+        let handle: FileSystemDirectoryHandle;
+        try {
+          handle = await picker({ mode: 'readwrite', startIn });
+        } catch (err) {
+          const domName = err instanceof DOMException ? err.name : '';
+          if (domName === 'AbortError') return;
+          if (domName === 'SecurityError') {
+            fallbackMasterDirInputRef.current?.click();
+            return;
+          }
+          try {
+            handle = await picker({ mode: 'read', startIn });
+          } catch (innerErr) {
+            const innerName = innerErr instanceof DOMException ? innerErr.name : '';
+            if (innerName === 'AbortError') return;
+            handle = await picker({ mode: 'read' });
+          }
+        }
+        await handleLoadSavedMasterHandle(handle);
+        return;
+      } catch (err) {
+        const domName = err instanceof DOMException ? err.name : '';
+        if (domName === 'AbortError') return;
+      }
+    }
+    fallbackMasterDirInputRef.current?.click();
+  };
+
+  const handleFallbackMasterSelected = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setScanningFolder(true);
+    try {
+      const { rootFolderName, entries, folders: scannedFolders } =
+        scanFileListFromInput(files);
+      const dirs = Array.from(
+        new Set([...scannedFolders, ...extractSubfoldersFromEntries(entries)])
+      ).sort((a, b) => a.localeCompare(b));
+      saveMasterFolderName(rootFolderName);
+      setMasterHandle(null);
+      setMasterFolderName(rootFolderName);
+      setMasterFallbackTree({ rootFolderName, entries, folders: dirs });
+      onNotify?.(
+        `Carpeta Maestra "${rootFolderName}" cargada (${dirs.length} subcarpetas de áreas/trabajadores, ${entries.length} archivos · 0 Firebase).`,
+        'success'
+      );
+    } finally {
+      setScanningFolder(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDisconnectMasterFolder = async () => {
+    saveMasterFolderName('');
+    setMasterHandle(null);
+    setMasterHintHandle(null);
+    setMasterFolderName('');
+    setMasterFallbackTree(null);
+    setFolderByWorker((prev) => {
+      const next = { ...prev };
+      Object.keys(next).forEach((wid) => {
+        if (next[wid]?.sourceMode === 'master') {
+          next[wid] = { ...EMPTY_WORKER_FOLDER_STATE };
+        }
+      });
+      return next;
+    });
+    await clearMasterDirectoryHandle();
+    onNotify?.('Carpeta Maestra desconectada.', 'info');
+  };
 
   const toggleTab = (key: HistoryTabKey) => {
     const willOpen = !openTabs[key];
@@ -988,6 +1304,7 @@ export function ClinicalHistoryView({
       priority: nextVal,
       immunizations: nextVal,
       morbidity: nextVal,
+      emo: nextVal,
       localFiles: nextVal,
       certificates: nextVal,
     });
@@ -1060,11 +1377,14 @@ export function ClinicalHistoryView({
         new Set([...scannedFolders, ...extractSubfoldersFromEntries(entries)])
       ).sort((a, b) => a.localeCompare(b));
       saveLastFolderNameToLocal(wid, rootFolderName);
+      setIndividualOverrideByWorker((prev) => ({ ...prev, [wid]: true }));
       updateWorkerFolderState(wid, {
         rootHandle: null,
         connectedFolderName: rootFolderName,
         savedFolderNameHint: rootFolderName,
         connectionMode: 'input-tree',
+        sourceMode: 'individual',
+        detectedArea: undefined,
         localDocs: entries,
         folders: dirs,
       });
@@ -1100,6 +1420,7 @@ export function ClinicalHistoryView({
     if (!selectedWorker) return;
     const wid = selectedWorker.workerId;
     saveLastFolderNameToLocal(wid, '');
+    setIndividualOverrideByWorker((prev) => ({ ...prev, [wid]: true }));
     setFolderByWorker((prev) => ({
       ...prev,
       [wid]: { ...EMPTY_WORKER_FOLDER_STATE },
@@ -1116,6 +1437,20 @@ export function ClinicalHistoryView({
       clearSavedDirectoryHandle(wid),
       clearWorkerLocalCacheFromIDB(wid),
     ]);
+  };
+
+  const handleUseMasterForWorker = () => {
+    if (!selectedWorker) return;
+    const wid = selectedWorker.workerId;
+    setIndividualOverrideByWorker((prev) => {
+      const next = { ...prev };
+      delete next[wid];
+      return next;
+    });
+    setFolderByWorker((prev) => ({
+      ...prev,
+      [wid]: { ...EMPTY_WORKER_FOLDER_STATE },
+    }));
   };
 
   const cloneWordBlocks = (blocks: WordXmlBlock[]): WordXmlBlock[] =>
@@ -2202,6 +2537,229 @@ export function ClinicalHistoryView({
     onNotify?.('Registro eliminado del historial antropométrico.', 'info');
   };
 
+  // --- Gestión CRUD de Exámenes Médicos Ocupacionales (EMO) ---
+  const sortedEmoRecords = useMemo(() => {
+    const list = Array.isArray(w.emoRecords) ? [...w.emoRecords] : [];
+    return list.sort((a, b) => (b.examDate || '').localeCompare(a.examDate || ''));
+  }, [w.emoRecords]);
+
+  const openEmoModal = (existing?: OccupationalExamRecord) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (existing) {
+      setEmoEditId(existing.id);
+      setEmoType(existing.examType);
+      setEmoDate(existing.examDate || todayIso);
+      setEmoNextDate(existing.nextExamDate || '');
+      setEmoEntity(existing.entity || '');
+      setEmoPhysician(existing.physician || '');
+      setEmoAptitude(existing.aptitude || 'Apto');
+      setEmoFindings(existing.findings || '');
+      setEmoRestrictions(existing.restrictions || '');
+    } else {
+      setEmoEditId(null);
+      setEmoType('Periódico');
+      setEmoDate(todayIso);
+      const nextYear = new Date();
+      nextYear.setFullYear(nextYear.getFullYear() + 1);
+      setEmoNextDate(nextYear.toISOString().slice(0, 10));
+      setEmoEntity('');
+      setEmoPhysician('');
+      setEmoAptitude('Apto');
+      setEmoFindings('');
+      setEmoRestrictions('');
+    }
+    setEmoModalOpen(true);
+  };
+
+  const handleSaveEmo = async () => {
+    if (!onUpdateWorker || !emoDate) {
+      onNotify?.('Ingresa la fecha del examen médico ocupacional.', 'error');
+      return;
+    }
+    setSavingEmo(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const recordId =
+        emoEditId ||
+        `EMO_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const combinedDoctorOrEntity = [emoEntity.trim(), emoPhysician.trim()]
+        .filter(Boolean)
+        .join(' · ');
+      const entry: OccupationalExamRecord = {
+        id: recordId,
+        examType: emoType,
+        examDate: emoDate,
+        ...(emoNextDate ? { nextExamDate: emoNextDate } : {}),
+        ...(combinedDoctorOrEntity ? { doctorOrEntity: combinedDoctorOrEntity } : {}),
+        ...(emoEntity.trim() ? { entity: emoEntity.trim() } : {}),
+        ...(emoPhysician.trim() ? { physician: emoPhysician.trim() } : {}),
+        aptitude: emoAptitude,
+        ...(emoFindings.trim() ? { findings: emoFindings.trim() } : {}),
+        ...(emoRestrictions.trim() ? { restrictions: emoRestrictions.trim() } : {}),
+        updatedAt: nowIso,
+      };
+      const prevList = Array.isArray(w.emoRecords) ? w.emoRecords : [];
+      const nextList = emoEditId
+        ? prevList.map((r) => (r.id === emoEditId ? entry : r))
+        : [entry, ...prevList];
+
+      await onUpdateWorker(
+        {
+          ...w,
+          emoRecords: nextList,
+          updatedAt: nowIso,
+        },
+        { replaceHistoryOnly: true }
+      );
+      onAuditLog?.(
+        'Historia Clínica (EMO)',
+        emoEditId ? 'update' : 'create',
+        `${emoEditId ? 'Editó' : 'Registró'} EMO ${entry.examType} (${entry.examDate}) de ${w.workerName}`
+      );
+      setEmoModalOpen(false);
+      onNotify?.(
+        `Examen Médico Ocupacional ${emoEditId ? 'actualizado' : 'registrado'} para ${w.workerName}.`,
+        'success'
+      );
+    } finally {
+      setSavingEmo(false);
+    }
+  };
+
+  const handleDeleteEmo = (emo: OccupationalExamRecord) => {
+    if (!onUpdateWorker) return;
+    const executeDelete = async () => {
+      const nextList = (w.emoRecords || []).filter((r) => r.id !== emo.id);
+      await onUpdateWorker(
+        {
+          ...w,
+          emoRecords: nextList,
+          updatedAt: new Date().toISOString(),
+        },
+        { replaceHistoryOnly: true }
+      );
+      onAuditLog?.(
+        'Historia Clínica (EMO)',
+        'delete',
+        `Eliminó EMO ${emo.examType} (${emo.examDate}) de ${w.workerName}`
+      );
+      onNotify?.('Examen médico ocupacional eliminado.', 'info');
+    };
+
+    if (onRequestConfirm) {
+      onRequestConfirm(
+        'Eliminar Examen Médico (EMO)',
+        `¿Deseas eliminar el examen ${emo.examType} del ${formatDateDisplay(emo.examDate) || emo.examDate} de ${w.workerName}?`,
+        () => {
+          void executeDelete();
+        },
+        'Sí, eliminar'
+      );
+    } else {
+      void executeDelete();
+    }
+  };
+
+  // --- Edición y Eliminación inline de Atenciones de Morbilidad MD-19 ---
+  const openMorbEditModal = (rec: Md19Record) => {
+    setMorbEditRec(rec);
+    setMorbFecha(normalizeBirthDateToISO(rec.fecha) || rec.fecha || '');
+    setMorbAreaIdx(rec.areaIdx ?? 0);
+    setMorbDx(rec.dx || '');
+    setMorbMed(rec.med || '');
+    const rep = (rec.enf?.[2] || 0) + (rec.acc?.[2] || 0);
+    setMorbReposo(String(rep || 0));
+    if ((rec.acc?.[0] || 0) > 0) setMorbTipo('accidente');
+    else if ((rec.acc?.[1] || 0) > 0) setMorbTipo('incidente');
+    else if ((rec.enf?.[1] || 0) > 0) setMorbTipo('enfOcup');
+    else if ((rec.enf?.[0] || 0) > 0) setMorbTipo('enfComun');
+    else setMorbTipo('consulta');
+  };
+
+  const handleSaveMorbEdit = async () => {
+    if (!morbEditRec || !onSaveMorbidityRecords) return;
+    setSavingMorb(true);
+    try {
+      const parsedDate = morbFecha ? new Date(`${morbFecha}T00:00:00`) : null;
+      const monthName =
+        parsedDate && !Number.isNaN(parsedDate.getTime())
+          ? MD19_MONTHS[parsedDate.getMonth()] || morbEditRec.mes
+          : morbEditRec.mes;
+      const areaLabel =
+        operationalAreas[morbAreaIdx] ||
+        MD19_AREAS[morbAreaIdx] ||
+        morbEditRec.area ||
+        '';
+      const reposoVal = Math.max(0, Math.round(Number(morbReposo) || 0));
+
+      const nextEnf: [number, number, number] = [
+        morbTipo === 'enfComun' ? 1 : 0,
+        morbTipo === 'enfOcup' ? 1 : 0,
+        morbTipo === 'enfComun' || morbTipo === 'enfOcup' || morbTipo === 'consulta'
+          ? reposoVal
+          : 0,
+      ];
+      const nextAcc: [number, number, number] = [
+        morbTipo === 'accidente' ? 1 : 0,
+        morbTipo === 'incidente' ? 1 : 0,
+        morbTipo === 'accidente' || morbTipo === 'incidente' ? reposoVal : 0,
+      ];
+
+      const updated: Md19Record = {
+        ...morbEditRec,
+        fecha: morbFecha || morbEditRec.fecha,
+        mes: monthName,
+        areaIdx: morbAreaIdx,
+        area: areaLabel,
+        dx: morbDx.trim(),
+        med: morbMed.trim(),
+        enf: nextEnf,
+        acc: nextAcc,
+      };
+
+      const nextList = morbidityRecords.map((r) =>
+        r.id === morbEditRec.id ? updated : r
+      );
+      await onSaveMorbidityRecords(nextList);
+      onAuditLog?.(
+        'Historia Clínica (MD-19)',
+        'update',
+        `Editó atención MD-19 (${updated.fecha}) de ${w.workerName}: ${updated.dx || 'Consulta'}`
+      );
+      setMorbEditRec(null);
+      onNotify?.('Atención de Morbilidad MD-19 actualizada.', 'success');
+    } finally {
+      setSavingMorb(false);
+    }
+  };
+
+  const handleDeleteMorbRecord = (rec: Md19Record) => {
+    if (!onSaveMorbidityRecords) return;
+    const executeDelete = async () => {
+      const nextList = morbidityRecords.filter((r) => r.id !== rec.id);
+      await onSaveMorbidityRecords(nextList);
+      onAuditLog?.(
+        'Historia Clínica (MD-19)',
+        'delete',
+        `Eliminó atención MD-19 (${rec.fecha || rec.mes}) de ${w.workerName}`
+      );
+      onNotify?.('Atención de Morbilidad MD-19 eliminada.', 'info');
+    };
+
+    if (onRequestConfirm) {
+      onRequestConfirm(
+        'Eliminar Atención MD-19',
+        `¿Deseas eliminar la atención del ${formatDateDisplay(rec.fecha) || rec.fecha || rec.mes} (${rec.dx || 'Consulta'}) de ${w.workerName}?`,
+        () => {
+          void executeDelete();
+        },
+        'Sí, eliminar'
+      );
+    } else {
+      void executeDelete();
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Selector lateral colapsable de Trabajadores */}
@@ -2622,8 +3180,13 @@ export function ClinicalHistoryView({
               </div>
             </div>
 
-            {showAnthroHistory && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
+            <div
+              className="collapsible-panel-shell"
+              data-open={showAnthroHistory}
+              aria-hidden={!showAnthroHistory}
+            >
+              <div className="collapsible-panel-inner">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
                 <div className="px-3.5 py-2.5 bg-slate-100/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
                     <History className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
@@ -2755,8 +3318,9 @@ export function ClinicalHistoryView({
                     </table>
                   </div>
                 )}
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           {w.allergies && (
@@ -2769,7 +3333,7 @@ export function ClinicalHistoryView({
           )}
 
           {/* KPI Resumen de Historia */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1">
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3">
               <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                 Certificados Alto Riesgo
@@ -2786,6 +3350,14 @@ export function ClinicalHistoryView({
                 {consolidated.morbidityRecords.length}
               </p>
             </div>
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-3">
+              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-400">
+                Exámenes EMO
+              </span>
+              <p className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {sortedEmoRecords.length}
+              </p>
+            </div>
             <div className="rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/50 dark:bg-rose-950/20 p-3">
               <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
                 Evoluciones G. Priorit.
@@ -2794,7 +3366,7 @@ export function ClinicalHistoryView({
                 {consolidated.priorityRecord ? consolidated.priorityRecord.evoluciones.length : 0}
               </p>
             </div>
-            <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20 p-3">
+            <div className="col-span-2 sm:col-span-1 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20 p-3">
               <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                 Esquema Vacunación
               </span>
@@ -2819,50 +3391,59 @@ export function ClinicalHistoryView({
           </button>
         </div>
 
-        {/* Pestaña 1: Vigilancia en Grupos Prioritarios */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            aria-expanded={openTabs.priority}
-            onClick={() => toggleTab('priority')}
-            className={`collapsible-tab-trigger ${
-              !openTabs.priority ? 'collapsible-tab-collapsed' : ''
-            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
-              openTabs.priority
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <HeartPulse className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Vigilancia en Grupos Prioritarios
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {consolidated.priorityRecord
-                    ? `${consolidated.priorityRecord.grupos.join(', ') || 'Registrado'} · ${consolidated.priorityRecord.evoluciones.length} evoluciones`
-                    : 'Sin registro en Grupos Prioritarios'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                {consolidated.priorityRecord
-                  ? `${consolidated.priorityRecord.evoluciones.length} evol.`
-                  : '0'}
-              </span>
-              {openTabs.priority ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
-            </div>
-          </button>
+        {(() => {
+          const priorityTabCard = (
+            <div
+              key="priority"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.priority}
+                onClick={() => toggleTab('priority')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.priority ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.priority
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <HeartPulse className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Vigilancia en Grupos Prioritarios
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {consolidated.priorityRecord
+                        ? `${consolidated.priorityRecord.grupos.join(', ') || 'Registrado'} · ${consolidated.priorityRecord.evoluciones.length} evoluciones`
+                        : 'Sin registro en Grupos Prioritarios'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                    {consolidated.priorityRecord
+                      ? `${consolidated.priorityRecord.evoluciones.length} evol.`
+                      : '0'}
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.priority ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
 
-          {openTabs.priority && (
-            <div className="p-5 space-y-3">
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.priority}
+                aria-hidden={!openTabs.priority}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-3">
               {consolidated.priorityRecord && onOpenModuleForWorker && (
                 <div className="flex justify-end">
                   <button
@@ -2955,52 +3536,62 @@ export function ClinicalHistoryView({
                   <span>Recoger pestaña</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Pestaña 2: Control de Inmunizaciones */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            aria-expanded={openTabs.immunizations}
-            onClick={() => toggleTab('immunizations')}
-            className={`collapsible-tab-trigger ${
-              !openTabs.immunizations ? 'collapsible-tab-collapsed' : ''
-            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
-              openTabs.immunizations
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                : 'hover:bg-amber-50/40 dark:hover:bg-amber-950/20'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Syringe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Control de Inmunizaciones
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {consolidated.immunizationRecord?.estadoDoc
-                    ? `Estado de esquema: ${consolidated.immunizationRecord.estadoDoc}`
-                    : 'Sin ficha registrada en Inmunizaciones'}
-                </p>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                {consolidated.immunizationRecord?.estadoDoc || 'Sin ficha'}
-              </span>
-              {openTabs.immunizations ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
             </div>
-          </button>
+          );
 
-          {openTabs.immunizations && (
-            <div className="p-5 space-y-3.5">
+          const immunizationsTabCard = (
+            <div
+              key="immunizations"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.immunizations}
+                onClick={() => toggleTab('immunizations')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.immunizations ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.immunizations
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-amber-50/40 dark:hover:bg-amber-950/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Syringe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Control de Inmunizaciones
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {consolidated.immunizationRecord?.estadoDoc
+                        ? `Estado de esquema: ${consolidated.immunizationRecord.estadoDoc}`
+                        : 'Sin ficha registrada en Inmunizaciones'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                    {consolidated.immunizationRecord?.estadoDoc || 'Sin ficha'}
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.immunizations ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.immunizations}
+                aria-hidden={!openTabs.immunizations}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-3.5">
               {consolidated.immunizationRecord && (
                 <div className="flex flex-wrap items-center justify-end gap-3">
                   <button
@@ -3182,57 +3773,67 @@ export function ClinicalHistoryView({
                   <span>Recoger pestaña</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Pestaña 3: Historial de Morbilidad MD-19 */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            aria-expanded={openTabs.morbidity}
-            onClick={() => toggleTab('morbidity')}
-            className={`collapsible-tab-trigger ${
-              !openTabs.morbidity ? 'collapsible-tab-collapsed' : ''
-            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
-              openTabs.morbidity
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                : 'hover:bg-blue-50/40 dark:hover:bg-blue-950/20'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Atenciones de Morbilidad MD-19 ({consolidated.morbidityRecords.length})
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Consultas médicas ocupacionales, diagnósticos CIE-10 y reposos
-                </p>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                {consolidated.morbidityRecords.length} reg.
-              </span>
-              {openTabs.morbidity ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
             </div>
-          </button>
+          );
 
-          {openTabs.morbidity && (
-            <div className="p-5 space-y-3">
+          const morbidityTabCard = (
+            <div
+              key="morbidity"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.morbidity}
+                onClick={() => toggleTab('morbidity')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.morbidity ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.morbidity
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-blue-50/40 dark:hover:bg-blue-950/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Atenciones de Morbilidad MD-19 ({consolidated.morbidityRecords.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Consultas médicas ocupacionales, diagnósticos CIE-10 y reposos
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                    {consolidated.morbidityRecords.length} reg.
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.morbidity ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.morbidity}
+                aria-hidden={!openTabs.morbidity}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-3">
               {consolidated.morbidityRecords.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   No registra atenciones médicas en Morbilidad MD-19.
                 </p>
               ) : (
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <table className="w-full min-w-[640px] text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <th className="py-2 px-3 font-bold">Fecha</th>
@@ -3241,6 +3842,9 @@ export function ClinicalHistoryView({
                         <th className="py-2 px-3 font-bold">Diagnóstico CIE-10</th>
                         <th className="py-2 px-3 font-bold">Reposo</th>
                         <th className="py-2 px-3 font-bold">Medicación</th>
+                        {canEdit && onSaveMorbidityRecords && (
+                          <th className="py-2 px-3 font-bold text-right">Acciones</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -3252,15 +3856,37 @@ export function ClinicalHistoryView({
                           '—';
                         const reposo = (r.enf?.[2] || 0) + (r.acc?.[2] || 0);
                         return (
-                          <tr key={r.id}>
+                          <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                             <td className="py-2 px-3 tabular-nums whitespace-nowrap">
                               {formatDateDisplay(r.fecha) || r.fecha || '—'}
                             </td>
-                            <td className="py-2 px-3">{r.mes}</td>
-                            <td className="py-2 px-3">{areaStr}</td>
+                            <td className="py-2 px-3 whitespace-nowrap">{r.mes}</td>
+                            <td className="py-2 px-3 whitespace-nowrap">{areaStr}</td>
                             <td className="py-2 px-3 font-semibold">{r.dx || '—'}</td>
-                            <td className="py-2 px-3 tabular-nums">{reposo > 0 ? `${reposo}d` : '—'}</td>
+                            <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                              {reposo > 0 ? `${reposo}d` : '—'}
+                            </td>
                             <td className="py-2 px-3">{r.med || '—'}</td>
+                            {canEdit && onSaveMorbidityRecords && (
+                              <td className="py-2 px-3 text-right space-x-1 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openMorbEditModal(r)}
+                                  className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
+                                  title="Editar atención MD-19"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteMorbRecord(r)}
+                                  className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                  title="Eliminar atención MD-19"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -3278,53 +3904,63 @@ export function ClinicalHistoryView({
                   <span>Recoger pestaña</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Pestaña 4: Carpeta Local en PC (PDF y Excel sin consumir Firebase) */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            aria-expanded={openTabs.localFiles}
-            onClick={() => toggleTab('localFiles')}
-            className={`collapsible-tab-trigger ${
-              !openTabs.localFiles ? 'collapsible-tab-collapsed' : ''
-            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
-              openTabs.localFiles
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                : 'hover:bg-teal-50/40 dark:hover:bg-teal-950/20'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <HardDrive className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Carpeta Individual de {w.workerName} (PDF / Word / Excel)
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {currentFolderState.connectionMode !== 'none'
-                    ? `Carpeta individual conectada: "${currentFolderState.connectedFolderName}" · ${matchedCountForWorker} archivo(s) (0 consumo Firebase)`
-                    : `Conecta una carpeta exclusiva para ${w.workerName} para cargar, previsualizar, editar, descargar o eliminar sin usar Firebase`}
-                </p>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-bold text-teal-600 dark:text-teal-400 tabular-nums">
-                {matchedCountForWorker} arch.
-              </span>
-              {openTabs.localFiles ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
             </div>
-          </button>
+          );
 
-          {openTabs.localFiles && (
-            <div className="p-5 space-y-4">
-              {/* Inputs ocultos de respaldo para carpeta o archivos */}
+          const localFilesTabCard = (
+            <div
+              key="localFiles"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.localFiles}
+                onClick={() => toggleTab('localFiles')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.localFiles ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.localFiles
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-teal-50/40 dark:hover:bg-teal-950/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <HardDrive className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Carpeta de {w.workerName}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {currentFolderState.connectionMode !== 'none'
+                        ? `Carpeta conectada: "${currentFolderState.connectedFolderName}" · ${matchedCountForWorker} archivo(s) (0 consumo Firebase)`
+                        : `Conecta la carpeta de ${w.workerName} para cargar, previsualizar, editar, descargar o eliminar sin usar Firebase`}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-teal-600 dark:text-teal-400 tabular-nums">
+                    {matchedCountForWorker} arch.
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.localFiles ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.localFiles}
+                aria-hidden={!openTabs.localFiles}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-4">
+              {/* Inputs ocultos de respaldo para carpeta individual, carpeta maestra o archivos */}
               <input
                 ref={(el) => {
                   fallbackDirInputRef.current = el;
@@ -3339,6 +3975,19 @@ export function ClinicalHistoryView({
                 className="hidden"
               />
               <input
+                ref={(el) => {
+                  fallbackMasterDirInputRef.current = el;
+                  if (el) {
+                    el.setAttribute('webkitdirectory', '');
+                    el.setAttribute('directory', '');
+                  }
+                }}
+                type="file"
+                multiple
+                onChange={handleFallbackMasterSelected}
+                className="hidden"
+              />
+              <input
                 ref={uploadInputRef}
                 type="file"
                 accept=".pdf,.doc,.docx,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp"
@@ -3347,23 +3996,100 @@ export function ClinicalHistoryView({
                 className="hidden"
               />
 
+              {/* Conexión global de Carpeta Maestra (Áreas / Trabajadores · 0% Firebase) */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/70">
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
+                    <FolderTree className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="truncate">
+                      {masterHandle || masterFallbackTree
+                        ? `Carpeta Maestra activa: ${masterFolderName}`
+                        : masterHintHandle
+                          ? `Carpeta Maestra guardada: ${masterHintHandle.name}`
+                          : 'Carpeta Maestra por Áreas (conexión única para todos · 0% Firebase)'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                    Compatible con estructura Carpeta Maestra / Área / Trabajador. Detecta automáticamente la carpeta de cada trabajador sin subir archivos a la nube.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!masterHandle && !masterFallbackTree && masterHintHandle && (
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadSavedMasterHandle(masterHintHandle)}
+                      disabled={scanningFolder}
+                      className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Reabrir "{masterHintHandle.name}"</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectMasterFolder()}
+                    disabled={scanningFolder}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <FolderTree className="w-3.5 h-3.5" />
+                    <span>
+                      {masterHandle || masterFallbackTree
+                        ? 'Cambiar Carpeta Maestra'
+                        : 'Conectar Carpeta Maestra'}
+                    </span>
+                  </button>
+
+                  {(masterHandle || masterFallbackTree || masterHintHandle) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectMasterFolder()}
+                      className="px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold cursor-pointer transition"
+                    >
+                      Quitar Maestra
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {/* Controles de conexión local individual */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
                 <div className="space-y-0.5 min-w-0">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
                     <FolderOpen className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                     <span className="truncate">
                       {currentFolderState.connectionMode !== 'none'
                         ? `Carpeta de ${w.workerName}: ${currentFolderState.connectedFolderName}`
-                        : `Sin carpeta individual conectada para ${w.workerName}`}
+                        : `Sin carpeta conectada para ${w.workerName}`}
                     </span>
+                    {currentFolderState.detectedArea && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                        <Building2 className="w-3 h-3" />
+                        <span>Área: {currentFolderState.detectedArea}</span>
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Cada historia clínica conserva su propia carpeta independiente en tu PC · no usa Firebase.
+                    {currentFolderState.sourceMode === 'master'
+                      ? 'Vinculada automáticamente desde la Carpeta Maestra (puedes conectar una carpeta individual si lo prefieres).'
+                      : 'Cada historia clínica conserva su propia carpeta independiente en tu PC · no usa Firebase.'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {(masterHandle || masterFallbackTree) &&
+                    individualOverrideByWorker[w.workerId] && (
+                      <button
+                        type="button"
+                        onClick={handleUseMasterForWorker}
+                        className="px-2.5 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <FolderTree className="w-3.5 h-3.5" />
+                        <span>Buscar en Maestra</span>
+                      </button>
+                    )}
+
                   {currentFolderState.connectionMode === 'none' &&
                     currentFolderState.savedHandleHint && (
                       <button
@@ -3410,8 +4136,8 @@ export function ClinicalHistoryView({
                       {scanningFolder
                         ? 'Escaneando...'
                         : currentFolderState.connectionMode !== 'none'
-                          ? 'Cambiar Carpeta'
-                          : 'Conectar Carpeta Individual'}
+                          ? 'Carpeta Individual'
+                          : 'Conectar Carpeta'}
                     </span>
                   </button>
 
@@ -4079,52 +4805,59 @@ export function ClinicalHistoryView({
                             </span>
                           </button>
 
-                          {showExplorerFoldersSection &&
-                            (explorerViewMode === 'grid' ? (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                                {explorerView.subFolders.map((sub) => (
-                                  <button
-                                    key={sub.fullPath}
-                                    type="button"
-                                    onClick={() => handleNavigateFolder(sub.fullPath)}
-                                    className="group p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 hover:bg-amber-100/70 dark:hover:bg-amber-950/40 text-left flex items-center gap-3 cursor-pointer transition"
-                                  >
-                                    <Folder className="w-8 h-8 text-amber-500 fill-amber-400/30 shrink-0" />
-                                    <div className="min-w-0 flex-1">
-                                      <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate group-hover:text-amber-800 dark:group-hover:text-amber-300">
-                                        {sub.name}
+                          <div
+                            className="collapsible-panel-shell"
+                            data-open={showExplorerFoldersSection}
+                            aria-hidden={!showExplorerFoldersSection}
+                          >
+                            <div className="collapsible-panel-inner">
+                              {explorerViewMode === 'grid' ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                                  {explorerView.subFolders.map((sub) => (
+                                    <button
+                                      key={sub.fullPath}
+                                      type="button"
+                                      onClick={() => handleNavigateFolder(sub.fullPath)}
+                                      className="group p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 hover:bg-amber-100/70 dark:hover:bg-amber-950/40 text-left flex items-center gap-3 cursor-pointer transition"
+                                    >
+                                      <Folder className="w-8 h-8 text-amber-500 fill-amber-400/30 shrink-0" />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate group-hover:text-amber-800 dark:group-hover:text-amber-300">
+                                          {sub.name}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                          {sub.itemCount} archivo(s) · Abrir carpeta
+                                        </div>
                                       </div>
-                                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                        {sub.itemCount} archivo(s) · Abrir carpeta
+                                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-amber-200/80 dark:border-amber-900/50 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
+                                  {explorerView.subFolders.map((sub) => (
+                                    <button
+                                      key={sub.fullPath}
+                                      type="button"
+                                      onClick={() => handleNavigateFolder(sub.fullPath)}
+                                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 dark:hover:bg-amber-950/25 cursor-pointer transition text-left"
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <Folder className="w-4 h-4 text-amber-500 fill-amber-400/30 shrink-0" />
+                                        <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                                          {sub.name}
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                          Carpeta · {sub.itemCount} arch.
+                                        </span>
                                       </div>
-                                    </div>
-                                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-amber-200/80 dark:border-amber-900/50 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
-                                {explorerView.subFolders.map((sub) => (
-                                  <button
-                                    key={sub.fullPath}
-                                    type="button"
-                                    onClick={() => handleNavigateFolder(sub.fullPath)}
-                                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 dark:hover:bg-amber-950/25 cursor-pointer transition text-left"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <Folder className="w-4 h-4 text-amber-500 fill-amber-400/30 shrink-0" />
-                                      <span className="font-extrabold text-slate-900 dark:text-white truncate">
-                                        {sub.name}
-                                      </span>
-                                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        Carpeta · {sub.itemCount} arch.
-                                      </span>
-                                    </div>
-                                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                                  </button>
-                                ))}
-                              </div>
-                            ))}
+                                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       )}
 
@@ -4155,8 +4888,13 @@ export function ClinicalHistoryView({
                             </span>
                           </button>
 
-                          {showExplorerDocsSection &&
-                            (explorerViewMode === 'grid' ? (
+                          <div
+                            className="collapsible-panel-shell"
+                            data-open={showExplorerDocsSection}
+                            aria-hidden={!showExplorerDocsSection}
+                          >
+                            <div className="collapsible-panel-inner">
+                              {explorerViewMode === 'grid' ? (
                               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                                 {explorerView.files.map((docItem) => {
                                   const isActivePreview = previewDoc?.id === docItem.id;
@@ -4405,7 +5143,9 @@ export function ClinicalHistoryView({
                                   );
                                 })}
                               </div>
-                            ))}
+                            )}
+                            </div>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -5019,57 +5759,266 @@ export function ClinicalHistoryView({
                   </div>
                 </div>
               )}
-            </div>
-          )}
-        </div>
-
-        {/* Pestaña 5 (Al Final): Certificados Médicos de Alto Riesgo */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            aria-expanded={openTabs.certificates}
-            onClick={() => toggleTab('certificates')}
-            className={`collapsible-tab-trigger ${
-              !openTabs.certificates ? 'collapsible-tab-collapsed' : ''
-            } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
-              openTabs.certificates
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                  Certificados Médicos de Alto Riesgo ({consolidated.certificates.length})
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Historial de certificados emitidos, riesgos autorizados y vigencias
-                </p>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                {consolidated.certificates.length} cert.
-              </span>
-              {openTabs.certificates ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
-            </div>
-          </button>
+          );
 
-          {openTabs.certificates && (
-            <div className="p-5 space-y-3">
+          const emoTabCard = (
+            <div
+              key="emo"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.emo}
+                onClick={() => toggleTab('emo')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.emo ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.emo
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Stethoscope className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Exámenes Médicos Ocupacionales — EMO ({sortedEmoRecords.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Preocupacionales, periódicos, de retiro y reintegro con control de próxima fecha
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                    {sortedEmoRecords.length} EMO
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.emo ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.emo}
+                aria-hidden={!openTabs.emo}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-3">
+                    {sortedEmoRecords.length === 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          No registra Exámenes Médicos Ocupacionales (EMO) guardados en su ficha.
+                        </p>
+                        {canEdit && onUpdateWorker && (
+                          <button
+                            type="button"
+                            onClick={() => openEmoModal()}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition"
+                          >
+                            + Registrar EMO
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                        <table className="w-full min-w-[680px] text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                              <th className="py-2 px-3 font-bold">Tipo EMO</th>
+                              <th className="py-2 px-3 font-bold">Fecha</th>
+                              <th className="py-2 px-3 font-bold">Próx. EMO</th>
+                              <th className="py-2 px-3 font-bold">Entidad / Médico</th>
+                              <th className="py-2 px-3 font-bold">Aptitud</th>
+                              <th className="py-2 px-3 font-bold">Hallazgos / Restricciones</th>
+                              {canEdit && onUpdateWorker && (
+                                <th className="py-2 px-3 font-bold text-right">Acciones</th>
+                              )}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {sortedEmoRecords.map((emo) => {
+                              const nextIso = normalizeBirthDateToISO(emo.nextExamDate);
+                              let nextBadgeClass = 'text-slate-600 dark:text-slate-300';
+                              if (nextIso) {
+                                const diffDays = Math.round(
+                                  (new Date(`${nextIso}T00:00:00`).getTime() -
+                                    new Date().setHours(0, 0, 0, 0)) /
+                                    86400000
+                                );
+                                if (diffDays < 0) {
+                                  nextBadgeClass =
+                                    'text-rose-600 dark:text-rose-400 font-extrabold';
+                                } else if (diffDays <= 30) {
+                                  nextBadgeClass =
+                                    'text-amber-600 dark:text-amber-400 font-extrabold';
+                                } else {
+                                  nextBadgeClass =
+                                    'text-emerald-700 dark:text-emerald-400 font-semibold';
+                                }
+                              }
+                              const notesParts = [
+                                emo.findings ? `Hallazgos: ${emo.findings}` : '',
+                                emo.restrictions ? `Restr.: ${emo.restrictions}` : '',
+                              ].filter(Boolean);
+
+                              return (
+                                <tr
+                                  key={emo.id}
+                                  className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition"
+                                >
+                                  <td className="py-2 px-3 font-bold whitespace-nowrap">
+                                    {emo.examType}
+                                  </td>
+                                  <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                                    {formatDateDisplay(emo.examDate) || emo.examDate}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 tabular-nums whitespace-nowrap ${nextBadgeClass}`}
+                                  >
+                                    {emo.nextExamDate
+                                      ? formatDateDisplay(emo.nextExamDate) || emo.nextExamDate
+                                      : '—'}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {[emo.entity, emo.physician].filter(Boolean).join(' · ') ||
+                                      '—'}
+                                  </td>
+                                  <td className="py-2 px-3 font-bold whitespace-nowrap">
+                                    {emo.aptitude}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {notesParts.length > 0 ? notesParts.join(' | ') : '—'}
+                                  </td>
+                                  {canEdit && onUpdateWorker && (
+                                    <td className="py-2 px-3 text-right space-x-1 whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEmoModal(emo)}
+                                        className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
+                                        title="Editar EMO"
+                                      >
+                                        <Edit2 className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteEmo(emo)}
+                                        className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                        title="Eliminar EMO"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      {canEdit && onUpdateWorker && sortedEmoRecords.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => openEmoModal()}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer transition"
+                        >
+                          + Registrar EMO
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleTab('emo')}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        <span>Recoger pestaña</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+
+          const certificatesTabCard = (
+            <div
+              key="certificates"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-collapsible-tab="true"
+                aria-expanded={openTabs.certificates}
+                onClick={() => toggleTab('certificates')}
+                className={`collapsible-tab-trigger ${
+                  !openTabs.certificates ? 'collapsible-tab-collapsed' : ''
+                } w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer border-b border-transparent ${
+                  openTabs.certificates
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      Certificados Médicos de Alto Riesgo ({consolidated.certificates.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Historial de certificados emitidos, riesgos autorizados y vigencias
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    {consolidated.certificates.length} cert.
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      openTabs.certificates ? 'rotate-90' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              <div
+                className="collapsible-panel-shell"
+                data-open={openTabs.certificates}
+                aria-hidden={!openTabs.certificates}
+              >
+                <div className="collapsible-panel-inner">
+                  <div className="p-5 space-y-3">
               {consolidated.certificates.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No registra certificados de alto riesgo emitidos.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No registra certificados de alto riesgo emitidos.
+                  </p>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onEvaluateWorker(w)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition"
+                    >
+                      + Emitir Certificado
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <table className="w-full min-w-[660px] text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <th className="py-2 px-3 font-bold">N° Reg.</th>
@@ -5078,16 +6027,26 @@ export function ClinicalHistoryView({
                         <th className="py-2 px-3 font-bold">Riesgos</th>
                         <th className="py-2 px-3 font-bold">Actividad</th>
                         <th className="py-2 px-3 font-bold">Aptitud</th>
+                        {(onOpenCertificatePreview ||
+                          onDownloadCertificatePdf ||
+                          (canEdit && (onEditCertificate || onDeleteCertificate))) && (
+                          <th className="py-2 px-3 font-bold text-right">Acciones</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {consolidated.certificates.map((c) => (
-                        <tr key={c.id}>
-                          <td className="py-2 px-3 font-mono font-bold">{c.regNumber}</td>
-                          <td className="py-2 px-3 tabular-nums">
+                        <tr
+                          key={c.id}
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition"
+                        >
+                          <td className="py-2 px-3 font-mono font-bold whitespace-nowrap">
+                            {c.regNumber}
+                          </td>
+                          <td className="py-2 px-3 tabular-nums whitespace-nowrap">
                             {formatDateDisplay(c.issueDate) || c.issueDate}
                           </td>
-                          <td className="py-2 px-3 tabular-nums">
+                          <td className="py-2 px-3 tabular-nums whitespace-nowrap">
                             {formatDateDisplay(c.expiryDate) || c.expiryDate}
                           </td>
                           <td className="py-2 px-3 uppercase">{(c.risks || []).join(', ')}</td>
@@ -5095,13 +6054,70 @@ export function ClinicalHistoryView({
                             {c.activityToPerform || c.projectArea || '—'}
                           </td>
                           <td className="py-2 px-3 font-bold">{c.aptitude}</td>
+                          {(onOpenCertificatePreview ||
+                            onDownloadCertificatePdf ||
+                            (canEdit && (onEditCertificate || onDeleteCertificate))) && (
+                            <td className="py-2 px-3 text-right space-x-1 whitespace-nowrap">
+                              {onOpenCertificatePreview && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenCertificatePreview(c)}
+                                  className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                  title="Vista previa"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                              )}
+                              {onDownloadCertificatePdf && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDownloadCertificatePdf(c)}
+                                  className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                                  title="Descargar PDF A4"
+                                >
+                                  <FileDown className="w-4 h-4" />
+                                </button>
+                              )}
+                              {canEdit && onEditCertificate && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditCertificate(c)}
+                                  className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
+                                  title="Editar certificado"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                              )}
+                              {canEdit && onDeleteCertificate && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteCertificate(c.id)}
+                                  className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                  title="Eliminar certificado"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                {canEdit && consolidated.certificates.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onEvaluateWorker(w)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer transition"
+                  >
+                    + Nuevo Certificado
+                  </button>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="button"
                   onClick={() => toggleTab('certificates')}
@@ -5111,10 +6127,335 @@ export function ClinicalHistoryView({
                   <span>Recoger pestaña</span>
                 </button>
               </div>
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
+          );
+
+          const hasPriorityGroup = Boolean(consolidated.priorityRecord);
+
+          return (
+            <>
+              {localFilesTabCard}
+              {hasPriorityGroup ? priorityTabCard : null}
+              {immunizationsTabCard}
+              {morbidityTabCard}
+              {emoTabCard}
+              {!hasPriorityGroup ? priorityTabCard : null}
+              {certificatesTabCard}
+            </>
+          );
+        })()}
       </section>
+
+      {/* Modal EMO (Exámenes Médicos Ocupacionales) */}
+      {emoModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setEmoModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Stethoscope className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>
+                  {emoEditId
+                    ? 'Editar Examen Médico Ocupacional'
+                    : 'Registrar Examen Médico Ocupacional (EMO)'}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEmoModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Tipo de Examen *
+                  </label>
+                  <select
+                    value={emoType}
+                    onChange={(e) => setEmoType(e.target.value as OccupationalExamType)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    <option value="Preocupacional">Preocupacional (Ingreso)</option>
+                    <option value="Periódico">Periódico</option>
+                    <option value="Retiro">Retiro</option>
+                    <option value="Reintegro">Reintegro</option>
+                    <option value="Especial">Especial</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Aptitud Ocupacional *
+                  </label>
+                  <select
+                    value={emoAptitude}
+                    onChange={(e) =>
+                      setEmoAptitude(e.target.value as OccupationalExamAptitude)
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    <option value="Apto">Apto</option>
+                    <option value="Apto en observación">Apto en observación</option>
+                    <option value="Apto con limitaciones">Apto con limitaciones</option>
+                    <option value="No apto">No apto</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Fecha del Examen *
+                  </label>
+                  <input
+                    type="date"
+                    value={emoDate}
+                    onChange={(e) => setEmoDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Próximo EMO (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={emoNextDate}
+                    onChange={(e) => setEmoNextDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Entidad / Centro Médico
+                  </label>
+                  <input
+                    type="text"
+                    value={emoEntity}
+                    onChange={(e) => setEmoEntity(e.target.value)}
+                    placeholder="Ej. Dispensario Médico PECSAMBIENTE"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Médico Ocupacional
+                  </label>
+                  <input
+                    type="text"
+                    value={emoPhysician}
+                    onChange={(e) => setEmoPhysician(e.target.value)}
+                    placeholder="Ej. Dra. Evelyn Villafuerte"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Hallazgos Clínicos
+                </label>
+                <textarea
+                  rows={2}
+                  value={emoFindings}
+                  onChange={(e) => setEmoFindings(e.target.value)}
+                  placeholder="Resumen de laboratorio, audiometría, espirometría u otros resultados..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Restricciones / Recomendaciones
+                </label>
+                <textarea
+                  rows={2}
+                  value={emoRestrictions}
+                  onChange={(e) => setEmoRestrictions(e.target.value)}
+                  placeholder="Ej. Control visual anual, evitar cargas > 20 kg..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEmoModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={savingEmo}
+                  onClick={() => void handleSaveEmo()}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {savingEmo ? 'Guardando...' : 'Guardar EMO'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Edición rápida de Atención MD-19 desde Historia Clínica */}
+      {morbEditRec && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setMorbEditRec(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Editar Atención de Morbilidad MD-19</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMorbEditRec(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Fecha *
+                  </label>
+                  <input
+                    type="date"
+                    value={morbFecha}
+                    onChange={(e) => setMorbFecha(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Área Operativa
+                  </label>
+                  <select
+                    value={morbAreaIdx}
+                    onChange={(e) => setMorbAreaIdx(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    {(operationalAreas.length > 0 ? operationalAreas : MD19_AREAS).map(
+                      (area, idx) => (
+                        <option key={`${area}-${idx}`} value={idx}>
+                          {area}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Tipo de Atención
+                  </label>
+                  <select
+                    value={morbTipo}
+                    onChange={(e) =>
+                      setMorbTipo(
+                        e.target.value as
+                          | 'consulta'
+                          | 'enfComun'
+                          | 'enfOcup'
+                          | 'accidente'
+                          | 'incidente'
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    <option value="enfComun">Enfermedad Común</option>
+                    <option value="enfOcup">Enfermedad Ocupacional</option>
+                    <option value="accidente">Accidente de Trabajo</option>
+                    <option value="incidente">Incidente</option>
+                    <option value="consulta">Consulta General</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Días de Reposo
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={morbReposo}
+                    onChange={(e) => setMorbReposo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Diagnóstico CIE-10
+                </label>
+                <input
+                  type="text"
+                  value={morbDx}
+                  onChange={(e) => setMorbDx(e.target.value)}
+                  placeholder="Ej. J00 - Rinofaringitis aguda"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Medicación / Tratamiento
+                </label>
+                <textarea
+                  rows={2}
+                  value={morbMed}
+                  onChange={(e) => setMorbMed(e.target.value)}
+                  placeholder="Tratamiento prescrito..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMorbEditRec(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMorb}
+                  onClick={() => void handleSaveMorbEdit()}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {savingMorb ? 'Guardando...' : 'Guardar Atención'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

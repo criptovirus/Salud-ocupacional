@@ -1,4 +1,6 @@
 import type {
+  BotiquinInspection,
+  InventoryItem,
   PendActivity,
   PendQuickNote,
   PriorityWorkerRecord,
@@ -6,9 +8,16 @@ import type {
   WorkerProfile,
 } from '../types/sso';
 
+export type ClinicalReminderSource =
+  | 'cita-medica'
+  | 'vacuna'
+  | 'emo'
+  | 'botiquin'
+  | 'inventario';
+
 export interface ClinicalReminderItem {
   id: string;
-  source: 'cita-medica' | 'vacuna';
+  source: ClinicalReminderSource;
   urgency: 'overdue' | 'today' | 'upcoming' | 'scheduled';
   dueDate: string; // YYYY-MM-DD
   diffDays: number;
@@ -213,21 +222,28 @@ export function buildClinicalReminders(
   priorityWorkers: PriorityWorkerRecord[],
   immunizationWorkers: VaccineWorkerRecord[],
   vaccineWindowDays = 30,
-  sharedWorkers: WorkerProfile[] = []
+  sharedWorkers: WorkerProfile[] = [],
+  botiquinInspections: BotiquinInspection[] = [],
+  inventoryItems: InventoryItem[] = []
 ): {
   reminders: ClinicalReminderItem[];
   overdueCount: number;
   upcomingCount: number;
   appointmentsCount: number;
   vaccinesCount: number;
+  emoCount: number;
+  botiquinesCount: number;
+  inventoryCount: number;
   unstartedVaccinesCount: number;
 } {
   const today = getTodayLocal();
+  const todayIso = formatDateISO(today);
   const vacWindowEnd = new Date(
     today.getFullYear(),
     today.getMonth(),
     today.getDate() + vaccineWindowDays
   );
+  const supplyWindowDays = Math.max(45, vaccineWindowDays);
 
   const retiredLookup = buildRetiredPersonnelLookup(
     sharedWorkers,
@@ -242,7 +258,6 @@ export function buildClinicalReminders(
     if (!w || w.estado === 'Retirado') return;
     if (retiredLookup.isPersonRetired(w.nombre, w.cedula)) return;
 
-    // Tomar proximaCita explícita del trabajador o de la última evolución si existe
     let appointmentDateStr = (w.proximaCita || '').trim();
     if (!appointmentDateStr && Array.isArray(w.evoluciones) && w.evoluciones.length > 0) {
       const sortedEvs = [...w.evoluciones].sort((a, b) =>
@@ -371,6 +386,209 @@ export function buildClinicalReminders(
     });
   });
 
+  // 3. Exámenes Médicos Ocupacionales (EMO) próximos o vencidos (solo personal activo)
+  sharedWorkers.forEach((w) => {
+    if (!w || w.estado === 'Retirado') return;
+    if (retiredLookup.isPersonRetired(w.workerName, w.workerId)) return;
+    const emos = Array.isArray(w.emoRecords) ? w.emoRecords : [];
+    if (emos.length === 0) return;
+
+    const sortedEmos = [...emos].sort((a, b) =>
+      (b.examDate || '').localeCompare(a.examDate || '')
+    );
+    const latestWithNext = sortedEmos.find((e) => (e.nextExamDate || '').trim() !== '');
+    if (!latestWithNext?.nextExamDate) return;
+
+    const target = parseSmartDate(latestWithNext.nextExamDate);
+    if (!target) return;
+
+    const iso = formatDateISO(target);
+    const diffDays = Math.round(
+      (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    if (diffDays > vaccineWindowDays) return;
+
+    const urgency: ClinicalReminderItem['urgency'] =
+      diffDays < 0
+        ? 'overdue'
+        : diffDays === 0
+          ? 'today'
+          : diffDays <= 10
+            ? 'upcoming'
+            : 'scheduled';
+
+    reminders.push({
+      id: `emo_${w.workerId}_${latestWithNext.id}_${iso}`,
+      source: 'emo',
+      urgency,
+      dueDate: iso,
+      diffDays,
+      workerId: w.workerId,
+      workerName: w.workerName,
+      cedula: w.workerId,
+      cargo: w.workerRole || '',
+      area: w.workArea || w.company || '',
+      title: `EMO ${latestWithNext.examType}: ${w.workerName}`,
+      subtitle: `Último: ${latestWithNext.examDate || '—'} · Aptitud: ${latestWithNext.aptitude}`,
+      timeLabel: formatRelativeLabel(diffDays, iso),
+    });
+  });
+
+  // 4. Botiquines con novedades, faltantes o insumos caducados/por caducar (última inspección por placa/botiquín)
+  const latestBotiquinMap = new Map<string, BotiquinInspection>();
+  botiquinInspections.forEach((ins) => {
+    if (!ins) return;
+    const kitKey = `${(ins.registroPlaca || '').trim().toUpperCase()}||${(ins.ubicacion || '').trim().toUpperCase()}`;
+    if (kitKey === '||') return;
+    const prev = latestBotiquinMap.get(kitKey);
+    const insStamp = `${ins.fecha || ''}|${ins.updatedAt || ''}`;
+    const prevStamp = prev ? `${prev.fecha || ''}|${prev.updatedAt || ''}` : '';
+    if (!prev || insStamp >= prevStamp) {
+      latestBotiquinMap.set(kitKey, ins);
+    }
+  });
+
+  latestBotiquinMap.forEach((ins, kitKey) => {
+    const label = [ins.registroPlaca, ins.ubicacion].filter(Boolean).join(' · ') || 'Botiquín';
+    let expiredCount = 0;
+    let soonCount = 0;
+    let noOkCount = 0;
+    let earliestDiff = Number.POSITIVE_INFINITY;
+    let earliestIso = ins.fecha || todayIso;
+
+    (ins.items || []).forEach((it) => {
+      if (it.status === 'NO OK' || (it.minQty > 0 && it.actualQty < it.minQty)) {
+        noOkCount += 1;
+      }
+      if (it.expiryDate) {
+        const expDate = parseSmartDate(it.expiryDate);
+        if (expDate) {
+          const diffDays = Math.round(
+            (expDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+          );
+          if (diffDays < 0) expiredCount += 1;
+          else if (diffDays <= supplyWindowDays) soonCount += 1;
+          if (diffDays < earliestDiff) {
+            earliestDiff = diffDays;
+            earliestIso = formatDateISO(expDate);
+          }
+        }
+      }
+    });
+
+    const needsMaintenance = ins.mantenimiento === 'SÍ';
+    if (!needsMaintenance && expiredCount === 0 && soonCount === 0 && noOkCount === 0) {
+      return;
+    }
+
+    const effectiveDiff = Number.isFinite(earliestDiff)
+      ? earliestDiff
+      : expiredCount > 0 || noOkCount > 0 || needsMaintenance
+        ? -1
+        : 15;
+
+    const urgency: ClinicalReminderItem['urgency'] =
+      expiredCount > 0 || noOkCount > 0 || needsMaintenance || effectiveDiff < 0
+        ? 'overdue'
+        : effectiveDiff === 0
+          ? 'today'
+          : effectiveDiff <= 15
+            ? 'upcoming'
+            : 'scheduled';
+
+    const detailParts: string[] = [];
+    if (expiredCount > 0) detailParts.push(`${expiredCount} caducado(s)`);
+    if (soonCount > 0) detailParts.push(`${soonCount} por caducar`);
+    if (noOkCount > 0) detailParts.push(`${noOkCount} NO OK / faltante`);
+    if (needsMaintenance) detailParts.push('Mantenimiento requerido');
+
+    reminders.push({
+      id: `bot_${kitKey}_${earliestIso}`,
+      source: 'botiquin',
+      urgency,
+      dueDate: earliestIso,
+      diffDays: effectiveDiff,
+      workerId: ins.id,
+      workerName: label,
+      cedula: ins.registroPlaca || '',
+      cargo: ins.clasificacion || 'Botiquín',
+      area: ins.ubicacion || '',
+      title: `Botiquín: ${label}`,
+      subtitle: detailParts.join(' · ') || 'Requiere reposición',
+      timeLabel: Number.isFinite(earliestDiff)
+        ? formatRelativeLabel(earliestDiff, earliestIso)
+        : `Inspección ${ins.fecha || todayIso}`,
+    });
+  });
+
+  // 5. Inventario Médico: stock agotado/bajo o insumos caducados/por caducar
+  inventoryItems.forEach((item) => {
+    if (!item || !item.name) return;
+    const stock = Number(item.stock || 0);
+    const minStock = Number(item.minStock || 0);
+    const isOut = stock <= 0;
+    const isLow = stock > 0 && stock <= minStock;
+
+    let expDiff: number | null = null;
+    let expIso = '';
+    if (item.expiryDate) {
+      const expDate = parseSmartDate(item.expiryDate);
+      if (expDate) {
+        expDiff = Math.round(
+          (expDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+        );
+        expIso = formatDateISO(expDate);
+      }
+    }
+    const isExpired = expDiff !== null && expDiff < 0;
+    const isExpiringSoon = expDiff !== null && expDiff >= 0 && expDiff <= supplyWindowDays;
+
+    if (!isOut && !isLow && !isExpired && !isExpiringSoon) return;
+
+    const effectiveDiff =
+      expDiff !== null && (isExpired || isExpiringSoon)
+        ? expDiff
+        : isOut
+          ? -1
+          : 7;
+
+    const urgency: ClinicalReminderItem['urgency'] =
+      isExpired || isOut
+        ? 'overdue'
+        : effectiveDiff === 0
+          ? 'today'
+          : isLow || (expDiff !== null && expDiff <= 15)
+            ? 'upcoming'
+            : 'scheduled';
+
+    const notes: string[] = [];
+    if (isOut) notes.push(`Sin stock (0 ${item.unit})`);
+    else if (isLow) notes.push(`Stock bajo: ${stock}/${minStock} ${item.unit}`);
+    if (isExpired) notes.push(`Caducado (${expIso})`);
+    else if (isExpiringSoon) notes.push(`Caduca ${expIso}`);
+
+    reminders.push({
+      id: `inv_${item.id}`,
+      source: 'inventario',
+      urgency,
+      dueDate: expIso || todayIso,
+      diffDays: effectiveDiff,
+      workerId: item.id,
+      workerName: item.name,
+      cedula: item.code || '',
+      cargo: item.category || 'Inventario',
+      area: item.location || '',
+      title: `Inventario: ${item.name}`,
+      subtitle: notes.join(' · '),
+      timeLabel:
+        expIso && (isExpired || isExpiringSoon)
+          ? formatRelativeLabel(effectiveDiff, expIso)
+          : isOut
+            ? 'Reposición urgente'
+            : `Stock mínimo (${minStock})`,
+    });
+  });
+
   reminders.sort((a, b) => a.diffDays - b.diffDays || a.workerName.localeCompare(b.workerName));
 
   const overdueCount = reminders.filter((r) => r.urgency === 'overdue').length;
@@ -379,6 +597,9 @@ export function buildClinicalReminders(
   ).length;
   const appointmentsCount = reminders.filter((r) => r.source === 'cita-medica').length;
   const vaccinesCount = reminders.filter((r) => r.source === 'vacuna').length;
+  const emoCount = reminders.filter((r) => r.source === 'emo').length;
+  const botiquinesCount = reminders.filter((r) => r.source === 'botiquin').length;
+  const inventoryCount = reminders.filter((r) => r.source === 'inventario').length;
 
   return {
     reminders,
@@ -386,6 +607,9 @@ export function buildClinicalReminders(
     upcomingCount,
     appointmentsCount,
     vaccinesCount,
+    emoCount,
+    botiquinesCount,
+    inventoryCount,
     unstartedVaccinesCount,
   };
 }

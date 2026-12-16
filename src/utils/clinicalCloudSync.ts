@@ -1201,12 +1201,12 @@ export function buildDefaultPendSections(): PendSection[] {
       name: 'Operaciones y Seguridad SSO',
       color: 'blue',
       icon: 'shield-check',
-      collapsed: false,
+      collapsed: true,
       subsections: [
         {
           id: 'sub_sso_insp',
           name: 'Inspecciones y Cumplimiento Normativo',
-          collapsed: false,
+          collapsed: true,
           activities: [
             {
               id: 'act_sso_1',
@@ -1229,7 +1229,7 @@ export function buildDefaultPendSections(): PendSection[] {
         {
           id: 'sub_sso_cap',
           name: 'Capacitación y Brigadas',
-          collapsed: false,
+          collapsed: true,
           activities: [
             {
               id: 'act_sso_3',
@@ -1248,12 +1248,12 @@ export function buildDefaultPendSections(): PendSection[] {
       name: 'Vigilancia de la Salud Ocupacional',
       color: 'emerald',
       icon: 'heart-pulse',
-      collapsed: false,
+      collapsed: true,
       subsections: [
         {
           id: 'sub_salud_seg',
           name: 'Seguimiento Médico e Inmunizaciones',
-          collapsed: false,
+          collapsed: true,
           activities: [
             {
               id: 'act_salud_1',
@@ -1272,7 +1272,7 @@ export function buildDefaultPendSections(): PendSection[] {
       name: 'Botiquines',
       color: 'cyan',
       icon: 'briefcase-medical',
-      collapsed: false,
+      collapsed: true,
       subsections: [],
     },
   ];

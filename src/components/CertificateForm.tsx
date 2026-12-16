@@ -13,9 +13,9 @@ import {
   ArrowUpDown,
   Award,
   BarChart3,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   CloudUpload,
+  Edit2,
   Eye,
   FileDown,
   Search,
@@ -188,6 +188,9 @@ interface CertificateFormProps {
   onOpenPreview: (cert: CertificateRecord) => void;
   onDownloadPdf: (cert: CertificateRecord) => void;
   onViewAllRecords: () => void;
+  canEdit?: boolean;
+  onEditCertificate?: (cert: CertificateRecord) => void;
+  onDeleteCertificate?: (id: string) => void;
   onCancel: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -219,9 +222,13 @@ export function CertificateForm({
   onOpenPreview,
   onDownloadPdf,
   onViewAllRecords,
+  canEdit,
+  onEditCertificate,
+  onDeleteCertificate,
   onCancel,
   onNotify,
 }: CertificateFormProps) {
+  const effectiveCanEdit = canEdit ?? currentUser.role !== 'supervisor';
   const todayStr = new Date().toISOString().split('T')[0];
 
   const [showAnalyticsTab, setShowAnalyticsTab] = useState(false);
@@ -705,7 +712,14 @@ export function CertificateForm({
       });
     }
 
+    const resizeTimer = window.setTimeout(() => {
+      risksChartRef.current?.resize();
+      aptChartRef.current?.resize();
+      workerStatsChartRef.current?.resize();
+    }, 580);
+
     return () => {
+      window.clearTimeout(resizeTimer);
       if (risksChartRef.current) {
         risksChartRef.current.destroy();
         risksChartRef.current = null;
@@ -1208,6 +1222,26 @@ export function CertificateForm({
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6">
+        {initialCert && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                Editando certificado {initialCert.regNumber} — {initialCert.workerName}
+              </p>
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                Modifica los campos necesarios y guarda para actualizar el certificado.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer transition"
+            >
+              Cancelar edición
+            </button>
+          </div>
+        )}
+
         {/* Paso 1: Selección de Riesgos (Fija) */}
         <div className="bg-navy-900 text-white rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -1286,15 +1320,20 @@ export function CertificateForm({
               <span className="hidden sm:inline text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                 {regNumber}
               </span>
-              {openSections.trabajador ? (
-                <ChevronUp className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              )}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-500 collapsible-chevron ${
+                  openSections.trabajador ? 'rotate-90' : ''
+                }`}
+              />
             </div>
           </button>
 
-          {openSections.trabajador && (
+          <div
+            className="collapsible-panel-shell"
+            data-open={openSections.trabajador}
+            aria-hidden={!openSections.trabajador}
+          >
+            <div className="collapsible-panel-inner">
             <div className="px-4 sm:px-5 pb-5 pt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
@@ -1525,7 +1564,8 @@ export function CertificateForm({
           </div>
               </div>
             </div>
-          )}
+            </div>
+          </div>
         </div>
 
         {/* Paso 3: Signos Vitales (Desplegable) */}
@@ -1548,15 +1588,20 @@ export function CertificateForm({
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {openSections.signos ? (
-                <ChevronUp className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              )}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-500 collapsible-chevron ${
+                  openSections.signos ? 'rotate-90' : ''
+                }`}
+              />
             </div>
           </button>
 
-          {openSections.signos && (
+          <div
+            className="collapsible-panel-shell"
+            data-open={openSections.signos}
+            aria-hidden={!openSections.signos}
+          >
+            <div className="collapsible-panel-inner">
             <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Glucemia y Peso son opcionales (solo aparecen en el PDF si ingresas un valor).
@@ -1647,7 +1692,8 @@ export function CertificateForm({
           </div>
               </div>
             </div>
-          )}
+            </div>
+          </div>
         </div>
 
         {/* Paso 4: Evaluaciones Médicas Personalizables (Desplegable) */}
@@ -1670,14 +1716,19 @@ export function CertificateForm({
                   : 'Seleccione al menos un trabajo de alto riesgo en el Paso 1'}
               </p>
             </div>
-            {openSections.evaluaciones ? (
-              <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-            )}
+            <ChevronRight
+              className={`w-4 h-4 text-slate-500 shrink-0 collapsible-chevron ${
+                openSections.evaluaciones ? 'rotate-90' : ''
+              }`}
+            />
           </button>
 
-          {openSections.evaluaciones && (
+          <div
+            className="collapsible-panel-shell"
+            data-open={openSections.evaluaciones}
+            aria-hidden={!openSections.evaluaciones}
+          >
+            <div className="collapsible-panel-inner">
             <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1878,7 +1929,8 @@ export function CertificateForm({
               </div>
             )}
             </div>
-          )}
+            </div>
+          </div>
         </div>
 
         {/* Paso 5: Concepto de Aptitud y Firmas (Desplegable, mantiene canvas montado) */}
@@ -1903,21 +1955,21 @@ export function CertificateForm({
               <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
                 {aptitude}
               </span>
-              {openSections.aptitud ? (
-                <ChevronUp className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              )}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-500 collapsible-chevron ${
+                  openSections.aptitud ? 'rotate-90' : ''
+                }`}
+              />
             </div>
           </button>
 
           <div
-            className={
-              openSections.aptitud
-                ? 'px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-4'
-                : 'hidden'
-            }
+            className="collapsible-panel-shell"
+            data-open={openSections.aptitud}
+            aria-hidden={!openSections.aptitud}
           >
+            <div className="collapsible-panel-inner">
+              <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-4">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {(
@@ -2071,6 +2123,8 @@ export function CertificateForm({
               ref={doctorSigRef}
               onDrawStart={() => setIncludeDoctorInPdf(true)}
             />
+          </div>
+            </div>
           </div>
             </div>
           </div>
@@ -2443,15 +2497,20 @@ export function CertificateForm({
               <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold tabular-nums">
                 {filteredStatsRecords.length} registro(s)
               </span>
-              {showAnalyticsTab ? (
-                <ChevronUp className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              )}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-500 collapsible-chevron ${
+                  showAnalyticsTab ? 'rotate-90' : ''
+                }`}
+              />
             </div>
           </button>
 
-          {showAnalyticsTab && (
+          <div
+            className="collapsible-panel-shell"
+            data-open={showAnalyticsTab}
+            aria-hidden={!showAnalyticsTab}
+          >
+            <div className="collapsible-panel-inner">
             <div className="px-5 pb-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-5">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
@@ -2811,6 +2870,29 @@ export function CertificateForm({
                               >
                                 <FileDown className="w-4 h-4" />
                               </button>
+                              {effectiveCanEdit && onEditCertificate && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onEditCertificate(r);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
+                                  title="Editar certificado"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                              )}
+                              {effectiveCanEdit && onDeleteCertificate && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteCertificate(r.id)}
+                                  className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                  title="Eliminar certificado"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -2820,7 +2902,8 @@ export function CertificateForm({
                 </div>
               </div>
             </div>
-          )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

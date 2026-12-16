@@ -19,6 +19,7 @@ import {
   Check,
   ClipboardList,
   Cloud,
+  DatabaseBackup,
   FilePlus2,
   GripVertical,
   HeartPulse,
@@ -35,6 +36,7 @@ import {
   PlusCircle,
   RefreshCw,
   RotateCcw,
+  Search,
   Stethoscope,
   Sun,
   Syringe,
@@ -49,6 +51,7 @@ import {
   ROLE_LABELS,
   type AnthropometrySource,
   type AppTab,
+  type AuditLogEntry,
   type BotiquinCatalogItem,
   type BotiquinInspection,
   type CertificateRecord,
@@ -172,6 +175,12 @@ import {
   buildClinicalReminders,
   buildRetiredPersonnelLookup,
 } from './utils/clinicalReminders';
+import {
+  appendAuditEntry,
+  clearAuditLog,
+  loadAuditLog,
+  type FullSystemBackupPayload,
+} from './utils/auditLog';
 import { LoginScreen } from './components/LoginScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
@@ -255,6 +264,16 @@ const ConfirmModal = lazy(() =>
 const InductionModal = lazy(() =>
   import('./components/InductionModal').then((m) => ({
     default: m.InductionModal,
+  }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({
+    default: m.GlobalSearchModal,
+  }))
+);
+const SystemToolsModal = lazy(() =>
+  import('./components/SystemToolsModal').then((m) => ({
+    default: m.SystemToolsModal,
   }))
 );
 
@@ -796,6 +815,7 @@ export default function App() {
   const [draggedNavTab, setDraggedNavTab] = useState<AppTab | null>(null);
   const [dragOverNavTab, setDragOverNavTab] = useState<AppTab | null>(null);
   const [editingCert, setEditingCert] = useState<CertificateRecord | null>(null);
+  const [certReturnTab, setCertReturnTab] = useState<AppTab>('dashboard');
   const [prefillWorker, setPrefillWorker] = useState<WorkerProfile | null>(null);
   const [selectedHistoryWorkerId, setSelectedHistoryWorkerId] = useState<string | null>(
     null
@@ -806,6 +826,36 @@ export default function App() {
   const [editingUserModal, setEditingUserModal] = useState<UserAccount | null>(
     null
   );
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [systemToolsOpen, setSystemToolsOpen] = useState(false);
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(() => loadAuditLog());
+
+  const logAudit = useCallback(
+    (module: string, action: AuditLogEntry['action'], detail: string) => {
+      const next = appendAuditEntry({
+        userName: currentUser?.fullName || currentUser?.email || 'Usuario SSO',
+        userEmail: currentUser?.email || '',
+        userRole: currentUser?.role || 'sso',
+        module,
+        action,
+        detail,
+      });
+      setAuditLog(next);
+    },
+    [currentUser]
+  );
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [currentUser]);
 
   // Scrub any legacy plaintext credential storage from earlier versions
   useEffect(() => {
@@ -2045,6 +2095,11 @@ export default function App() {
       });
     }
 
+    const nextEmoRecords =
+      isDir && incoming.emoRecords !== undefined
+        ? incoming.emoRecords
+        : existing?.emoRecords || [];
+
     return {
       workerId: cleanId,
       workerName: cleanName || existing?.workerName || '',
@@ -2078,6 +2133,7 @@ export default function App() {
       ...(nextTalla !== null ? { talla: nextTalla } : {}),
       ...(nextCintura !== null ? { cintura: nextCintura } : {}),
       ...(nextHistory.length > 0 ? { anthropometryHistory: nextHistory } : {}),
+      ...(nextEmoRecords.length > 0 ? { emoRecords: nextEmoRecords } : {}),
       ...(nextEstado ? { estado: nextEstado } : {}),
       ...(nextFechaRetiro ? { fechaRetiro: nextFechaRetiro } : {}),
       ...(isDir && incoming.fechaInicio !== undefined
@@ -2098,6 +2154,11 @@ export default function App() {
       saveMorbidityToLocal(nextRecords);
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Morbilidad MD-19',
+        'update',
+        `Atenciones MD-19 actualizadas (${nextRecords.length} registros)`
+      );
       const fb = await import('./services/firebase');
       const ops = buildMorbidityCloudBatchOps(
         prevRecords,
@@ -2112,7 +2173,7 @@ export default function App() {
         }
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleSaveImmunizationWorkers = useCallback(
@@ -2130,6 +2191,11 @@ export default function App() {
       }
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Inmunizaciones',
+        'update',
+        `Esquema actualizado (${nextWorkers.length} trabajadores)`
+      );
       const fb = await import('./services/firebase');
       const { ops, newChunkCount } = buildImmunizationsCloudBatchOps(
         nextWorkers,
@@ -2145,7 +2211,7 @@ export default function App() {
         }
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleSaveVaccineScheme = useCallback(
@@ -2183,6 +2249,11 @@ export default function App() {
       }
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Grupos Prioritarios',
+        'update',
+        `Listado actualizado (${nextWorkers.length} pacientes)`
+      );
       const fb = await import('./services/firebase');
       const { ops, newChunkCount } = buildPriorityGroupsCloudBatchOps(
         nextWorkers,
@@ -2202,7 +2273,7 @@ export default function App() {
         }
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleUpsertWorker = useCallback(
@@ -2475,6 +2546,14 @@ export default function App() {
         }
       }
 
+      if (origin === 'directory' || !silent) {
+        logAudit(
+          'Directorio / Historia Clínica',
+          existing ? 'update' : 'create',
+          `${entry.workerName} (${entry.workerId})`
+        );
+      }
+
       if (!silent) {
         notify(
           `Trabajador ${entry.workerName} guardado y sincronizado en el sistema.`,
@@ -2482,7 +2561,7 @@ export default function App() {
         );
       }
     },
-    [handleSaveImmunizationWorkers, handleSavePriorityData, notify]
+    [handleSaveImmunizationWorkers, handleSavePriorityData, logAudit, notify]
   );
 
   const handleBatchUpsertWorkers = useCallback(
@@ -2560,6 +2639,11 @@ export default function App() {
       savePendSectionsToLocal(nextSections);
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Pendientes',
+        'update',
+        `Actividades de pendientes actualizadas (${nextSections.length} secciones)`
+      );
       const fb = await import('./services/firebase');
       const res = await fb.commitCloudBatch([
         buildPendSectionsCloudOp(nextSections, currentUser.email || currentUser.uid),
@@ -2571,7 +2655,7 @@ export default function App() {
         );
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleSavePendNotes = useCallback(
@@ -2623,6 +2707,11 @@ export default function App() {
       }
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Botiquines',
+        'update',
+        `Inspecciones actualizadas (${nextInspections.length} registros)`
+      );
       const fb = await import('./services/firebase');
       const { ops, newChunkCount } = buildBotiquinesCloudBatchOps(
         nextInspections,
@@ -2652,7 +2741,7 @@ export default function App() {
         }
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleSaveInventory = useCallback(
@@ -2679,6 +2768,11 @@ export default function App() {
       saveInventoryDestinationsToLocal(normalizedDestinations);
 
       if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Inventario',
+        'update',
+        `Inventario actualizado (${normalizedItems.length} insumos · ${normalizedMovements.length} movimientos)`
+      );
       const fb = await import('./services/firebase');
       const { ops, newChunkCount } = buildInventoryCloudBatchOps(
         normalizedItems,
@@ -2698,7 +2792,7 @@ export default function App() {
         }
       }
     },
-    [currentUser, notify]
+    [currentUser, logAudit, notify]
   );
 
   const handleSyncBotiquinesSection = useCallback(async () => {
@@ -2900,6 +2994,11 @@ export default function App() {
       `¿Eliminar a ${target?.workerName || workerId} del directorio? (No tiene registros clínicos asociados).`,
       async () => {
         setWorkers((prev) => prev.filter((w) => w.workerId !== workerId));
+        logAudit(
+          'Directorio Trabajadores',
+          'delete',
+          `${target?.workerName || workerId} (${workerId})`
+        );
         const fb = await import('./services/firebase');
         await fb.deleteDocFromCloud(COLLECTIONS.WORKERS, workerId);
         notify('Trabajador eliminado del directorio.', 'info');
@@ -3012,6 +3111,12 @@ export default function App() {
       setCloudStatus({ online: true, label: 'Conectado: aptos-medicos' });
     }
 
+    const isExistingCert = recordsRef.current.some((r) => r.id === cert.id);
+    logAudit(
+      'Certificados Alto Riesgo',
+      isExistingCert ? 'update' : 'create',
+      `${cert.regNumber} · ${cert.workerName} (${cert.aptitude})`
+    );
     notify(`Certificado ${cert.regNumber} guardado.`, 'success');
     if (downloadPdf) {
       const { generateCertificatePdf } = await import('./utils/pdfGenerators');
@@ -3020,16 +3125,42 @@ export default function App() {
 
     setEditingCert(null);
     setPrefillWorker(null);
-    setActiveTab('dashboard');
+    const targetTab = certReturnTab;
+    setCertReturnTab('dashboard');
+    setActiveTab(targetTab);
+  };
+
+  const handleEditCertificateFrom = (
+    cert: CertificateRecord,
+    returnTo: AppTab = 'dashboard'
+  ) => {
+    if (currentUser?.role === 'supervisor') {
+      notify('Tu usuario tiene permisos de Solo Consulta.', 'info');
+      return;
+    }
+    setCertReturnTab(returnTo);
+    setEditingCert(cert);
+    setPrefillWorker(null);
+    setActiveTab('certificate-form');
   };
 
   const handleDeleteCertificate = (id: string) => {
     if (currentUser?.role === 'supervisor') return;
+    const targetCert = recordsRef.current.find((r) => r.id === id);
     requestConfirm(
       'Eliminar certificado',
       '¿Eliminar este certificado permanentemente de la base de datos?',
       async () => {
         setRecords((prev) => prev.filter((r) => r.id !== id));
+        setEditingCert((prev) => (prev?.id === id ? null : prev));
+        setPreviewCert((prev) => (prev?.id === id ? null : prev));
+        logAudit(
+          'Certificados Alto Riesgo',
+          'delete',
+          targetCert
+            ? `${targetCert.regNumber} · ${targetCert.workerName}`
+            : `Certificado ${id}`
+        );
         const fb = await import('./services/firebase');
         await fb.deleteDocFromCloud(COLLECTIONS.CERTIFICATES, id);
         notify('Certificado eliminado.', 'info');
@@ -3062,11 +3193,15 @@ export default function App() {
   const canEdit = currentUser?.role !== 'supervisor';
   const isAdmin = currentUser?.role === 'admin';
 
-  const openNewCertificate = (worker: WorkerProfile | null = null) => {
+  const openNewCertificate = (
+    worker: WorkerProfile | null = null,
+    returnTo: AppTab = 'dashboard'
+  ) => {
     if (!canEdit) {
       notify('Tu usuario tiene permisos de Solo Consulta.', 'info');
       return;
     }
+    setCertReturnTab(returnTo);
     setEditingCert(null);
     setPrefillWorker(worker);
     setActiveTab('certificate-form');
@@ -3136,6 +3271,148 @@ export default function App() {
     notify('Etiquetas originales del menú restauradas.', 'info');
   };
 
+  const handleRestoreFullBackup = useCallback(
+    async (payload: FullSystemBackupPayload) => {
+      if (!currentUser || currentUser.role === 'supervisor') {
+        notify('No tienes permisos para restaurar respaldos.', 'error');
+        return;
+      }
+      const d = payload.data;
+      const userEmail = currentUser.email || currentUser.uid;
+      const fb = await import('./services/firebase');
+
+      if (Array.isArray(d.workers)) {
+        setWorkers(d.workers);
+        safeWriteJson(STORAGE_KEYS.WORKERS, d.workers);
+        await fb.commitCloudBatch(
+          d.workers.map((w) => ({
+            type: 'set' as const,
+            colName: COLLECTIONS.WORKERS,
+            docId: w.workerId,
+            data: w as unknown as Record<string, unknown>,
+          }))
+        );
+      }
+
+      if (Array.isArray(d.records)) {
+        setRecords(d.records);
+        safeWriteJson(STORAGE_KEYS.RECORDS, d.records);
+        await fb.commitCloudBatch(
+          d.records.map((cert) => ({
+            type: 'set' as const,
+            colName: COLLECTIONS.CERTIFICATES,
+            docId: cert.id,
+            data: cert as unknown as Record<string, unknown>,
+          }))
+        );
+      }
+
+      if (Array.isArray(d.morbidityRecords)) {
+        const normMorb = d.morbidityRecords.map((r, i) => normalizeMd19Record(r, i));
+        await handleSaveMorbidityRecords(normMorb, true);
+      }
+
+      if (Array.isArray(d.immunizationWorkers)) {
+        const normImm = d.immunizationWorkers.map((w, i) =>
+          normalizeVaccineWorker(w, i)
+        );
+        const scheme =
+          Array.isArray(d.vaccineScheme) && d.vaccineScheme.length > 0
+            ? d.vaccineScheme
+            : vaccineSchemeRef.current;
+        await handleSaveImmunizationWorkers(normImm, scheme);
+      }
+
+      if (Array.isArray(d.priorityWorkers)) {
+        const normPg = d.priorityWorkers.map((w, i) =>
+          normalizePriorityWorker(w, i)
+        );
+        await handleSavePriorityData(
+          normPg,
+          Array.isArray(d.priorityGroupsCatalog)
+            ? d.priorityGroupsCatalog
+            : undefined,
+          Array.isArray(d.diagnosisCatalog) ? d.diagnosisCatalog : undefined
+        );
+      }
+
+      if (Array.isArray(d.pendSections)) {
+        const normSecs = d.pendSections.map((s, i) => normalizePendSection(s, i));
+        await handleSavePendSections(normSecs);
+      }
+
+      if (Array.isArray(d.pendQuickNotes)) {
+        const normNotes = d.pendQuickNotes.map((n, i) =>
+          normalizePendQuickNote(n, i)
+        );
+        await handleSavePendNotes(normNotes);
+      }
+
+      if (Array.isArray(d.botiquinInspections)) {
+        const normBot = d.botiquinInspections.map((b, i) =>
+          normalizeBotiquinInspection(b, i)
+        );
+        await handleSaveBotiquines(
+          normBot,
+          Array.isArray(d.botiquinLocations)
+            ? d.botiquinLocations
+            : botiquinLocationsRef.current,
+          Array.isArray(d.botiquinResponsables)
+            ? d.botiquinResponsables
+            : botiquinResponsablesRef.current,
+          Array.isArray(d.botiquinCatalog)
+            ? normalizeBotiquinCatalogList(d.botiquinCatalog)
+            : botiquinCatalogRef.current
+        );
+      }
+
+      if (Array.isArray(d.inventoryItems)) {
+        await handleSaveInventory(
+          d.inventoryItems,
+          Array.isArray(d.inventoryMovements) ? d.inventoryMovements : [],
+          Array.isArray(d.inventoryDestinations)
+            ? d.inventoryDestinations
+            : inventoryDestinationsRef.current
+        );
+      }
+
+      if (Array.isArray(d.companyAreas)) {
+        await handleSaveCompanyAreas(d.companyAreas);
+      }
+
+      if (d.protocolTemplates) {
+        setProtocolTemplates(d.protocolTemplates);
+        safeWriteJson(STORAGE_KEYS.PROTOCOLS, d.protocolTemplates);
+        await fb.saveDocToCloud(COLLECTIONS.CONFIG, PROTOCOLS_DOC_ID, {
+          ...d.protocolTemplates,
+          updatedAt: new Date().toISOString(),
+          updatedBy: userEmail,
+        });
+      }
+
+      logAudit(
+        'Respaldo Integral',
+        'restore',
+        `Copia restaurada (exportada por ${payload.exportedBy || 'Usuario'})`
+      );
+      setSystemToolsOpen(false);
+      notify('Respaldo integral restaurado y sincronizado correctamente.', 'success');
+    },
+    [
+      currentUser,
+      handleSaveBotiquines,
+      handleSaveCompanyAreas,
+      handleSaveImmunizationWorkers,
+      handleSaveInventory,
+      handleSaveMorbidityRecords,
+      handleSavePendNotes,
+      handleSavePendSections,
+      handleSavePriorityData,
+      logAudit,
+      notify,
+    ]
+  );
+
   const pendingAlertsBadgeCount = useMemo(() => {
     const retiredLookup = buildRetiredPersonnelLookup(
       workers,
@@ -3146,7 +3423,9 @@ export default function App() {
       priorityWorkers,
       immunizationWorkers,
       30,
-      workers
+      workers,
+      botiquinInspections,
+      inventoryItems
     );
     const now = new Date();
     let manualUrgent = 0;
@@ -3163,7 +3442,14 @@ export default function App() {
       });
     });
     return clinical.overdueCount + clinical.upcomingCount + manualUrgent;
-  }, [priorityWorkers, immunizationWorkers, pendSections, workers]);
+  }, [
+    priorityWorkers,
+    immunizationWorkers,
+    pendSections,
+    workers,
+    botiquinInspections,
+    inventoryItems,
+  ]);
 
   const baseNavItems: Array<{
     id: AppTab;
@@ -3710,13 +3996,34 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="hidden md:inline text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden xl:inline text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
               Hola, {currentUser.fullName}
             </span>
-            <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+            <span className="hidden xl:inline text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
               {records.length} cert. · {workers.length} trab.
             </span>
+            <button
+              type="button"
+              onClick={() => setGlobalSearchOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              title="Buscador Global Rápido (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <span className="hidden sm:inline">Buscar</span>
+              <kbd className="hidden md:inline px-1.5 py-0.5 text-[10px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-500">
+                Ctrl+K
+              </kbd>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSystemToolsOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              title="Respaldo Integral JSON y Bitácora de Auditoría"
+            >
+              <DatabaseBackup className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden md:inline">Respaldo</span>
+            </button>
             <PWAInstallButton />
             {/* Control Global de Tamaño de Letra (Rueda del ratón + botones) */}
             <div
@@ -3906,6 +4213,8 @@ export default function App() {
                 morbidityRecords={morbidityRecords}
                 immunizationWorkers={immunizationWorkers}
                 priorityWorkers={priorityWorkers}
+                botiquinInspections={botiquinInspections}
+                inventoryItems={inventoryItems}
                 pendSections={pendSections}
                 pendQuickNotes={pendQuickNotes}
                 navLabels={navLabels}
@@ -3940,10 +4249,17 @@ export default function App() {
                   void downloadPdfAsync(cert);
                 }}
                 onViewAllRecords={() => setActiveTab('records')}
+                canEdit={canEdit}
+                onEditCertificate={(cert) =>
+                  handleEditCertificateFrom(cert, 'certificate-form')
+                }
+                onDeleteCertificate={handleDeleteCertificate}
                 onCancel={() => {
                   setEditingCert(null);
                   setPrefillWorker(null);
-                  setActiveTab('dashboard');
+                  const targetTab = certReturnTab;
+                  setCertReturnTab('dashboard');
+                  setActiveTab(targetTab);
                 }}
                 onNotify={notify}
               />
@@ -4066,6 +4382,8 @@ export default function App() {
                 priorityWorkers={priorityWorkers}
                 immunizationWorkers={immunizationWorkers}
                 sharedWorkers={workers}
+                botiquinInspections={botiquinInspections}
+                inventoryItems={inventoryItems}
                 currentUser={currentUser}
                 teamUsers={teamUsers}
                 canEdit={canEdit}
@@ -4085,6 +4403,20 @@ export default function App() {
                       cedula: workerTarget.cedula,
                       workerName: workerTarget.workerName,
                     });
+                  } else if (tab === 'clinical-history' && workerTarget) {
+                    const matched = workersRef.current.find(
+                      (w) =>
+                        (workerTarget.workerId && w.workerId === workerTarget.workerId) ||
+                        (workerTarget.cedula && w.workerId === workerTarget.cedula) ||
+                        (workerTarget.workerName &&
+                          w.workerName.trim().toUpperCase() ===
+                            workerTarget.workerName.trim().toUpperCase())
+                    );
+                    if (matched) {
+                      setSelectedHistoryWorkerId(matched.workerId);
+                    } else if (workerTarget.workerId) {
+                      setSelectedHistoryWorkerId(workerTarget.workerId);
+                    }
                   }
                   setActiveTab(tab);
                 }}
@@ -4203,7 +4535,7 @@ export default function App() {
                     meta || { source: 'historia-clinica' }
                   )
                 }
-                onEvaluateWorker={(w) => openNewCertificate(w)}
+                onEvaluateWorker={(w) => openNewCertificate(w, 'clinical-history')}
                 onDownloadPdf={(w, data) => {
                   void import('./utils/pdfGenerators').then(
                     ({ generateWorkerClinicalHistoryPdf }) =>
@@ -4224,6 +4556,19 @@ export default function App() {
                   });
                   setActiveTab(tab);
                 }}
+                onOpenCertificatePreview={(cert) => setPreviewCert(cert)}
+                onDownloadCertificatePdf={(cert) => {
+                  void downloadPdfAsync(cert);
+                }}
+                onEditCertificate={(cert) =>
+                  handleEditCertificateFrom(cert, 'clinical-history')
+                }
+                onDeleteCertificate={handleDeleteCertificate}
+                onSaveMorbidityRecords={(next) =>
+                  handleSaveMorbidityRecords(next)
+                }
+                onRequestConfirm={requestConfirm}
+                onAuditLog={logAudit}
                 onNotify={notify}
               />
             )}
@@ -4251,11 +4596,7 @@ export default function App() {
                 onDownloadPdf={(cert) => {
                   void downloadPdfAsync(cert);
                 }}
-                onEdit={(cert) => {
-                  setEditingCert(cert);
-                  setPrefillWorker(null);
-                  setActiveTab('certificate-form');
-                }}
+                onEdit={(cert) => handleEditCertificateFrom(cert, 'records')}
                 onDelete={handleDeleteCertificate}
                 onClearAll={handleClearAllCertificates}
                 onNotify={notify}
@@ -4281,10 +4622,13 @@ export default function App() {
         {previewCert && (
           <CertificatePreviewModal
             cert={previewCert}
+            canEdit={canEdit}
             onClose={() => setPreviewCert(null)}
             onDownloadPdf={(cert) => {
               void downloadPdfAsync(cert);
             }}
+            onEdit={(cert) => handleEditCertificateFrom(cert, activeTab)}
+            onDelete={handleDeleteCertificate}
           />
         )}
 
@@ -4338,6 +4682,86 @@ export default function App() {
               );
               notify('Guía de Inducción en PDF descargada.', 'success');
             }}
+          />
+        )}
+
+        {globalSearchOpen && (
+          <GlobalSearchModal
+            open={globalSearchOpen}
+            onClose={() => setGlobalSearchOpen(false)}
+            workers={workers}
+            certificates={records}
+            morbidityRecords={morbidityRecords}
+            immunizationWorkers={immunizationWorkers}
+            priorityWorkers={priorityWorkers}
+            pendSections={pendSections}
+            botiquinInspections={botiquinInspections}
+            inventoryItems={inventoryItems}
+            onPreviewCertificate={(cert) => setPreviewCert(cert)}
+            onNavigateTab={(tab, target) => {
+              if (tab === 'clinical-history' && target?.historyWorkerId) {
+                setSelectedHistoryWorkerId(target.historyWorkerId);
+              } else if (
+                target &&
+                (tab === 'immunizations' || tab === 'priority-groups')
+              ) {
+                setOpenWorkerTarget({
+                  key: Date.now(),
+                  tab,
+                  workerId: target.workerId,
+                  cedula: target.cedula,
+                  workerName: target.workerName,
+                });
+              }
+              setActiveTab(tab);
+            }}
+          />
+        )}
+
+        {systemToolsOpen && (
+          <SystemToolsModal
+            open={systemToolsOpen}
+            onClose={() => setSystemToolsOpen(false)}
+            auditEntries={auditLog}
+            isAdmin={isAdmin}
+            canEdit={canEdit}
+            currentUserLabel={currentUser.fullName || currentUser.email || 'Usuario SSO'}
+            backupSource={{
+              workers,
+              records,
+              morbidityRecords,
+              immunizationWorkers,
+              vaccineScheme,
+              priorityWorkers,
+              priorityGroupsCatalog,
+              diagnosisCatalog,
+              pendSections,
+              pendQuickNotes,
+              botiquinInspections,
+              botiquinLocations,
+              botiquinResponsables,
+              botiquinCatalog,
+              inventoryItems,
+              inventoryMovements,
+              inventoryDestinations,
+              companyAreas,
+              protocolTemplates,
+              auditLog,
+            }}
+            onClearAuditLog={() => {
+              setAuditLog(clearAuditLog());
+              notify('Bitácora de auditoría local limpiada.', 'info');
+            }}
+            onLogBackupExport={() =>
+              logAudit(
+                'Respaldo Integral',
+                'backup',
+                'Descarga completa de respaldo JSON del sistema'
+              )
+            }
+            onRestoreBackup={handleRestoreFullBackup}
+            onRequestConfirm={requestConfirm}
+            onNotify={notify}
           />
         )}
       </Suspense>

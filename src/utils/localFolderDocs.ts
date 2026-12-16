@@ -100,10 +100,32 @@ const IDB_DOCS_STORE_NAME = 'worker_docs';
 const IDB_DB_VERSION = 2;
 const IDB_KEY_PREFIX = 'clinical_history_worker_';
 const SAVED_FOLDER_NAME_PREFIX = 'pecs_local_folder_name_v2_';
+export const MASTER_FOLDER_IDB_KEY = '__master_root__';
+const MASTER_FOLDER_NAME_KEY = 'pecs_master_folder_name_v1';
 
 function getWorkerHandleKey(workerId: string): string {
   const clean = String(workerId || '').trim();
   return clean ? `${IDB_KEY_PREFIX}${clean}` : `${IDB_KEY_PREFIX}default`;
+}
+
+export function saveMasterFolderName(name: string): void {
+  try {
+    if (name.trim()) {
+      localStorage.setItem(MASTER_FOLDER_NAME_KEY, name.trim());
+    } else {
+      localStorage.removeItem(MASTER_FOLDER_NAME_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadMasterFolderName(): string {
+  try {
+    return localStorage.getItem(MASTER_FOLDER_NAME_KEY) || '';
+  } catch {
+    return '';
+  }
 }
 
 export function saveLastFolderNameToLocal(workerId: string, name: string): void {
@@ -455,6 +477,54 @@ export async function clearSavedDirectoryHandle(workerId: string): Promise<void>
   }
 }
 
+export async function saveMasterDirectoryHandleToIDB(
+  handle: FileSystemDirectoryHandle
+): Promise<void> {
+  try {
+    const db = await openHandlesDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      tx.objectStore(IDB_STORE_NAME).put(handle, MASTER_FOLDER_IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore IDB errors silently
+  }
+}
+
+export async function loadMasterDirectoryHandle(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const db = await openHandlesDb();
+    const handle = await new Promise<FileSystemDirectoryHandle | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(IDB_STORE_NAME).get(MASTER_FOLDER_IDB_KEY);
+      req.onsuccess = () => resolve((req.result as FileSystemDirectoryHandle) || null);
+      req.onerror = () => resolve(null);
+    });
+    db.close();
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearMasterDirectoryHandle(): Promise<void> {
+  try {
+    const db = await openHandlesDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      tx.objectStore(IDB_STORE_NAME).delete(MASTER_FOLDER_IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
+
 export async function queryDirectoryPermission(
   handle: FileSystemDirectoryHandle,
   mode: 'read' | 'readwrite'
@@ -691,6 +761,203 @@ export async function findWorkerSubdirectoryHandle(
     // ignore permission or iteration issues
   }
   return null;
+}
+
+function scoreMasterFolderCandidate(
+  folderName: string,
+  ancestorPath: string,
+  workerName: string,
+  workerId: string,
+  workArea?: string
+): number {
+  const cleanId = normalizeMatchText(workerId).replace(/\s+/g, '');
+  const compactFolder = normalizeMatchText(folderName).replace(/\s+/g, '');
+  let score = 0;
+
+  if (cleanId.length >= 5 && compactFolder.includes(cleanId)) {
+    score = 120;
+  } else {
+    const workerTokens = extractNameTokens(workerName);
+    if (workerTokens.length === 0) return 0;
+    const requiredHits = workerTokens.length === 1 ? 1 : 2;
+    const folderNorm = ` ${normalizeMatchText(folderName)} `;
+    let hits = 0;
+    workerTokens.forEach((tok) => {
+      if (folderNorm.includes(` ${tok} `)) hits += 1;
+    });
+    if (hits < requiredHits) return 0;
+    const bonus = hits === workerTokens.length ? 30 : 0;
+    score = 50 + hits * 15 + bonus;
+  }
+
+  if (score > 0 && workArea && ancestorPath) {
+    const areaTokens = extractNameTokens(workArea);
+    const ancNorm = ` ${normalizeMatchText(ancestorPath)} `;
+    if (areaTokens.some((tok) => ancNorm.includes(` ${tok} `))) {
+      score += 15;
+    }
+  }
+
+  return score;
+}
+
+export async function findWorkerSubfolderInMaster(
+  masterHandle: FileSystemDirectoryHandle,
+  workerName: string,
+  workerId: string,
+  workArea?: string,
+  maxDepth = 3
+): Promise<{
+  dirHandle: FileSystemDirectoryHandle;
+  folderName: string;
+  relativePath: string;
+  detectedArea: string;
+} | null> {
+  type MasterMatchCandidate = {
+    dirHandle: FileSystemDirectoryHandle;
+    folderName: string;
+    relativePath: string;
+    detectedArea: string;
+    score: number;
+  };
+  const state: { best: MasterMatchCandidate | null } = { best: null };
+
+  async function walk(
+    dirHandle: FileSystemDirectoryHandle,
+    parentRel: string,
+    depth: number
+  ): Promise<void> {
+    if (depth > maxDepth) return;
+    const iterable = dirHandle as unknown as {
+      values: () => AsyncIterable<FileSystemHandle>;
+    };
+    for await (const entry of iterable.values()) {
+      if (entry.kind !== 'directory') continue;
+      if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
+
+      const subHandle = entry as FileSystemDirectoryHandle;
+      const relPath = parentRel ? `${parentRel}/${entry.name}` : entry.name;
+      const score = scoreMasterFolderCandidate(
+        entry.name,
+        parentRel,
+        workerName,
+        workerId,
+        workArea
+      );
+
+      if (score > 0 && (!state.best || score > state.best.score)) {
+        state.best = {
+          dirHandle: subHandle,
+          folderName: entry.name,
+          relativePath: relPath,
+          detectedArea: parentRel,
+          score,
+        };
+      }
+
+      if (depth < maxDepth) {
+        await walk(subHandle, relPath, depth + 1);
+      }
+    }
+  }
+
+  try {
+    await walk(masterHandle, '', 1);
+  } catch {
+    // ignore partial walk errors
+  }
+
+  if (!state.best) return null;
+  return {
+    dirHandle: state.best.dirHandle,
+    folderName: state.best.folderName,
+    relativePath: state.best.relativePath,
+    detectedArea: state.best.detectedArea,
+  };
+}
+
+export function extractWorkerDocsFromMasterTree(
+  allEntries: LocalFolderDocEntry[],
+  allFolders: string[],
+  workerName: string,
+  workerId: string,
+  workArea?: string
+): {
+  matchedFolderPath: string;
+  folderName: string;
+  detectedArea: string;
+  entries: LocalFolderDocEntry[];
+  folders: string[];
+} | null {
+  const candidatePaths = new Set<string>();
+  allFolders.forEach((fp) => {
+    const clean = fp.replace(/^\/+|\/+$/g, '');
+    if (clean) candidatePaths.add(clean);
+  });
+  allEntries.forEach((e) => {
+    const parts = (e.folderPath || '').split('/').filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      candidatePaths.add(parts.slice(0, i + 1).join('/'));
+    }
+  });
+
+  let bestPath = '';
+  let bestScore = 0;
+
+  candidatePaths.forEach((fullPath) => {
+    const parts = fullPath.split('/').filter(Boolean);
+    if (parts.length === 0 || parts.length > 3) return;
+    const folderName = parts[parts.length - 1];
+    const ancestorPath = parts.slice(0, -1).join('/');
+    const score = scoreMasterFolderCandidate(
+      folderName,
+      ancestorPath,
+      workerName,
+      workerId,
+      workArea
+    );
+    if (score > bestScore) {
+      bestScore = score;
+      bestPath = fullPath;
+    }
+  });
+
+  if (!bestPath || bestScore <= 0) return null;
+
+  const prefix = `${bestPath}/`;
+  const parts = bestPath.split('/');
+  const folderName = parts[parts.length - 1] || bestPath;
+  const detectedArea = parts.slice(0, -1).join('/');
+
+  const workerEntries: LocalFolderDocEntry[] = allEntries
+    .filter((e) => e.folderPath === bestPath || e.folderPath.startsWith(prefix))
+    .map((e) => {
+      const subFolder =
+        e.folderPath === bestPath ? '' : e.folderPath.slice(prefix.length);
+      const subRel = e.relativePath.startsWith(prefix)
+        ? e.relativePath.slice(prefix.length)
+        : subFolder
+          ? `${subFolder}/${e.name}`
+          : e.name;
+      return {
+        ...e,
+        folderPath: subFolder,
+        relativePath: subRel,
+      };
+    });
+
+  const workerFolders = allFolders
+    .filter((f) => f.startsWith(prefix))
+    .map((f) => f.slice(prefix.length))
+    .filter(Boolean);
+
+  return {
+    matchedFolderPath: bestPath,
+    folderName,
+    detectedArea,
+    entries: workerEntries,
+    folders: workerFolders,
+  };
 }
 
 export async function saveFileIntoWorkerLocalFolder(

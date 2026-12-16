@@ -449,9 +449,49 @@ input[type="range"].pend-range::-webkit-slider-thumb:hover {
     0 8px 24px -6px rgba(16, 185, 129, 0.35);
 }
 
+.collapsible-panel-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 480ms;
+}
+
+.collapsible-panel-shell[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s;
+}
+
+.collapsible-panel-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translateY(-10px);
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collapsible-panel-shell[data-open='true'] > .collapsible-panel-inner {
+  transform: translateY(0);
+  transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collapsible-chevron {
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .collapsible-tab-trigger,
-  .collapsible-tab-trigger::after {
+  .collapsible-tab-trigger::after,
+  .collapsible-panel-shell,
+  .collapsible-panel-inner,
+  .collapsible-chevron {
     transition: none !important;
   }
   .collapsible-tab-collapsed:hover {

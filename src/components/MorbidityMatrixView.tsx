@@ -2039,7 +2039,7 @@ export function MorbidityMatrixView({
             </div>
 
             <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[520px]">
-              <table className="w-full text-xs text-left">
+              <table className="w-full min-w-[840px] text-xs text-left">
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
                   <tr>
                     <th className="px-2.5 py-2">Mes / Fecha</th>
@@ -2227,7 +2227,7 @@ export function MorbidityMatrixView({
               PECS-SSA-MD-19.
             </div>
             <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-              <table className="w-full text-[11px] text-center">
+              <table className="w-full min-w-[900px] text-[11px] text-center">
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px]">
                   <tr>
                     <th className="px-2 py-2 text-left">Mes</th>

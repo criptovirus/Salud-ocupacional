@@ -150,6 +150,45 @@ export interface AnthropometryEntry {
   updatedAt: string;
 }
 
+export type OccupationalExamType =
+  | 'Pre-ocupacional'
+  | 'Periódico'
+  | 'Reintegro'
+  | 'Retiro'
+  | 'Especial';
+
+export type OccupationalExamAptitude =
+  | 'Apto'
+  | 'Apto con observaciones'
+  | 'Apto con restricciones'
+  | 'No apto'
+  | 'Pendiente';
+
+export interface OccupationalExamRecord {
+  id: string;
+  examType: OccupationalExamType;
+  examDate: string;
+  nextExamDate?: string;
+  aptitude: OccupationalExamAptitude;
+  doctorOrEntity?: string;
+  entity?: string;
+  physician?: string;
+  findings?: string;
+  restrictions?: string;
+  updatedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  userName: string;
+  userEmail: string;
+  userRole: UserRole;
+  module: string;
+  action: 'create' | 'update' | 'delete' | 'backup' | 'restore';
+  detail: string;
+}
+
 export interface WorkerProfile {
   workerId: string;
   workerName: string;
@@ -171,6 +210,7 @@ export interface WorkerProfile {
   talla?: number | '';
   cintura?: number | '';
   anthropometryHistory?: AnthropometryEntry[];
+  emoRecords?: OccupationalExamRecord[];
   updatedAt: string;
 }
 
