@@ -10,6 +10,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { ROLE_LABELS, type UserAccount, type UserRole } from '../types/sso';
+import { EditableText } from './EditableText';
 
 interface UsersManagementViewProps {
   users: UserAccount[];
@@ -70,11 +71,18 @@ export function UsersManagementView({
       <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 className="text-base sm:text-lg font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
           <UserPlus className="w-5 h-5 text-emerald-600" />
-          <span>Registro y Administración de Usuarios (Firebase Auth)</span>
+          <EditableText
+            id="users.title"
+            defaultText="Registro y Administración de Usuarios (Firebase Auth)"
+            as="span"
+          />
         </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Crea cuentas cifradas en Firebase Authentication con rol específico. Las contraseñas nunca se almacenan en texto visible.
-        </p>
+        <EditableText
+          id="users.subtitle"
+          defaultText="Crea cuentas cifradas en Firebase Authentication con rol específico. Las contraseñas nunca se almacenan en texto visible."
+          as="p"
+          className="text-xs text-slate-500 dark:text-slate-400 mt-1"
+        />
       </div>
 
       <form

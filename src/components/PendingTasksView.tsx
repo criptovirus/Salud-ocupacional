@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
+import { EditableText } from './EditableText';
 import {
   AlarmClock,
   AlertCircle,
@@ -1806,12 +1807,18 @@ export function PendingTasksView({
               <Layers className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight text-slate-900 dark:text-white">
-                Pendientes — ProgresoHub SSO
-              </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Control Jerárquico, Citas Médicas y Próximas Vacunas
-              </p>
+              <EditableText
+                id="pending.title"
+                defaultText="Pendientes — ProgresoHub SSO"
+                as="h1"
+                className="font-bold text-base sm:text-lg leading-tight tracking-tight text-slate-900 dark:text-white"
+              />
+              <EditableText
+                id="pending.subtitle"
+                defaultText="Control Jerárquico, Citas Médicas y Próximas Vacunas"
+                as="p"
+                className="text-[11px] text-slate-500 dark:text-slate-400"
+              />
             </div>
           </div>
 
@@ -2764,9 +2771,12 @@ export function PendingTasksView({
               <CalendarClock className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                Centro Unificado de Alertas Clínicas, EMO y Suministros
-              </h2>
+              <EditableText
+                id="pending.alertsTitle"
+                defaultText="Centro Unificado de Alertas Clínicas, EMO y Suministros"
+                as="h2"
+                className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate"
+              />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Sincronizado: {clinicalData.appointmentsCount} citas · {clinicalData.vaccinesCount} vacunas
                 {clinicalData.unstartedVaccinesCount > 0

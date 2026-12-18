@@ -26,6 +26,7 @@ import {
   buildClinicalReminders,
   buildRetiredPersonnelLookup,
 } from '../utils/clinicalReminders';
+import { EditableText } from './EditableText';
 
 interface SsoDashboardProps {
   currentUser: UserAccount;
@@ -331,12 +332,18 @@ export function SsoDashboard({
       {/* Executive Summary & Module Overview */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
         <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Resumen Ejecutivo de Salud Ocupacional
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Vigilancia médica, grupos prioritarios, certificados de alto riesgo, control de inmunizaciones, morbilidad diaria y pendientes
-          </p>
+          <EditableText
+            id="dashboard.execTitle"
+            defaultText="Resumen Ejecutivo de Salud Ocupacional"
+            as="h2"
+            className="text-base font-bold text-slate-900 dark:text-white"
+          />
+          <EditableText
+            id="dashboard.execSubtitle"
+            defaultText="Vigilancia médica, grupos prioritarios, certificados de alto riesgo, control de inmunizaciones, morbilidad diaria y pendientes"
+            as="p"
+            className="text-xs text-slate-500 dark:text-slate-400"
+          />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">

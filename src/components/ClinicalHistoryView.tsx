@@ -7,6 +7,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from 'react';
+import { EditableText } from './EditableText';
 import {
   Activity,
   AlertTriangle,
@@ -97,6 +98,15 @@ import {
   parseMetricNumber,
 } from '../utils/clinicalCloudSync';
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
+import {
+  Dm18CrudModal,
+  Dm18OccupationalExamsPanel,
+} from './Dm18OccupationalExamsPanel';
+import {
+  buildWorkerUpdateFromDm18Row,
+  workerAndEmoToDm18Row,
+  type Dm18Row,
+} from '../utils/dm18Matrix';
 import {
   buildWordDocxBlobFromHtml,
   clearMasterDirectoryHandle,
@@ -297,6 +307,12 @@ export function ClinicalHistoryView({
     () => Boolean(selectedWorkerId)
   );
   const [selectionAnimTick, setSelectionAnimTick] = useState(0);
+  const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<'individual' | 'dm18'>(
+    'individual'
+  );
+  const [workerDm18ModalOpen, setWorkerDm18ModalOpen] = useState(false);
+  const [workerDm18InitialRow, setWorkerDm18InitialRow] = useState<Dm18Row | null>(null);
+  const [savingWorkerDm18, setSavingWorkerDm18] = useState(false);
 
   // Todas las pestañas clínicas inician recogidas (false); solo Datos Personales visibles
   const [openTabs, setOpenTabs] =
@@ -2464,12 +2480,18 @@ export function ClinicalHistoryView({
     return (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
         <ClipboardList className="w-10 h-10 text-slate-400 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          No hay trabajadores en el Directorio
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Registra personal en el Directorio de Trabajadores para visualizar su historia clínica individual y descargar su reporte PDF.
-        </p>
+        <EditableText
+          id="clinicalHistory.emptyTitle"
+          defaultText="No hay trabajadores en el Directorio"
+          as="h2"
+          className="text-base font-bold text-slate-900 dark:text-white"
+        />
+        <EditableText
+          id="clinicalHistory.emptySubtitle"
+          defaultText="Registra personal en el Directorio de Trabajadores para visualizar su historia clínica individual y descargar su reporte PDF."
+          as="p"
+          className="text-xs text-slate-500 dark:text-slate-400"
+        />
       </div>
     );
   }
@@ -2609,6 +2631,38 @@ export function ClinicalHistoryView({
       setEmoRestrictions('');
     }
     setEmoModalOpen(true);
+  };
+
+  const openWorkerDm18Modal = (existing?: OccupationalExamRecord) => {
+    const baseRow = workerAndEmoToDm18Row(w, existing, 0);
+    if (!existing) {
+      baseRow._emoId = undefined;
+      baseRow['FECHA REALIZADA'] = new Date().toISOString().slice(0, 10);
+      baseRow['TIPO DE EXÁMEN'] = 'PERIÓDICO';
+    }
+    setWorkerDm18InitialRow(baseRow);
+    setWorkerDm18ModalOpen(true);
+  };
+
+  const handleSaveWorkerDm18 = async (row: Dm18Row) => {
+    if (!onUpdateWorker) return;
+    setSavingWorkerDm18(true);
+    try {
+      const updated = buildWorkerUpdateFromDm18Row(row, w);
+      await onUpdateWorker(updated, { replaceHistoryOnly: true });
+      onAuditLog?.(
+        'Historia Clínica (PECS-SSA-DM-18)',
+        row._emoId ? 'update' : 'create',
+        `${row._emoId ? 'Actualizó' : 'Registró'} EMO completo PECS-SSA-DM-18 de ${w.workerName}`
+      );
+      setWorkerDm18ModalOpen(false);
+      onNotify?.(
+        `Examen PECS-SSA-DM-18 guardado en la Historia Clínica de ${w.workerName}.`,
+        'success'
+      );
+    } finally {
+      setSavingWorkerDm18(false);
+    }
   };
 
   const handleSaveEmo = async () => {
@@ -2800,8 +2854,79 @@ export function ClinicalHistoryView({
     }
   };
 
+  const totalWorkersWithEmo = useMemo(
+    () =>
+      workers.filter(
+        (item) => Array.isArray(item.emoRecords) && item.emoRecords.length > 0
+      ).length,
+    [workers]
+  );
+
   return (
-    <div className="history-view-enter">
+    <div className="history-view-enter space-y-4">
+      {/* Selector superior de Vista en Historia Clínica: Ficha Individual vs Matriz PECS-SSA-DM-18 */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHistoryWorkspaceMode('individual')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all duration-200 cursor-pointer ${
+              historyWorkspaceMode === 'individual'
+                ? 'bg-navy-900 dark:bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4" />
+            <span>Ficha Clínica Individual</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHistoryWorkspaceMode('dm18')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all duration-200 cursor-pointer ${
+              historyWorkspaceMode === 'dm18'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>PECS-SSA-DM-18 · Exámenes Ocupacionales</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                historyWorkspaceMode === 'dm18'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {totalWorkersWithEmo} EMO
+            </span>
+          </button>
+        </div>
+
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1 hidden sm:inline">
+          {historyWorkspaceMode === 'dm18'
+            ? 'Matriz de 56 columnas, gráficos y carga de plantilla Excel'
+            : 'Expediente individual, carpeta y seguimiento clínico'}
+        </span>
+      </div>
+
+      {historyWorkspaceMode === 'dm18' ? (
+        <div className="history-worker-content-enter">
+          <Dm18OccupationalExamsPanel
+            workers={workers}
+            canEdit={canEdit}
+            onUpdateWorker={onUpdateWorker}
+            onOpenWorkerHistory={(workerId) => {
+              setHistoryWorkspaceMode('individual');
+              handleChooseWorker(workerId);
+            }}
+            onAuditLog={onAuditLog}
+            onNotify={onNotify}
+            onRequestConfirm={onRequestConfirm}
+          />
+        </div>
+      ) : (
+        <div>
       {/* Navegador en barra superior con transición suave al seleccionar historia clínica */}
       <div
         className="history-top-nav-shell"
@@ -5897,15 +6022,34 @@ export function ClinicalHistoryView({
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                           No registra Exámenes Médicos Ocupacionales (EMO) guardados en su ficha.
                         </p>
-                        {canEdit && onUpdateWorker && (
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => openEmoModal()}
-                            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition"
+                            onClick={() => setHistoryWorkspaceMode('dm18')}
+                            className="px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-xs font-bold cursor-pointer transition inline-flex items-center gap-1.5"
                           >
-                            + Registrar EMO
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>Matriz PECS-SSA-DM-18</span>
                           </button>
-                        )}
+                          {canEdit && onUpdateWorker && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openWorkerDm18Modal()}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition"
+                              >
+                                + Registrar EMO (56 col.)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEmoModal()}
+                                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition"
+                              >
+                                + Registro rápido
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -5917,7 +6061,7 @@ export function ClinicalHistoryView({
                               <th className="py-2 px-3 font-bold">Próx. EMO</th>
                               <th className="py-2 px-3 font-bold">Entidad / Médico</th>
                               <th className="py-2 px-3 font-bold">Aptitud</th>
-                              <th className="py-2 px-3 font-bold">Hallazgos / Restricciones</th>
+                              <th className="py-2 px-3 font-bold">Hallazgos / Matriz PECS-SSA-DM-18</th>
                               {canEdit && onUpdateWorker && (
                                 <th className="py-2 px-3 font-bold text-right">Acciones</th>
                               )}
@@ -5948,6 +6092,25 @@ export function ClinicalHistoryView({
                                 emo.findings ? `Hallazgos: ${emo.findings}` : '',
                                 emo.restrictions ? `Restr.: ${emo.restrictions}` : '',
                               ].filter(Boolean);
+                              const dm18Chips = emo.dm18Data
+                                ? [
+                                    emo.dm18Data['IMC']
+                                      ? `IMC ${emo.dm18Data['IMC']} (${emo.dm18Data['VALORACIÓN NUTRICIONAL'] || '-'})`
+                                      : '',
+                                    emo.dm18Data['GLUCOSA']
+                                      ? `Glucosa: ${emo.dm18Data['GLUCOSA']}`
+                                      : '',
+                                    emo.dm18Data['COLESTEROL']
+                                      ? `Colest.: ${emo.dm18Data['COLESTEROL']}`
+                                      : '',
+                                    emo.dm18Data['AUDIOMETRÍA']
+                                      ? `Audio: ${emo.dm18Data['AUDIOMETRÍA']}`
+                                      : '',
+                                    emo.dm18Data['AGUDEZA VISUAL']
+                                      ? `Visual: ${emo.dm18Data['AGUDEZA VISUAL']}`
+                                      : '',
+                                  ].filter(Boolean)
+                                : [];
 
                               return (
                                 <tr
@@ -5974,16 +6137,38 @@ export function ClinicalHistoryView({
                                   <td className="py-2 px-3 font-bold whitespace-nowrap">
                                     {emo.aptitude}
                                   </td>
-                                  <td className="py-2 px-3">
-                                    {notesParts.length > 0 ? notesParts.join(' | ') : '—'}
+                                  <td className="py-2 px-3 space-y-1">
+                                    <div>
+                                      {notesParts.length > 0 ? notesParts.join(' | ') : '—'}
+                                    </div>
+                                    {dm18Chips.length > 0 && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {dm18Chips.map((chip) => (
+                                          <span
+                                            key={chip}
+                                            className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                          >
+                                            {chip}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
                                   </td>
                                   {canEdit && onUpdateWorker && (
                                     <td className="py-2 px-3 text-right space-x-1 whitespace-nowrap">
                                       <button
                                         type="button"
+                                        onClick={() => openWorkerDm18Modal(emo)}
+                                        className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold cursor-pointer"
+                                        title="Editar ficha completa 56 columnas PECS-SSA-DM-18"
+                                      >
+                                        56 col.
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => openEmoModal(emo)}
                                         className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
-                                        title="Editar EMO"
+                                        title="Edición rápida EMO"
                                       >
                                         <Edit2 className="w-4 h-4" />
                                       </button>
@@ -6006,17 +6191,36 @@ export function ClinicalHistoryView({
                     )}
 
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                      {canEdit && onUpdateWorker && sortedEmoRecords.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => openEmoModal()}
-                          className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer transition"
-                        >
-                          + Registrar EMO
-                        </button>
-                      ) : (
-                        <span />
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {sortedEmoRecords.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryWorkspaceMode('dm18')}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 inline-flex items-center gap-1 cursor-pointer transition"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>Matriz PECS-SSA-DM-18</span>
+                          </button>
+                        )}
+                        {canEdit && onUpdateWorker && sortedEmoRecords.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openWorkerDm18Modal()}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
+                            >
+                              + Nuevo EMO (56 col.)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEmoModal()}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer transition"
+                            >
+                              + Registro rápido
+                            </button>
+                          </>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => toggleTab('emo')}
@@ -6217,10 +6421,10 @@ export function ClinicalHistoryView({
           return (
             <>
               {localFilesTabCard}
+              {emoTabCard}
               {hasPriorityGroup ? priorityTabCard : null}
               {immunizationsTabCard}
               {morbidityTabCard}
-              {emoTabCard}
               {!hasPriorityGroup ? priorityTabCard : null}
               {certificatesTabCard}
             </>
@@ -6229,6 +6433,8 @@ export function ClinicalHistoryView({
           </div>
         </section>
       </div>
+        </div>
+      )}
 
       {/* Modal EMO (Exámenes Médicos Ocupacionales) */}
       {emoModalOpen && (
@@ -6536,6 +6742,18 @@ export function ClinicalHistoryView({
             </div>
           </div>
         </div>
+      )}
+
+      {workerDm18InitialRow && (
+        <Dm18CrudModal
+          open={workerDm18ModalOpen}
+          title={`PECS-SSA-DM-18 (56 Columnas) — ${w.workerName}`}
+          initialRecord={workerDm18InitialRow}
+          workers={workers}
+          saving={savingWorkerDm18}
+          onClose={() => setWorkerDm18ModalOpen(false)}
+          onSave={handleSaveWorkerDm18}
+        />
       )}
     </div>
   );

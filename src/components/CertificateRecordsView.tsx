@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Edit2, Eye, FileDown, FileSpreadsheet, Trash2 } from 'lucide-react';
 import type { CertificateRecord } from '../types/sso';
 import { ValidityBadge } from './SsoDashboard';
+import { EditableText } from './EditableText';
 
 interface CertificateRecordsViewProps {
   records: CertificateRecord[];
@@ -86,9 +87,19 @@ export function CertificateRecordsView({
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div>
-          <h2 className="text-base font-extrabold text-navy-900 dark:text-white">
-            Base de Datos de Certificados Evaluados
-          </h2>
+          <EditableText
+            id="records.title"
+            defaultText="Base de Datos de Certificados Evaluados"
+            as="h2"
+            className="text-base font-extrabold text-navy-900 dark:text-white"
+          />
+          <EditableText
+            id="records.subtitle"
+            defaultText=""
+            as="p"
+            hideWhenEmpty
+            className="text-xs text-slate-500 dark:text-slate-400"
+          />
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Sincronizado con Cloud Firestore (<code className="font-mono">aptos-medicos</code>)
           </p>

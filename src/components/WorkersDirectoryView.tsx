@@ -13,6 +13,7 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   BLOOD_TYPES,
   calculateAgeFromBirthDate,
@@ -773,12 +774,18 @@ export function WorkersDirectoryView({
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div>
-          <h2 className="text-base font-extrabold text-navy-900 dark:text-white">
-            Directorio Maestro de Trabajadores (Sincronizado con Firebase)
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Fuente única de personal por empresa y área operativa. Registra, importa por lote o exporta la nómina a Excel y consulta su historia clínica individual.
-          </p>
+          <EditableText
+            id="workers.title"
+            defaultText="Directorio Maestro de Trabajadores (Sincronizado con Firebase)"
+            as="h2"
+            className="text-base font-extrabold text-navy-900 dark:text-white"
+          />
+          <EditableText
+            id="workers.subtitle"
+            defaultText="Fuente única de personal por empresa y área operativa. Registra, importa por lote o exporta la nómina a Excel y consulta su historia clínica individual."
+            as="p"
+            className="text-xs text-slate-500 dark:text-slate-400"
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

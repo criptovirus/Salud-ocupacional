@@ -1,4 +1,5 @@
 import type jsPDF from 'jspdf';
+import type { CellInput, RowInput } from 'jspdf-autotable';
 import {
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
@@ -817,8 +818,59 @@ export async function generateWorkerClinicalHistoryPdf(
     ],
   });
 
-  // 2. Certificados de Alto Riesgo
+  // 2. Exámenes Médicos Ocupacionales (EMO)
   currentY = getLastAutoTableY(doc) + 7;
+  if (currentY > 250) {
+    doc.addPage();
+    currentY = 16;
+  }
+  const workerEmos = Array.isArray(worker.emoRecords)
+    ? [...worker.emoRecords].sort((a, b) =>
+        (b.examDate || '').localeCompare(a.examDate || '')
+      )
+    : [];
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(11, 37, 69);
+  doc.text(
+    `2. Exámenes Médicos Ocupacionales — EMO (${workerEmos.length})`,
+    m,
+    currentY
+  );
+
+  if (workerEmos.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Sin exámenes médicos ocupacionales registrados.', m, currentY + 5);
+    currentY += 8;
+  } else {
+    autoTable(doc, {
+      startY: currentY + 2.5,
+      margin: { left: m, right: m },
+      theme: 'grid',
+      headStyles: { fillColor: [67, 56, 202], textColor: 255, fontSize: 7.8 },
+      bodyStyles: { fontSize: 7.5 },
+      head: [['Tipo EMO', 'Fecha', 'Próx. EMO', 'Entidad / Médico', 'Aptitud', 'Hallazgos / Restricciones']],
+      body: workerEmos.map((emo) => {
+        const notes = [emo.findings, emo.restrictions].filter(Boolean).join(' | ');
+        return [
+          sanitizePdfText(emo.examType),
+          formatDateToDDMMYYYY(emo.examDate) || emo.examDate || '—',
+          emo.nextExamDate
+            ? formatDateToDDMMYYYY(emo.nextExamDate) || emo.nextExamDate
+            : '—',
+          sanitizePdfText([emo.entity, emo.physician].filter(Boolean).join(' · ') || '—'),
+          sanitizePdfText(emo.aptitude),
+          sanitizePdfText(notes || '—'),
+        ];
+      }),
+    });
+    currentY = getLastAutoTableY(doc);
+  }
+
+  // 3. Certificados de Alto Riesgo
+  currentY = currentY + 7;
   if (currentY > 250) {
     doc.addPage();
     currentY = 16;
@@ -826,7 +878,7 @@ export async function generateWorkerClinicalHistoryPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(11, 37, 69);
-  doc.text(`2. Certificados Médicos de Alto Riesgo (${data.certificates.length})`, m, currentY);
+  doc.text(`3. Certificados Médicos de Alto Riesgo (${data.certificates.length})`, m, currentY);
 
   if (data.certificates.length === 0) {
     doc.setFont('helvetica', 'italic');
@@ -863,7 +915,7 @@ export async function generateWorkerClinicalHistoryPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(11, 37, 69);
-  doc.text('3. Vigilancia en Grupos Prioritarios', m, currentY);
+  doc.text('4. Vigilancia en Grupos Prioritarios', m, currentY);
 
   if (!data.priorityRecord) {
     doc.setFont('helvetica', 'italic');
@@ -934,7 +986,7 @@ export async function generateWorkerClinicalHistoryPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(11, 37, 69);
-  doc.text('4. Registro de Inmunizaciones (Vacunación Ocupacional)', m, currentY);
+  doc.text('5. Registro de Inmunizaciones (Vacunación Ocupacional)', m, currentY);
 
   if (!data.immunizationRecord) {
     doc.setFont('helvetica', 'italic');
@@ -1010,7 +1062,7 @@ export async function generateWorkerClinicalHistoryPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(11, 37, 69);
-  doc.text(`5. Historial de Atenciones Médicas MD-19 (${data.morbidityRecords.length})`, m, currentY);
+  doc.text(`6. Historial de Atenciones Médicas MD-19 (${data.morbidityRecords.length})`, m, currentY);
 
   if (data.morbidityRecords.length === 0) {
     doc.setFont('helvetica', 'italic');
@@ -1189,10 +1241,11 @@ export async function generateWorkerVaccinationPdf(
     status: string;
   }
   const rowMetas: VacRowMeta[] = [];
-  const tableRows: string[][] = [];
+  const tableRows: RowInput[] = [];
 
   breakdown.forEach((vac, vacIdx) => {
-    vac.slots.forEach((slot) => {
+    const slotCount = vac.slots.length;
+    vac.slots.forEach((slot, slotIdx) => {
       const statusText =
         slot.status === 'applied'
           ? 'Aplicada'
@@ -1202,15 +1255,30 @@ export async function generateWorkerVaccinationPdf(
       const dateText =
         slot.status === 'missing' ? 'Sin registro' : slot.displayDate || slot.rawValue || '—';
       rowMetas.push({ vacIdx, status: statusText });
-      tableRows.push([
-        sanitizePdfText(vac.name),
+
+      const doseCells: CellInput[] = [
         sanitizePdfText(slot.label),
         statusText,
         sanitizePdfText(dateText),
         sanitizePdfText(slot.lote || '—'),
         sanitizePdfText(slot.aplicadoPor || '—'),
         sanitizePdfText(slot.institucion || '—'),
-      ]);
+      ];
+
+      if (slotIdx === 0) {
+        const vaccineCell: CellInput = {
+          content: sanitizePdfText(vac.name),
+          rowSpan: slotCount,
+          styles: {
+            valign: 'middle',
+            fontStyle: 'bold',
+            fillColor: vacIdx % 2 === 1 ? [248, 250, 252] : [255, 255, 255],
+          },
+        };
+        tableRows.push([vaccineCell, ...doseCells]);
+      } else {
+        tableRows.push(doseCells);
+      }
     });
   });
 

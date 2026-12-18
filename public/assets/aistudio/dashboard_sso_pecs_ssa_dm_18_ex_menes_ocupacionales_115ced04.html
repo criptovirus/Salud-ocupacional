@@ -1,0 +1,1371 @@
+<!DOCTYPE html>
+<html lang="es" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PECS-SSA-DM-18 | Exámenes Ocupacionales - PECKSAMBIENTE S.A.</title>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#ecfdf5', 100: '#d1fae5', 500: '#10b981',
+              600: '#059669', 700: '#047857', 800: '#065f46', 900: '#064e3b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <!-- SheetJS (xlsx) CDN para lectura rápida de todas las hojas -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- ExcelJS CDN para exportación conservando estilos y plantilla -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <!-- jsPDF & AutoTable CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    :root { --app-font-size: 14px; }
+    html { font-size: var(--app-font-size); }
+    body { font-family: 'Inter', system-ui, sans-serif; transition: background-color .2s, color .2s; }
+    /* Scrollbars suaves */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 9999px; }
+    .dark ::-webkit-scrollbar-thumb { background: #475569; }
+    /* Sticky headers para Matriz de 56 columnas */
+    .excel-table-wrap { max-height: calc(100vh - 280px); overflow: auto; }
+    .excel-table thead tr.group-row th { position: sticky; top: 0; z-index: 30; }
+    .excel-table thead tr.col-row th { position: sticky; top: 30px; z-index: 29; }
+    .excel-table th.sticky-col-1, .excel-table td.sticky-col-1 { position: sticky; left: 0; z-index: 20; }
+    .excel-table th.sticky-col-2, .excel-table td.sticky-col-2 { position: sticky; left: 48px; z-index: 20; }
+    .excel-table thead th.sticky-col-1, .excel-table thead th.sticky-col-2 { z-index: 40; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; color: #000 !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col">
+
+  <!-- TOAST / MENSAJES (sin alert/confirm) -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm no-print"></div>
+
+  <!-- HEADER COMPACTO -->
+  <header class="sticky top-0 z-50 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 shadow-sm no-print">
+    <div class="w-full px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <!-- Branding -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+            PECS-SSA-DM-18 <span class="text-emerald-600 dark:text-emerald-400 font-semibold">| Exámenes Ocupacionales</span>
+          </h1>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-2">
+            <span>PECKSAMBIENTE S.A.</span>
+            <span id="templateBadge" class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">Sin plantilla cargada (Datos demo)</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Controles de Header -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <button id="btnQuickNew" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+          <span class="hidden sm:inline">Nuevo Registro</span>
+        </button>
+
+        <!-- Escalado de fuente (A- / A / A+ y rueda del mouse) -->
+        <div id="fontScalerBox" title="Usa los botones o la rueda del mouse para ajustar el tamaño de fuente" class="flex items-center bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden select-none">
+          <button id="btnFontDec" class="px-2 py-1 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition">A-</button>
+          <span id="fontSizeIndicator" class="px-1.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 cursor-ns-resize">A</span>
+          <button id="btnFontInc" class="px-2 py-1 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition">A+</button>
+        </div>
+
+        <!-- Modo Oscuro / Claro -->
+        <button id="btnThemeToggle" title="Cambiar tema claro/oscuro" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-amber-400 transition">
+          <svg id="iconMoon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+          <svg id="iconSun" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707m12.728 0l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- NAVEGACIÓN POR PESTAÑAS -->
+    <nav class="w-full px-3 sm:px-5 flex items-center gap-1 overflow-x-auto border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/70">
+      <button data-tab="dashboard" class="tab-btn active px-3 py-2 text-xs font-semibold border-b-2 border-emerald-600 text-emerald-700 dark:text-emerald-400 whitespace-nowrap transition">
+        Dashboard / KPIs
+      </button>
+      <button data-tab="matrix" class="tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap transition">
+        Matriz Excel (56 Columnas)
+      </button>
+      <button data-tab="stats" class="tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap transition">
+        Estadísticas (Gráficos)
+      </button>
+      <button data-tab="data" class="tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap transition">
+        Datos / Plantilla &amp; Exportar
+      </button>
+    </nav>
+  </header>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="flex-1 w-full px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- ================= TAB 1: DASHBOARD / KPIs ================= -->
+    <section id="tab-dashboard" class="tab-panel space-y-4">
+      <!-- KPIs Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold uppercase tracking-wide">
+            <span>Total Activos</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+          </div>
+          <div id="kpiActivos" class="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">0</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Personal vigente en nómina</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-emerald-200 dark:border-emerald-900/50 shadow-sm">
+          <div class="flex items-center justify-between text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold uppercase tracking-wide">
+            <span>Exámenes Vigentes</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          </div>
+          <div id="kpiVigentes" class="mt-1 text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">0</div>
+          <div id="kpiVigentesPct" class="text-[11px] text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">0% cumplimiento</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-amber-200 dark:border-amber-900/50 shadow-sm">
+          <div class="flex items-center justify-between text-amber-700 dark:text-amber-400 text-[11px] font-semibold uppercase tracking-wide">
+            <span>Próximos (≤30 días)</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+          </div>
+          <div id="kpiProximos" class="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">0</div>
+          <div class="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">Alerta preventiva</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-rose-200 dark:border-rose-900/50 shadow-sm">
+          <div class="flex items-center justify-between text-rose-700 dark:text-rose-400 text-[11px] font-semibold uppercase tracking-wide">
+            <span>Vencidos</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          </div>
+          <div id="kpiVencidos" class="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-400">0</div>
+          <div class="text-[11px] text-rose-700/80 dark:text-rose-400/80 mt-0.5">Requieren reprogramación</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1">
+          <div class="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold uppercase tracking-wide">
+            <span>Retirados 2026</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+          </div>
+          <div id="kpiRetirados" class="mt-1 text-2xl font-extrabold text-slate-700 dark:text-slate-300">0</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Hoja RETIRADOS 2026</div>
+        </div>
+      </div>
+
+      <!-- Barra de Filtros -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl p-3 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center gap-2.5">
+        <div class="flex-1 min-w-[200px] relative">
+          <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/></svg>
+          <input id="filterSearch" type="text" placeholder="Buscar por nombre, ocupación o área..." class="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:ring-2 focus:ring-emerald-500 outline-none" />
+        </div>
+        <select id="filterViewStatus" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none">
+          <option value="ACTIVOS">Hoja: Activos (Ingreso y Periódicos)</option>
+          <option value="RETIRADOS">Hoja: Retirados 2026</option>
+        </select>
+        <select id="filterVigencia" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none">
+          <option value="">Vigencia: Todas</option>
+          <option value="VIGENTE">Vigente (Verde)</option>
+          <option value="PROXIMO">Próximo a vencer (Ámbar)</option>
+          <option value="VENCIDO">Vencido (Rojo)</option>
+        </select>
+        <select id="filterTipo" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none">
+          <option value="">Tipo Examen: Todos</option>
+          <option value="PREOCUPACIONAL">PREOCUPACIONAL</option>
+          <option value="PERIÓDICO">PERIÓDICO</option>
+          <option value="RETIRO">RETIRO</option>
+          <option value="REINTEGRO">REINTEGRO</option>
+        </select>
+        <select id="filterSexo" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none">
+          <option value="">Sexo: Todos</option>
+          <option value="MASCULINO">Masculino</option>
+          <option value="FEMENINO">Femenino</option>
+        </select>
+        <button id="btnClearFilters" class="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-medium transition">Limpiar</button>
+      </div>
+
+      <!-- Tabla Resumen Operativa -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+            Resumen de Trabajadores (<span id="summaryCount">0</span>)
+          </h2>
+          <div class="flex items-center gap-2 no-print">
+            <button id="btnCopyTSVQuick" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold transition">Copiar TSV (56 col)</button>
+            <button id="btnExportXLSXQuick" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition">Exportar .xlsx</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th class="py-2.5 px-3">N°</th>
+                <th class="py-2.5 px-3">Trabajador</th>
+                <th class="py-2.5 px-3">Ocupación / Área</th>
+                <th class="py-2.5 px-3">Tipo Examen</th>
+                <th class="py-2.5 px-3">Fecha Realizada</th>
+                <th class="py-2.5 px-3">Vencimiento (+12m)</th>
+                <th class="py-2.5 px-3">Vigencia</th>
+                <th class="py-2.5 px-3">IMC / Nutrición</th>
+                <th class="py-2.5 px-3 text-right no-print">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="summaryTableBody" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 2: MATRIZ EXCEL (56 COLUMNAS) ================= -->
+    <section id="tab-matrix" class="tab-panel hidden space-y-3">
+      <div class="bg-white dark:bg-slate-900 rounded-xl p-3 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xs font-bold text-slate-800 dark:text-slate-100">
+            Vista Fiel al Excel: <span class="text-emerald-600 dark:text-emerald-400">INGRESO Y PERIÓDICOS 2025-2026 / RETIRADOS 2026</span> (Columnas A–BD)
+          </h2>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Cabeceras agrupadas (Fila 7) y columnas (Fila 8) fijas con scroll horizontal. Estados clínicos alterados resaltados automáticamente.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnMatrixCopyTSV" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold transition">Copiar TSV (A–BD)</button>
+          <button id="btnMatrixExportXLSX" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">Descargar .xlsx</button>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="excel-table-wrap">
+          <table class="excel-table w-max min-w-full border-collapse text-[11px]">
+            <thead id="matrixTableHead"></thead>
+            <tbody id="matrixTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 3: ESTADÍSTICAS (GRÁFICOS) ================= -->
+    <section id="tab-stats" class="tab-panel hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">Cumplimiento / Vigencia de Exámenes</h3>
+          <div class="h-64 flex items-center justify-center"><canvas id="chartVigencia"></canvas></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">Distribución por Tipo de Examen</h3>
+          <div class="h-64"><canvas id="chartTipo"></canvas></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">Grupo de Edad y Sexo (Apilado)</h3>
+          <div class="h-64"><canvas id="chartEdadSexo"></canvas></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">Valoración Nutricional (IMC)</h3>
+          <div class="h-64"><canvas id="chartNutricion"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 4: DATOS / PLANTILLA & EXPORTAR ================= -->
+    <section id="tab-data" class="tab-panel hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Carga de Plantilla Excel -->
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+            1. Cargar Plantilla Excel Oficial (.xlsx)
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Sube tu archivo <strong>PECS-SSA-DM-18. Matriz de Resultados de Examenes Ocupacionales 2026 - PECKSAMBIENTE.xlsx</strong>. El sistema guarda el binario en memoria/localStorage para conservar todas sus hojas, cabeceras, colores y estilos al exportar.
+          </p>
+          <div id="dropZone" class="border-2 border-dashed border-emerald-400/70 dark:border-emerald-700 rounded-xl p-6 text-center bg-emerald-50/40 dark:bg-emerald-950/20 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer">
+            <input id="excelFileInput" type="file" accept=".xlsx,.xls" class="hidden" />
+            <svg class="w-10 h-10 mx-auto text-emerald-600 dark:text-emerald-400 mb-2" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
+            </svg>
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">Arrastra tu archivo .xlsx aquí o haz clic para seleccionar</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Lee automáticamente 'INGRESO Y PERIÓDICOS 2025-2026' y 'RETIRADOS 2026' desde fila 9</p>
+          </div>
+          <div id="templateInfoBox" class="hidden p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs space-y-1"></div>
+        </div>
+
+        <!-- Exportación y Respaldos -->
+        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+            2. Exportación Conservando Formato y Respaldos
+          </h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button id="btnExportXLSX" class="p-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-left transition shadow-sm">
+              <div class="text-xs font-bold">Exportar Excel (.xlsx)</div>
+              <div class="text-[10px] opacity-90">Inyecta en plantilla original con ExcelJS</div>
+            </button>
+            <button id="btnCopyTSV" class="p-3 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-left transition shadow-sm">
+              <div class="text-xs font-bold">Copiar TSV (56 Columnas)</div>
+              <div class="text-[10px] opacity-90">Listo para pegar en Excel fila 9</div>
+            </button>
+            <button id="btnExportPDF" class="p-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-left transition shadow-sm">
+              <div class="text-xs font-bold">Reporte Ejecutivo PDF</div>
+              <div class="text-[10px] opacity-90">KPIs y tabla principal (jsPDF)</div>
+            </button>
+            <button id="btnPrint" class="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-left transition shadow-sm">
+              <div class="text-xs font-bold">Imprimir Vista Actual</div>
+              <div class="text-[10px] opacity-90">Formato limpio @media print</div>
+            </button>
+            <button id="btnExportJSON" class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-left transition">
+              <div class="text-xs font-bold">Exportar Respaldo .json</div>
+              <div class="text-[10px] text-slate-500">Guarda activos y retirados</div>
+            </button>
+            <label class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-left transition cursor-pointer">
+              <div class="text-xs font-bold">Importar Respaldo .json</div>
+              <div class="text-[10px] text-slate-500">Restaura una copia previa</div>
+              <input id="jsonFileInput" type="file" accept=".json" class="hidden" />
+            </label>
+          </div>
+          <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <span class="text-[11px] text-slate-500">¿Restablecer datos de demostración?</span>
+            <button id="btnResetDemo" class="text-[11px] font-semibold text-rose-600 hover:underline">Restaurar datos demo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Explorador de otras hojas del Excel cargado -->
+      <div id="otherSheetsCard" class="hidden bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">Otras Hojas del Excel Cargado</h3>
+          <select id="otherSheetSelect" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none"></select>
+        </div>
+        <div class="max-h-72 overflow-auto border border-slate-200 dark:border-slate-700 rounded-lg">
+          <table id="otherSheetTable" class="w-max min-w-full text-[11px] border-collapse"></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL CRUD (56 COLUMNAS ORGANIZADAS POR SECCIONES) -->
+  <div id="crudModal" class="fixed inset-0 z-[80] hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4 no-print">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-4xl max-h-[92vh] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
+        <h3 id="modalTitle" class="text-sm font-bold text-slate-900 dark:text-white">Registrar Examen Ocupacional</h3>
+        <button id="btnCloseModal" class="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500">✕</button>
+      </div>
+      <!-- Pestañas internas del modal -->
+      <div id="modalTabs" class="flex items-center gap-1 px-4 pt-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto text-[11px] font-semibold"></div>
+      <!-- Formulario -->
+      <form id="crudForm" class="flex-1 overflow-y-auto p-4 space-y-4">
+        <div id="modalFieldsContainer" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
+      </form>
+      <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
+        <span class="text-[11px] text-slate-500 dark:text-slate-400">Grupo de edad, IMC y estados clínicos se calculan automáticamente.</span>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btnCancelModal" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-semibold">Cancelar</button>
+          <button type="submit" form="crudForm" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm">Guardar Registro</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL RETIRAR TRABAJADOR (sin prompt/confirm) -->
+  <div id="retireModal" class="fixed inset-0 z-[90] hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 no-print">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-sm rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+      <h3 class="text-sm font-bold text-slate-900 dark:text-white">Registrar Retiro de Trabajador</h3>
+      <p id="retireWorkerName" class="text-xs text-slate-600 dark:text-slate-300"></p>
+      <div>
+        <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Fecha de Retiro</label>
+        <input id="retireDateInput" type="date" class="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="btnCancelRetire" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-semibold">Cancelar</button>
+        <button id="btnConfirmRetire" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Mover a Retirados 2026</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* =====================================================================
+       DEFINICIÓN EXACTA DE LAS 56 COLUMNAS (A - BD) DE PECS-SSA-DM-18
+       ===================================================================== */
+    const COLUMN_GROUPS = [
+      { id: 'gen', title: 'INFORMACIÓN GENERAL', start: 0, end: 11, color: 'bg-emerald-700 text-white' },
+      { id: 'bio', title: 'BIOMETRÍA HEMÁTICA', start: 12, end: 16, color: 'bg-sky-700 text-white' },
+      { id: 'qui', title: 'QUÍMICA SANGUÍNEA', start: 17, end: 36, color: 'bg-indigo-700 text-white' },
+      { id: 'lab', title: 'LABORATORIO', start: 37, end: 39, color: 'bg-purple-700 text-white' },
+      { id: 'esp', title: 'EXÁMENES ESPECIALES', start: 40, end: 48, color: 'bg-teal-700 text-white' },
+      { id: 'ant', title: 'ANTROPOMETRÍA', start: 49, end: 53, color: 'bg-amber-700 text-white' },
+      { id: 'dia', title: 'DIAGNÓSTICO Y RECOMENDACIONES', start: 54, end: 55, color: 'bg-slate-700 text-white' }
+    ];
+
+    const COLUMNS = [
+      'N°', 'NOMBRES Y APELLIDOS', 'SEXO', 'EDAD', 'GRUPO DE EDAD', 'FECHA REALIZADA',
+      'OCUPACIÓN', 'TIPO DE EXÁMEN', 'AREA DE TRABAJO', 'ALERGIAS', 'TABACO', 'ALCOHOL',
+      'HGB', 'ESTADO HGB', 'HTO', 'PLAQUETAS', 'G SANGUÍNEO',
+      'GLUCOSA', 'ESTD GLUCOSA', 'ÚREA', 'ESTD UREA', 'CREATININA', 'ESTD CREATINA',
+      'AC. ÚRICO', 'ESTD URICO', 'COLESTEROL', 'ESTD COLESTEROL', 'TRIGLICÉRIDOS', 'ESTD TRIGLICERIO',
+      'HDL', 'ESTD HDL', 'LDL', 'ESTD LDL', 'TGO/AST', 'ESTD TGO', 'TGP/ALT', 'ESTD TGP',
+      'COPROANÁLISIS', 'UROANÁLISIS', 'TEST DE DROGAS',
+      'AGUDEZA VISUAL', 'AUDIOMETRÍA', 'ESPIROMETRÍA', 'EKG', 'RX COLUMNA CERVICAL',
+      'RX DE TORAX', 'RX DE COLUMNA LUMBAR', 'TEST EPWORHT', 'TEST BENDER',
+      'PESO', 'TALLA', 'CIRC. ABDOMINAL', 'IMC', 'VALORACIÓN NUTRICIONAL',
+      'DIAGNÓSTICO', 'RECOMENDACIONES'
+    ];
+
+    const STORAGE_KEY_ACTIVOS = 'pecs_sso_activos_v1';
+    const STORAGE_KEY_RETIRADOS = 'pecs_sso_retirados_v1';
+    const STORAGE_KEY_TEMPLATE = 'pecs_sso_template_b64_v1';
+    const STORAGE_KEY_THEME = 'pecs_sso_theme_v1';
+    const STORAGE_KEY_FONT = 'pecs_sso_font_v1';
+
+    let activos = [];
+    let retirados = [];
+    let templateBase64 = null;
+    let templateFileName = null;
+    let otherSheetsData = {};
+    let editingState = { index: null, list: 'ACTIVOS' };
+    let retireTargetIdx = null;
+    let charts = {};
+
+    /* =====================================================================
+       DATOS DE EJEMPLO REALISTAS (PECKSAMBIENTE S.A.)
+       ===================================================================== */
+    function makeRecord(arr) {
+      const rec = {};
+      COLUMNS.forEach((col, i) => { rec[col] = arr[i] !== undefined ? arr[i] : ''; });
+      return autoCalcRecord(rec);
+    }
+
+    function getDemoActivos() {
+      const today = new Date();
+      const fmt = (daysAgo) => {
+        const d = new Date(today);
+        d.setDate(d.getDate() - daysAgo);
+        return d.toISOString().split('T')[0];
+      };
+      return [
+        makeRecord([1, 'MENDOZA VARGAS CARLOS ANDRÉS', 'MASCULINO', 34, '', fmt(120), 'TÉCNICO AMBIENTAL', 'PERIÓDICO', 'OPERACIONES', 'NO REFIERE', 'NO', 'OCASIONAL', '15.2', '', '45.1', '245000', 'O+', '92', '', '28', '', '0.95', '', '5.4', '', '182', '', '130', '', '48', '', '108', '', '24', '', '26', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/20', 'NORMAL', 'NORMAL', 'SIN ALTERACIONES', 'NO APLICA', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', '72', '1.74', '86', '', '', 'APTO PARA EL PUESTO', 'Mantener hábitos saludables y control anual.']),
+        makeRecord([2, 'SALAZAR QUINTERO MARÍA JOSÉ', 'FEMENINO', 28, '', fmt(345), 'INGENIERA DE CALIDAD', 'PERIÓDICO', 'LABORATORIO', 'PENICILINA', 'NO', 'NO', '13.4', '', '40.2', '268000', 'A+', '108', '', '24', '', '0.78', '', '4.6', '', '215', '', '165', '', '52', '', '130', '', '21', '', '19', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/25 CORREGIDA', 'NORMAL', 'NORMAL', 'NORMAL', 'NO APLICA', 'NORMAL', 'NO APLICA', 'NORMAL', 'NORMAL', '64', '1.62', '82', '', '', 'APTO CON OBSERVACIONES', 'Control nutricional y repetir perfil lipídico en 6 meses.']),
+        makeRecord([3, 'TORRES GUZMÁN LUIS FERNANDO', 'MASCULINO', 47, '', fmt(385), 'CONDUCTOR DE VEHÍCULO PESADO', 'PERIÓDICO', 'LOGÍSTICA', 'NO REFIERE', 'EXFUMADOR', 'OCASIONAL', '14.8', '', '44.0', '210000', 'O+', '128', '', '36', '', '1.10', '', '7.4', '', '238', '', '210', '', '38', '', '158', '', '38', '', '45', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/20', 'HIPOACUSIA LEVE OI', 'NORMAL', 'NORMAL', 'NO APLICA', 'NORMAL', 'CAMBIOS DEGENERATIVOS LEVES', 'NORMAL', 'NORMAL', '89', '1.70', '104', '', '', 'APTO CON RESTRICCIONES', 'Reprogramar examen periódico urgente. Uso estricto de EPP auditivo y faja lumbar preventiva.']),
+        makeRecord([4, 'PAREDES LÓPEZ DIANA CAROLINA', 'FEMENINO', 24, '', fmt(60), 'ASISTENTE SSO', 'PREOCUPACIONAL', 'SEGURIDAD Y SALUD', 'NO REFIERE', 'NO', 'NO', '12.8', '', '38.5', '290000', 'B+', '88', '', '22', '', '0.72', '', '4.1', '', '168', '', '110', '', '58', '', '88', '', '18', '', '16', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/20', 'NORMAL', 'NORMAL', 'NO APLICA', 'NO APLICA', 'NORMAL', 'NO APLICA', 'NORMAL', 'NORMAL', '56', '1.63', '74', '', '', 'APTO SIN RESTRICCIONES', 'Continuar actividad física regular.']),
+        makeRecord([5, 'CHÁVEZ MOREIRA JORGE ENRIQUE', 'MASCULINO', 53, '', fmt(200), 'OPERADOR DE PLANTA', 'REINTEGRO', 'PLANTA DE TRATAMIENTO', 'POLVO', 'NO', 'NO', '14.1', '', '42.3', '230000', 'O-', '96', '', '31', '', '1.02', '', '6.1', '', '198', '', '148', '', '44', '', '124', '', '29', '', '31', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/30', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', '78', '1.68', '94', '', '', 'APTO PARA EL PUESTO', 'Pausas activas cada 2 horas.']),
+        makeRecord([6, 'ALVARADO RUIZ SOFÍA VALENTINA', 'FEMENINO', 39, '', fmt(350), 'SUPERVISORA AMBIENTAL', 'PERIÓDICO', 'GESTIÓN AMBIENTAL', 'NO REFIERE', 'NO', 'OCASIONAL', '13.1', '', '39.4', '255000', 'A-', '91', '', '25', '', '0.81', '', '4.8', '', '176', '', '125', '', '55', '', '96', '', '20', '', '22', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/20', 'NORMAL', 'NORMAL', 'NORMAL', 'NO APLICA', 'NORMAL', 'NO APLICA', 'NORMAL', 'NORMAL', '60', '1.65', '78', '', '', 'APTO PARA EL PUESTO', 'Renovar examen periódico en menos de 30 días.'])
+      ];
+    }
+
+    function getDemoRetirados() {
+      const r = makeRecord([1, 'GÓMEZ HERRERA PEDRO PABLO', 'MASCULINO', 42, '', '2026-02-15', 'AUXILIAR DE BODEGA', 'RETIRO', 'LOGÍSTICA', 'NO REFIERE', 'NO', 'NO', '14.5', '', '43.1', '220000', 'O+', '95', '', '29', '', '0.92', '', '5.5', '', '188', '', '140', '', '46', '', '114', '', '25', '', '27', '', 'NORMAL', 'NORMAL', 'NEGATIVO', '20/20', 'NORMAL', 'NORMAL', 'NORMAL', 'NO APLICA', 'NORMAL', 'NORMAL', 'NORMAL', 'NORMAL', '74', '1.72', '88', '', '', 'EXAMEN DE RETIRO SATISFACTORIO', 'Egreso sin patología ocupacional atribuible.']);
+      r._fechaRetiro = '2026-02-20';
+      return [r];
+    }
+
+    /* =====================================================================
+       CÁLCULOS CLÍNICOS AUTOMÁTICOS Y VIGENCIA (+12 MESES)
+       ===================================================================== */
+    function parseNum(v) {
+      if (v === null || v === undefined || v === '') return NaN;
+      const n = parseFloat(String(v).replace(',', '.').replace(/[^\d.-]/g, ''));
+      return isNaN(n) ? NaN : n;
+    }
+
+    function calcGrupoEdad(edadVal) {
+      const e = parseNum(edadVal);
+      if (isNaN(e)) return '';
+      if (e <= 19) return '18-19 AÑOS';
+      if (e <= 29) return '20-29 AÑOS';
+      if (e <= 39) return '30-39 AÑOS';
+      if (e <= 49) return '40-49 AÑOS';
+      if (e <= 59) return '50-59 AÑOS';
+      return '60 MAS AÑOS';
+    }
+
+    function autoCalcRecord(rec) {
+      // Grupo de edad
+      if (rec['EDAD']) rec['GRUPO DE EDAD'] = calcGrupoEdad(rec['EDAD']);
+
+      // Estados clínicos automáticos
+      const sexo = String(rec['SEXO'] || '').toUpperCase();
+      const hgb = parseNum(rec['HGB']);
+      if (!isNaN(hgb)) {
+        const min = sexo.startsWith('F') ? 12.0 : 13.0;
+        const max = sexo.startsWith('F') ? 16.0 : 17.5;
+        rec['ESTADO HGB'] = hgb < min ? 'BAJO' : (hgb > max ? 'ALTO' : 'NORMAL');
+      }
+      const glu = parseNum(rec['GLUCOSA']);
+      if (!isNaN(glu)) rec['ESTD GLUCOSA'] = glu < 70 ? 'BAJO' : (glu <= 100 ? 'NORMAL' : (glu <= 125 ? 'ELEVADO' : 'ALTO'));
+
+      const urea = parseNum(rec['ÚREA']);
+      if (!isNaN(urea)) rec['ESTD UREA'] = urea < 10 ? 'BAJO' : (urea <= 50 ? 'NORMAL' : 'ALTO');
+
+      const crea = parseNum(rec['CREATININA']);
+      if (!isNaN(crea)) {
+        const maxC = sexo.startsWith('F') ? 1.1 : 1.3;
+        rec['ESTD CREATINA'] = crea < 0.6 ? 'BAJO' : (crea <= maxC ? 'NORMAL' : 'ALTO');
+      }
+      const uri = parseNum(rec['AC. ÚRICO']);
+      if (!isNaN(uri)) {
+        const maxU = sexo.startsWith('F') ? 6.0 : 7.0;
+        rec['ESTD URICO'] = uri < 2.5 ? 'BAJO' : (uri <= maxU ? 'NORMAL' : 'ALTO');
+      }
+      const col = parseNum(rec['COLESTEROL']);
+      if (!isNaN(col)) rec['ESTD COLESTEROL'] = col <= 200 ? 'NORMAL' : 'ALTO';
+
+      const trig = parseNum(rec['TRIGLICÉRIDOS']);
+      if (!isNaN(trig)) rec['ESTD TRIGLICERIO'] = trig <= 150 ? 'NORMAL' : 'ALTO';
+
+      const hdl = parseNum(rec['HDL']);
+      if (!isNaN(hdl)) rec['ESTD HDL'] = hdl < 40 ? 'BAJO' : 'NORMAL';
+
+      const ldl = parseNum(rec['LDL']);
+      if (!isNaN(ldl)) rec['ESTD LDL'] = ldl <= 130 ? 'NORMAL' : 'ALTO';
+
+      const tgo = parseNum(rec['TGO/AST']);
+      if (!isNaN(tgo)) rec['ESTD TGO'] = tgo <= 40 ? 'NORMAL' : 'ALTO';
+
+      const tgp = parseNum(rec['TGP/ALT']);
+      if (!isNaN(tgp)) rec['ESTD TGP'] = tgp <= 41 ? 'NORMAL' : 'ALTO';
+
+      // IMC y Valoración Nutricional
+      const peso = parseNum(rec['PESO']);
+      let talla = parseNum(rec['TALLA']);
+      if (!isNaN(peso) && !isNaN(talla) && talla > 0) {
+        if (talla > 3) talla = talla / 100; // si ingresaron en cm
+        const imc = peso / (talla * talla);
+        rec['IMC'] = imc.toFixed(2);
+        if (imc < 18.5) rec['VALORACIÓN NUTRICIONAL'] = 'BAJO PESO';
+        else if (imc < 25) rec['VALORACIÓN NUTRICIONAL'] = 'NORMAL';
+        else if (imc < 30) rec['VALORACIÓN NUTRICIONAL'] = 'SOBREPESO';
+        else if (imc < 35) rec['VALORACIÓN NUTRICIONAL'] = 'OBESIDAD GI';
+        else if (imc < 40) rec['VALORACIÓN NUTRICIONAL'] = 'OBESIDAD GII';
+        else rec['VALORACIÓN NUTRICIONAL'] = 'OBESIDAD GIII';
+      }
+      return rec;
+    }
+
+    function getVigenciaInfo(fechaStr) {
+      if (!fechaStr) return { status: 'SIN_FECHA', label: 'Sin fecha', vence: '', daysLeft: null, badge: 'bg-slate-200 text-slate-700' };
+      const d = new Date(fechaStr + (String(fechaStr).length === 10 ? 'T00:00:00' : ''));
+      if (isNaN(d.getTime())) return { status: 'SIN_FECHA', label: String(fechaStr), vence: '', daysLeft: null, badge: 'bg-slate-200 text-slate-700' };
+      const vence = new Date(d);
+      vence.setFullYear(vence.getFullYear() + 1);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const daysLeft = Math.round((vence - today) / (1000 * 60 * 60 * 24));
+      const venceStr = vence.toISOString().split('T')[0];
+      if (daysLeft < 0) return { status: 'VENCIDO', label: `Vencido (${Math.abs(daysLeft)}d)`, vence: venceStr, daysLeft, badge: 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300 border border-rose-300 dark:border-rose-700' };
+      if (daysLeft <= 30) return { status: 'PROXIMO', label: `Vence en ${daysLeft}d`, vence: venceStr, daysLeft, badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 border border-amber-300 dark:border-amber-700' };
+      return { status: 'VIGENTE', label: `Vigente (${daysLeft}d)`, vence: venceStr, daysLeft, badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700' };
+    }
+
+    function renumberAll() {
+      activos.forEach((r, i) => { r['N°'] = i + 1; });
+      retirados.forEach((r, i) => { r['N°'] = i + 1; });
+    }
+
+    /* =====================================================================
+       PERSISTENCIA LOCALSTORAGE
+       ===================================================================== */
+    function saveData() {
+      try {
+        renumberAll();
+        localStorage.setItem(STORAGE_KEY_ACTIVOS, JSON.stringify(activos));
+        localStorage.setItem(STORAGE_KEY_RETIRADOS, JSON.stringify(retirados));
+      } catch (e) {
+        showToast('No se pudo guardar en localStorage (límite de espacio).', 'error');
+      }
+    }
+
+    function loadData() {
+      try {
+        const a = localStorage.getItem(STORAGE_KEY_ACTIVOS);
+        const r = localStorage.getItem(STORAGE_KEY_RETIRADOS);
+        activos = a ? JSON.parse(a) : getDemoActivos();
+        retirados = r ? JSON.parse(r) : getDemoRetirados();
+        const t = localStorage.getItem(STORAGE_KEY_TEMPLATE);
+        if (t) {
+          const parsed = JSON.parse(t);
+          templateBase64 = parsed.b64;
+          templateFileName = parsed.name;
+          updateTemplateUI();
+        }
+      } catch (e) {
+        activos = getDemoActivos();
+        retirados = getDemoRetirados();
+      }
+      renumberAll();
+    }
+
+    /* =====================================================================
+       TOAST HELPER (sin alert)
+       ===================================================================== */
+    function showToast(msg, type = 'success') {
+      const box = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white',
+        info: 'bg-slate-800 text-white'
+      };
+      el.className = `${colors[type] || colors.info} px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 transition-all`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3200);
+    }
+
+    /* =====================================================================
+       FILTRADO Y RENDERIZADO
+       ===================================================================== */
+    function getFilteredList() {
+      const view = document.getElementById('filterViewStatus').value;
+      const source = view === 'RETIRADOS' ? retirados : activos;
+      const q = document.getElementById('filterSearch').value.trim().toLowerCase();
+      const vig = document.getElementById('filterVigencia').value;
+      const tipo = document.getElementById('filterTipo').value;
+      const sexo = document.getElementById('filterSexo').value;
+
+      return source.filter((r) => {
+        if (q) {
+          const hay = `${r['NOMBRES Y APELLIDOS']} ${r['OCUPACIÓN']} ${r['AREA DE TRABAJO']}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (vig) {
+          const info = getVigenciaInfo(r['FECHA REALIZADA']);
+          if (info.status !== vig) return false;
+        }
+        if (tipo && String(r['TIPO DE EXÁMEN'] || '').toUpperCase() !== tipo) return false;
+        if (sexo && String(r['SEXO'] || '').toUpperCase() !== sexo) return false;
+        return true;
+      });
+    }
+
+    function renderKPIs() {
+      let vig = 0, prox = 0, venc = 0;
+      activos.forEach(r => {
+        const s = getVigenciaInfo(r['FECHA REALIZADA']).status;
+        if (s === 'VIGENTE') vig++;
+        else if (s === 'PROXIMO') prox++;
+        else if (s === 'VENCIDO') venc++;
+      });
+      const total = activos.length;
+      document.getElementById('kpiActivos').textContent = total;
+      document.getElementById('kpiVigentes').textContent = vig;
+      document.getElementById('kpiVigentesPct').textContent = total ? `${Math.round((vig / total) * 100)}% cumplimiento` : '0% cumplimiento';
+      document.getElementById('kpiProximos').textContent = prox;
+      document.getElementById('kpiVencidos').textContent = venc;
+      document.getElementById('kpiRetirados').textContent = retirados.length;
+    }
+
+    function renderSummaryTable() {
+      const list = getFilteredList();
+      const view = document.getElementById('filterViewStatus').value;
+      const source = view === 'RETIRADOS' ? retirados : activos;
+      document.getElementById('summaryCount').textContent = list.length;
+
+      const tbody = document.getElementById('summaryTableBody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-slate-400">No hay registros que coincidan con los filtros.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map((r) => {
+        const origIdx = source.indexOf(r);
+        const vig = getVigenciaInfo(r['FECHA REALIZADA']);
+        const nut = r['VALORACIÓN NUTRICIONAL'] || '-';
+        const nutBad = /OBESIDAD|SOBREPESO|BAJO/.test(nut);
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition">
+            <td class="py-2.5 px-3 font-bold text-slate-500">${r['N°']}</td>
+            <td class="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">${r['NOMBRES Y APELLIDOS'] || '-'}</td>
+            <td class="py-2.5 px-3">
+              <div class="font-medium">${r['OCUPACIÓN'] || '-'}</div>
+              <div class="text-[10px] text-slate-500">${r['AREA DE TRABAJO'] || ''}</div>
+            </td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold">${r['TIPO DE EXÁMEN'] || '-'}</span></td>
+            <td class="py-2.5 px-3 whitespace-nowrap">${r['FECHA REALIZADA'] || '-'}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap font-medium">${vig.vence || '-'}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${vig.badge}">${vig.label}</span></td>
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              <span class="font-semibold">${r['IMC'] || '-'}</span>
+              <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded ${nutBad ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}">${nut}</span>
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap no-print">
+              <button onclick="openEditModal('${view}', ${origIdx})" class="px-2 py-1 rounded bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 text-[10px] font-semibold hover:bg-sky-200 transition">Editar</button>
+              ${view === 'ACTIVOS'
+                ? `<button onclick="openRetireModal(${origIdx})" class="px-2 py-1 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-[10px] font-semibold hover:bg-amber-200 transition ml-1">Retirar</button>`
+                : `<button onclick="reactivateWorker(${origIdx})" class="px-2 py-1 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold hover:bg-emerald-200 transition ml-1">Reactivar</button>`
+              }
+              <button onclick="deleteRecord('${view}', ${origIdx})" class="px-2 py-1 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-[10px] font-semibold hover:bg-rose-200 transition ml-1">✕</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderMatrixTable() {
+      const thead = document.getElementById('matrixTableHead');
+      let gRow = '<tr class="group-row">';
+      COLUMN_GROUPS.forEach((g) => {
+        const span = g.end - g.start + 1;
+        gRow += `<th colspan="${span}" class="${g.color} px-2 py-1.5 text-center font-bold border border-white/20 text-[10px] tracking-wide whitespace-nowrap">${g.title}</th>`;
+      });
+      gRow += '</tr>';
+
+      let cRow = '<tr class="col-row bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">';
+      COLUMNS.forEach((col, i) => {
+        const sticky = i === 0 ? 'sticky-col-1 bg-slate-200 dark:bg-slate-800 min-w-[48px]' : (i === 1 ? 'sticky-col-2 bg-slate-200 dark:bg-slate-800 min-w-[200px]' : '');
+        cRow += `<th class="${sticky} px-2 py-2 border border-slate-300 dark:border-slate-700 text-left font-bold whitespace-nowrap">${col}</th>`;
+      });
+      cRow += '</tr>';
+      thead.innerHTML = gRow + cRow;
+
+      const list = getFilteredList();
+      const tbody = document.getElementById('matrixTableBody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="56" class="py-8 text-center text-slate-400">Sin datos para mostrar.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map((r) => {
+        const vig = getVigenciaInfo(r['FECHA REALIZADA']);
+        let cells = '';
+        COLUMNS.forEach((col, i) => {
+          let val = r[col] !== undefined && r[col] !== null ? String(r[col]) : '';
+          let cls = 'px-2 py-1.5 border border-slate-200 dark:border-slate-800 whitespace-nowrap';
+          if (i === 0) cls += ' sticky-col-1 bg-white dark:bg-slate-900 font-bold text-center';
+          if (i === 1) cls += ' sticky-col-2 bg-white dark:bg-slate-900 font-semibold';
+          if (col === 'FECHA REALIZADA') {
+            if (vig.status === 'VENCIDO') cls += ' bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-200 font-bold';
+            else if (vig.status === 'PROXIMO') cls += ' bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 font-bold';
+            else if (vig.status === 'VIGENTE') cls += ' bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 font-bold';
+          }
+          if (col.startsWith('ESTD') || col === 'ESTADO HGB') {
+            if (/ALTO|ELEVADO|BAJO/.test(val.toUpperCase())) cls += ' bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 font-bold';
+            else if (val.toUpperCase() === 'NORMAL') cls += ' text-emerald-700 dark:text-emerald-400';
+          }
+          if (col === 'VALORACIÓN NUTRICIONAL' && /OBESIDAD|SOBREPESO/.test(val.toUpperCase())) {
+            cls += ' bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 font-semibold';
+          }
+          cells += `<td class="${cls}">${val}</td>`;
+        });
+        return `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">${cells}</tr>`;
+      }).join('');
+    }
+
+    function renderCharts() {
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148,163,184,0.15)' : 'rgba(148,163,184,0.25)';
+
+      Object.values(charts).forEach(c => c && c.destroy());
+
+      // 1. Vigencia
+      let vig = 0, prox = 0, venc = 0;
+      activos.forEach(r => {
+        const s = getVigenciaInfo(r['FECHA REALIZADA']).status;
+        if (s === 'VIGENTE') vig++; else if (s === 'PROXIMO') prox++; else if (s === 'VENCIDO') venc++;
+      });
+      charts.vigencia = new Chart(document.getElementById('chartVigencia'), {
+        type: 'doughnut',
+        data: {
+          labels: ['Vigente', 'Próximo (≤30d)', 'Vencido'],
+          datasets: [{ data: [vig, prox, venc], backgroundColor: ['#10b981', '#f59e0b', '#ef4444'], borderWidth: 0 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: textColor } } } }
+      });
+
+      // 2. Tipo de examen
+      const tipoCounts = {};
+      activos.forEach(r => { const t = r['TIPO DE EXÁMEN'] || 'OTRO'; tipoCounts[t] = (tipoCounts[t] || 0) + 1; });
+      charts.tipo = new Chart(document.getElementById('chartTipo'), {
+        type: 'bar',
+        data: {
+          labels: Object.keys(tipoCounts),
+          datasets: [{ label: 'Trabajadores', data: Object.values(tipoCounts), backgroundColor: '#0284c7', borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: textColor }, grid: { display: false } }, y: { ticks: { color: textColor, stepSize: 1 }, grid: { color: gridColor } } } }
+      });
+
+      // 3. Grupo de Edad y Sexo
+      const grupos = ['18-19 AÑOS', '20-29 AÑOS', '30-39 AÑOS', '40-49 AÑOS', '50-59 AÑOS', '60 MAS AÑOS'];
+      const masc = grupos.map(g => activos.filter(r => r['GRUPO DE EDAD'] === g && String(r['SEXO']).toUpperCase().startsWith('M')).length);
+      const fem = grupos.map(g => activos.filter(r => r['GRUPO DE EDAD'] === g && String(r['SEXO']).toUpperCase().startsWith('F')).length);
+      charts.edadSexo = new Chart(document.getElementById('chartEdadSexo'), {
+        type: 'bar',
+        data: {
+          labels: grupos,
+          datasets: [
+            { label: 'Masculino', data: masc, backgroundColor: '#3b82f6', borderRadius: 4 },
+            { label: 'Femenino', data: fem, backgroundColor: '#ec4899', borderRadius: 4 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: textColor } } }, scales: { x: { stacked: true, ticks: { color: textColor }, grid: { display: false } }, y: { stacked: true, ticks: { color: textColor, stepSize: 1 }, grid: { color: gridColor } } } }
+      });
+
+      // 4. Valoración Nutricional
+      const nutCounts = {};
+      activos.forEach(r => { const n = r['VALORACIÓN NUTRICIONAL'] || 'SIN DATO'; nutCounts[n] = (nutCounts[n] || 0) + 1; });
+      charts.nutricion = new Chart(document.getElementById('chartNutricion'), {
+        type: 'bar',
+        data: {
+          labels: Object.keys(nutCounts),
+          datasets: [{ label: 'Cantidad', data: Object.values(nutCounts), backgroundColor: '#10b981', borderRadius: 6 }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: textColor, stepSize: 1 }, grid: { color: gridColor } }, y: { ticks: { color: textColor }, grid: { display: false } } } }
+      });
+    }
+
+    function renderAll() {
+      renderKPIs();
+      renderSummaryTable();
+      renderMatrixTable();
+      renderCharts();
+    }
+
+    /* =====================================================================
+       MODAL CRUD (56 COLUMNAS POR SECCIONES)
+       ===================================================================== */
+    let activeModalGroup = COLUMN_GROUPS[0].id;
+    let draftRecord = {};
+
+    function openCreateModal() {
+      editingState = { index: null, list: 'ACTIVOS' };
+      draftRecord = {};
+      COLUMNS.forEach(c => { draftRecord[c] = ''; });
+      draftRecord['N°'] = activos.length + 1;
+      draftRecord['FECHA REALIZADA'] = new Date().toISOString().split('T')[0];
+      draftRecord['TIPO DE EXÁMEN'] = 'PERIÓDICO';
+      document.getElementById('modalTitle').textContent = 'Registrar Nuevo Examen Ocupacional';
+      activeModalGroup = 'gen';
+      renderModalTabsAndFields();
+      document.getElementById('crudModal').classList.remove('hidden');
+      document.getElementById('crudModal').classList.add('flex');
+    }
+
+    window.openEditModal = function (listName, idx) {
+      editingState = { index: idx, list: listName };
+      const source = listName === 'RETIRADOS' ? retirados : activos;
+      draftRecord = { ...source[idx] };
+      document.getElementById('modalTitle').textContent = `Editar Registro #${draftRecord['N°']} - ${draftRecord['NOMBRES Y APELLIDOS']}`;
+      activeModalGroup = 'gen';
+      renderModalTabsAndFields();
+      document.getElementById('crudModal').classList.remove('hidden');
+      document.getElementById('crudModal').classList.add('flex');
+    };
+
+    function renderModalTabsAndFields() {
+      const tabsEl = document.getElementById('modalTabs');
+      tabsEl.innerHTML = COLUMN_GROUPS.map(g => {
+        const active = g.id === activeModalGroup;
+        return `<button type="button" data-mgroup="${g.id}" class="px-2.5 py-2 border-b-2 whitespace-nowrap transition ${active ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400' : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-white'}">${g.title}</button>`;
+      }).join('');
+      tabsEl.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncDraftFromInputs();
+          activeModalGroup = btn.dataset.mgroup;
+          renderModalTabsAndFields();
+        });
+      });
+
+      const grp = COLUMN_GROUPS.find(g => g.id === activeModalGroup);
+      const container = document.getElementById('modalFieldsContainer');
+      let html = '';
+      for (let i = grp.start; i <= grp.end; i++) {
+        const col = COLUMNS[i];
+        const val = draftRecord[col] !== undefined && draftRecord[col] !== null ? draftRecord[col] : '';
+        if (col === 'SEXO') {
+          html += `<div><label class="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">${col}</label>
+            <select data-col="${col}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="">Seleccione...</option>
+              <option value="MASCULINO" ${val === 'MASCULINO' ? 'selected' : ''}>MASCULINO</option>
+              <option value="FEMENINO" ${val === 'FEMENINO' ? 'selected' : ''}>FEMENINO</option>
+            </select></div>`;
+        } else if (col === 'TIPO DE EXÁMEN') {
+          html += `<div><label class="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">${col}</label>
+            <select data-col="${col}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="PREOCUPACIONAL" ${val === 'PREOCUPACIONAL' ? 'selected' : ''}>PREOCUPACIONAL</option>
+              <option value="PERIÓDICO" ${val === 'PERIÓDICO' ? 'selected' : ''}>PERIÓDICO</option>
+              <option value="RETIRO" ${val === 'RETIRO' ? 'selected' : ''}>RETIRO</option>
+              <option value="REINTEGRO" ${val === 'REINTEGRO' ? 'selected' : ''}>REINTEGRO</option>
+            </select></div>`;
+        } else if (col === 'FECHA REALIZADA') {
+          html += `<div><label class="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">${col}</label>
+            <input type="date" data-col="${col}" value="${val}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" /></div>`;
+        } else if (col === 'DIAGNÓSTICO' || col === 'RECOMENDACIONES') {
+          html += `<div class="sm:col-span-2 md:col-span-3"><label class="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">${col}</label>
+            <textarea data-col="${col}" rows="2" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">${val}</textarea></div>`;
+        } else {
+          html += `<div><label class="block text-[11px] font-semibold mb-1 text-slate-600 dark:text-slate-300">${col}</label>
+            <input type="text" data-col="${col}" value="${String(val).replace(/"/g, '&quot;')}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" /></div>`;
+        }
+      }
+      container.innerHTML = html;
+    }
+
+    function syncDraftFromInputs() {
+      document.querySelectorAll('#modalFieldsContainer [data-col]').forEach(el => {
+        draftRecord[el.dataset.col] = el.value.trim();
+      });
+    }
+
+    function closeCrudModal() {
+      document.getElementById('crudModal').classList.add('hidden');
+      document.getElementById('crudModal').classList.remove('flex');
+    }
+
+    document.getElementById('crudForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      syncDraftFromInputs();
+      if (!draftRecord['NOMBRES Y APELLIDOS']) {
+        showToast('Ingresa el nombre y apellido del trabajador.', 'error');
+        return;
+      }
+      autoCalcRecord(draftRecord);
+      if (editingState.index === null) {
+        activos.push(draftRecord);
+        showToast('Registro agregado correctamente.');
+      } else {
+        const source = editingState.list === 'RETIRADOS' ? retirados : activos;
+        source[editingState.index] = draftRecord;
+        showToast('Registro actualizado correctamente.');
+      }
+      saveData();
+      closeCrudModal();
+      renderAll();
+    });
+
+    /* Retirar / Reactivar / Eliminar */
+    window.openRetireModal = function (idx) {
+      retireTargetIdx = idx;
+      document.getElementById('retireWorkerName').textContent = activos[idx]['NOMBRES Y APELLIDOS'];
+      document.getElementById('retireDateInput').value = new Date().toISOString().split('T')[0];
+      document.getElementById('retireModal').classList.remove('hidden');
+      document.getElementById('retireModal').classList.add('flex');
+    };
+
+    document.getElementById('btnConfirmRetire').addEventListener('click', () => {
+      if (retireTargetIdx === null) return;
+      const rec = activos.splice(retireTargetIdx, 1)[0];
+      rec._fechaRetiro = document.getElementById('retireDateInput').value || new Date().toISOString().split('T')[0];
+      rec['TIPO DE EXÁMEN'] = 'RETIRO';
+      retirados.push(rec);
+      retireTargetIdx = null;
+      document.getElementById('retireModal').classList.add('hidden');
+      document.getElementById('retireModal').classList.remove('flex');
+      saveData();
+      renderAll();
+      showToast('Trabajador movido a RETIRADOS 2026.');
+    });
+
+    document.getElementById('btnCancelRetire').addEventListener('click', () => {
+      retireTargetIdx = null;
+      document.getElementById('retireModal').classList.add('hidden');
+      document.getElementById('retireModal').classList.remove('flex');
+    });
+
+    window.reactivateWorker = function (idx) {
+      const rec = retirados.splice(idx, 1)[0];
+      delete rec._fechaRetiro;
+      activos.push(rec);
+      saveData();
+      renderAll();
+      showToast('Trabajador reactivado en nómina.');
+    };
+
+    window.deleteRecord = function (listName, idx) {
+      if (listName === 'RETIRADOS') retirados.splice(idx, 1);
+      else activos.splice(idx, 1);
+      saveData();
+      renderAll();
+      showToast('Registro eliminado.', 'info');
+    };
+
+    /* =====================================================================
+       LECTURA DE EXCEL (.xlsx) Y CONSERVACIÓN DE PLANTILLA EN BASE64
+       ===================================================================== */
+    function arrayBufferToBase64(buffer) {
+      let binary = '';
+      const bytes = new Uint8Array(buffer);
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) binary += String.fromCharCode(bytes[i]);
+      return window.btoa(binary);
+    }
+
+    function base64ToArrayBuffer(base64) {
+      const binaryString = window.atob(base64);
+      const len = binaryString.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = binaryString.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    function excelDateToISO(val) {
+      if (!val) return '';
+      if (typeof val === 'number') {
+        const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+        return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
+      }
+      if (val instanceof Date && !isNaN(val.getTime())) {
+        return val.toISOString().split('T')[0];
+      }
+      return String(val).trim();
+    }
+
+    function handleExcelFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const buf = e.target.result;
+          const b64 = arrayBufferToBase64(buf);
+          templateBase64 = b64;
+          templateFileName = file.name;
+          try {
+            localStorage.setItem(STORAGE_KEY_TEMPLATE, JSON.stringify({ name: file.name, b64 }));
+          } catch (err) {
+            showToast('Plantilla cargada en memoria (excede límite de localStorage para persistir binario).', 'info');
+          }
+
+          const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+          const sheetNames = wb.SheetNames;
+
+          // Leer hoja principal
+          const mainName = sheetNames.find(n => n.toUpperCase().includes('INGRESO')) || sheetNames[0];
+          const wsMain = wb.Sheets[mainName];
+          const rowsMain = XLSX.utils.sheet_to_json(wsMain, { header: 1, defval: '' });
+          const parsedActivos = [];
+          for (let i = 8; i < rowsMain.length; i++) {
+            const row = rowsMain[i];
+            if (!row || !row[1]) continue; // requiere NOMBRES Y APELLIDOS
+            const rec = {};
+            COLUMNS.forEach((col, cIdx) => {
+              let v = row[cIdx];
+              if (col === 'FECHA REALIZADA') v = excelDateToISO(v);
+              rec[col] = v !== undefined && v !== null ? String(v).trim() : '';
+            });
+            parsedActivos.push(autoCalcRecord(rec));
+          }
+          if (parsedActivos.length) activos = parsedActivos;
+
+          // Leer hoja retirados
+          const retName = sheetNames.find(n => n.toUpperCase().includes('RETIRADO'));
+          if (retName) {
+            const rowsRet = XLSX.utils.sheet_to_json(wb.Sheets[retName], { header: 1, defval: '' });
+            const parsedRet = [];
+            for (let i = 8; i < rowsRet.length; i++) {
+              const row = rowsRet[i];
+              if (!row || !row[1]) continue;
+              const rec = {};
+              COLUMNS.forEach((col, cIdx) => {
+                let v = row[cIdx];
+                if (col === 'FECHA REALIZADA') v = excelDateToISO(v);
+                rec[col] = v !== undefined && v !== null ? String(v).trim() : '';
+              });
+              parsedRet.push(autoCalcRecord(rec));
+            }
+            retirados = parsedRet;
+          }
+
+          // Guardar otras hojas para vista previa
+          otherSheetsData = {};
+          sheetNames.forEach(sn => {
+            if (sn !== mainName && sn !== retName) {
+              otherSheetsData[sn] = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' }).slice(0, 60);
+            }
+          });
+          renderOtherSheetsUI();
+
+          saveData();
+          updateTemplateUI(sheetNames);
+          renderAll();
+          showToast(`Excel cargado: ${activos.length} activos y ${retirados.length} retirados.`);
+        } catch (err) {
+          console.error(err);
+          showToast('Error al leer el archivo Excel.', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function updateTemplateUI(sheetNames = []) {
+      const badge = document.getElementById('templateBadge');
+      const info = document.getElementById('templateInfoBox');
+      if (templateFileName) {
+        badge.textContent = `Plantilla: ${templateFileName}`;
+        badge.className = 'inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-semibold';
+        info.classList.remove('hidden');
+        info.innerHTML = `<div><strong>Archivo base:</strong> ${templateFileName}</div>
+          ${sheetNames.length ? `<div><strong>Hojas detectadas (${sheetNames.length}):</strong> ${sheetNames.join(', ')}</div>` : ''}`;
+      }
+    }
+
+    function renderOtherSheetsUI() {
+      const card = document.getElementById('otherSheetsCard');
+      const sel = document.getElementById('otherSheetSelect');
+      const names = Object.keys(otherSheetsData);
+      if (!names.length) { card.classList.add('hidden'); return; }
+      card.classList.remove('hidden');
+      sel.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join('');
+      const draw = () => {
+        const rows = otherSheetsData[sel.value] || [];
+        document.getElementById('otherSheetTable').innerHTML = rows.map((r, ri) =>
+          `<tr class="${ri < 2 ? 'bg-slate-100 dark:bg-slate-800 font-bold' : 'border-t border-slate-200 dark:border-slate-700'}">` +
+          r.slice(0, 18).map(c => `<td class="px-2 py-1 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">${c}</td>`).join('') +
+          `</tr>`
+        ).join('');
+      };
+      sel.onchange = draw;
+      draw();
+    }
+
+    /* =====================================================================
+       EXPORTACIÓN .xlsx CON EXCELJS (CONSERVANDO PLANTILLA ORIGINAL)
+       ===================================================================== */
+    async function exportToExcel() {
+      try {
+        const wb = new ExcelJS.Workbook();
+        let wsMain, wsRet;
+
+        if (templateBase64) {
+          await wb.xlsx.load(base64ToArrayBuffer(templateBase64));
+          wsMain = wb.worksheets.find(w => w.name.toUpperCase().includes('INGRESO')) || wb.worksheets[0];
+          wsRet = wb.worksheets.find(w => w.name.toUpperCase().includes('RETIRADO'));
+        } else {
+          wsMain = wb.addWorksheet('INGRESO Y PERIÓDICOS 2025-2026');
+          wsRet = wb.addWorksheet('RETIRADOS 2026');
+          // Construir encabezados PECS-SSA-DM-18 desde cero
+          const buildHeaders = (ws) => {
+            ws.getRow(2).getCell(1).value = 'PECS-SSA-DM-18. MATRIZ DE RESULTADOS DE EXÁMENES OCUPACIONALES 2026 - PECKSAMBIENTE S.A.';
+            ws.getRow(2).getCell(1).font = { bold: true, size: 13 };
+            COLUMN_GROUPS.forEach(g => {
+              ws.mergeCells(7, g.start + 1, 7, g.end + 1);
+              const cell = ws.getCell(7, g.start + 1);
+              cell.value = g.title;
+              cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+              cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF047857' } };
+              cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            });
+            COLUMNS.forEach((col, i) => {
+              const cell = ws.getCell(8, i + 1);
+              cell.value = col;
+              cell.font = { bold: true, size: 10 };
+              cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+              cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+              ws.getColumn(i + 1).width = i === 1 ? 30 : 15;
+            });
+          };
+          buildHeaders(wsMain);
+          buildHeaders(wsRet);
+        }
+
+        const writeRows = (ws, dataList) => {
+          if (!ws) return;
+          dataList.forEach((rec, idx) => {
+            const rowNum = 9 + idx;
+            const row = ws.getRow(rowNum);
+            const vig = getVigenciaInfo(rec['FECHA REALIZADA']);
+            COLUMNS.forEach((col, cIdx) => {
+              const cell = row.getCell(cIdx + 1);
+              cell.value = rec[col] !== undefined ? rec[col] : '';
+              cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+              if (col === 'FECHA REALIZADA') {
+                const argb = vig.status === 'VENCIDO' ? 'FFFECACA' : (vig.status === 'PROXIMO' ? 'FFFDE68A' : (vig.status === 'VIGENTE' ? 'FFA7F3D0' : 'FFFFFFFF'));
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+              }
+            });
+            row.commit();
+          });
+        };
+
+        writeRows(wsMain, activos);
+        if (wsRet) writeRows(wsRet, retirados);
+
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `PECS-SSA-DM-18_Actualizado_${new Date().toISOString().split('T')[0]}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Archivo .xlsx exportado conservando formato.');
+      } catch (e) {
+        console.error(e);
+        showToast('Error al exportar a ExcelJS.', 'error');
+      }
+    }
+
+    /* =====================================================================
+       COPIA RÁPIDA TSV, RESPALDO JSON Y REPORTE PDF
+       ===================================================================== */
+    function copyTSV() {
+      const list = getFilteredList();
+      const lines = list.map(r => COLUMNS.map(col => String(r[col] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'));
+      const text = lines.join('\n');
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(`Copiadas ${list.length} filas en formato TSV (56 columnas).`);
+      } catch (e) {
+        showToast('No se pudo copiar al portapapeles.', 'error');
+      }
+      ta.remove();
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify({ activos, retirados, exportedAt: new Date().toISOString() }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Respaldo_PECS_SSO_${new Date().toISOString().split('T')[0]}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Respaldo .json descargado.');
+    }
+
+    function exportPDF() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape' });
+      doc.setFontSize(14);
+      doc.text('PECS-SSA-DM-18 | Reporte Ejecutivo de Exámenes Ocupacionales', 14, 15);
+      doc.setFontSize(10);
+      doc.text(`PECKSAMBIENTE S.A.  |  Activos: ${activos.length}  |  Retirados: ${retirados.length}  |  Fecha: ${new Date().toLocaleDateString()}`, 14, 22);
+      const body = activos.map(r => {
+        const vig = getVigenciaInfo(r['FECHA REALIZADA']);
+        return [r['N°'], r['NOMBRES Y APELLIDOS'], r['OCUPACIÓN'], r['AREA DE TRABAJO'], r['TIPO DE EXÁMEN'], r['FECHA REALIZADA'], vig.vence, vig.label, r['IMC'], r['VALORACIÓN NUTRICIONAL']];
+      });
+      doc.autoTable({
+        startY: 28,
+        head: [['N°', 'Trabajador', 'Ocupación', 'Área', 'Tipo', 'Realizado', 'Vence', 'Vigencia', 'IMC', 'Nutrición']],
+        body,
+        styles: { fontSize: 8 },
+        headStyles: { fillColor: [4, 120, 87] }
+      });
+      doc.save(`Reporte_PECS_SSA_DM_18_${new Date().toISOString().split('T')[0]}.pdf`);
+      showToast('Reporte PDF generado.');
+    }
+
+    /* =====================================================================
+       INICIALIZACIÓN Y EVENTOS
+       ===================================================================== */
+    function setFontSize(px) {
+      const clamped = Math.max(11, Math.min(18, px));
+      document.documentElement.style.setProperty('--app-font-size', clamped + 'px');
+      localStorage.setItem(STORAGE_KEY_FONT, String(clamped));
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      // Tema
+      const savedTheme = localStorage.getItem(STORAGE_KEY_THEME);
+      if (savedTheme === 'dark') document.documentElement.classList.add('dark');
+      document.getElementById('btnThemeToggle').addEventListener('click', () => {
+        document.documentElement.classList.toggle('dark');
+        localStorage.setItem(STORAGE_KEY_THEME, document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+        renderCharts();
+      });
+
+      // Fuente
+      const savedFont = parseInt(localStorage.getItem(STORAGE_KEY_FONT) || '14', 10);
+      setFontSize(savedFont);
+      document.getElementById('btnFontDec').addEventListener('click', () => setFontSize(parseInt(getComputedStyle(document.documentElement).fontSize) - 1));
+      document.getElementById('btnFontInc').addEventListener('click', () => setFontSize(parseInt(getComputedStyle(document.documentElement).fontSize) + 1));
+      document.getElementById('fontScalerBox').addEventListener('wheel', (e) => {
+        e.preventDefault();
+        setFontSize(parseInt(getComputedStyle(document.documentElement).fontSize) + (e.deltaY < 0 ? 1 : -1));
+      });
+
+      // Tabs
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            b.classList.remove('border-emerald-600', 'text-emerald-700', 'dark:text-emerald-400');
+            b.classList.add('border-transparent', 'text-slate-600', 'dark:text-slate-400');
+          });
+          btn.classList.add('border-emerald-600', 'text-emerald-700', 'dark:text-emerald-400');
+          btn.classList.remove('border-transparent', 'text-slate-600', 'dark:text-slate-400');
+          document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+          if (btn.dataset.tab === 'stats') renderCharts();
+        });
+      });
+
+      // Filtros
+      ['filterSearch', 'filterViewStatus', 'filterVigencia', 'filterTipo', 'filterSexo'].forEach(id => {
+        document.getElementById(id).addEventListener('input', () => { renderSummaryTable(); renderMatrixTable(); });
+      });
+      document.getElementById('btnClearFilters').addEventListener('click', () => {
+        document.getElementById('filterSearch').value = '';
+        document.getElementById('filterVigencia').value = '';
+        document.getElementById('filterTipo').value = '';
+        document.getElementById('filterSexo').value = '';
+        renderSummaryTable(); renderMatrixTable();
+      });
+
+      // Botones principales
+      document.getElementById('btnQuickNew').addEventListener('click', openCreateModal);
+      document.getElementById('btnCloseModal').addEventListener('click', closeCrudModal);
+      document.getElementById('btnCancelModal').addEventListener('click', closeCrudModal);
+
+      ['btnExportXLSX', 'btnExportXLSXQuick', 'btnMatrixExportXLSX'].forEach(id => document.getElementById(id).addEventListener('click', exportToExcel));
+      ['btnCopyTSV', 'btnCopyTSVQuick', 'btnMatrixCopyTSV'].forEach(id => document.getElementById(id).addEventListener('click', copyTSV));
+      document.getElementById('btnExportJSON').addEventListener('click', exportJSON);
+      document.getElementById('btnExportPDF').addEventListener('click', exportPDF);
+      document.getElementById('btnPrint').addEventListener('click', () => window.print());
+
+      document.getElementById('jsonFileInput').addEventListener('change', (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (Array.isArray(parsed.activos)) activos = parsed.activos;
+            if (Array.isArray(parsed.retirados)) retirados = parsed.retirados;
+            saveData(); renderAll();
+            showToast('Respaldo .json restaurado.');
+          } catch { showToast('Archivo JSON inválido.', 'error'); }
+        };
+        r.readAsText(f);
+      });
+
+      document.getElementById('btnResetDemo').addEventListener('click', () => {
+        activos = getDemoActivos();
+        retirados = getDemoRetirados();
+        saveData(); renderAll();
+        showToast('Datos de demostración restaurados.');
+      });
+
+      // Dropzone Excel
+      const dz = document.getElementById('dropZone');
+      const fi = document.getElementById('excelFileInput');
+      dz.addEventListener('click', () => fi.click());
+      fi.addEventListener('change', (e) => handleExcelFile(e.target.files[0]));
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('ring-2', 'ring-emerald-500'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('ring-2', 'ring-emerald-500'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dz.classList.remove('ring-2', 'ring-emerald-500');
+        if (e.dataTransfer.files.length) handleExcelFile(e.dataTransfer.files[0]);
+      });
+
+      loadData();
+      renderAll();
+    });
+  </script>
+</body>
+</html>

@@ -33,6 +33,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   BOTIQUINES_DEFAULT_ITEMS,
   EMBEDDED_LOGO_B64,
@@ -1704,16 +1705,22 @@ export function BotiquinesView({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                Gestión e Inspección de Botiquines
-              </h1>
+              <EditableText
+                id="botiquines.title"
+                defaultText="Gestión e Inspección de Botiquines"
+                as="h1"
+                className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white"
+              />
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-bold">
                 PECS-RE-SSA-09 A
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              PECKSAMBIENTE S.A. · Fijos, Shelter, Proyectos y Vehiculares · Rev. 04
-            </p>
+            <EditableText
+              id="botiquines.subtitle"
+              defaultText="PECKSAMBIENTE S.A. · Fijos, Shelter, Proyectos y Vehiculares · Rev. 04"
+              as="p"
+              className="text-xs text-slate-500 dark:text-slate-400"
+            />
           </div>
         </div>
 

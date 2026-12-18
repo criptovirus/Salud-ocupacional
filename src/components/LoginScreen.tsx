@@ -11,6 +11,7 @@ import {
   User,
   UserPlus,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 
 interface LoginScreenProps {
   isLoadingSession?: boolean;
@@ -117,9 +118,19 @@ export function LoginScreen({
               <Stethoscope className="w-8 h-8 login-stethoscope-beat" />
             </div>
           </div>
-          <h1 className="text-xl font-extrabold text-navy-900 dark:text-white leading-tight pt-1">
-            Sistema Documental de Salud Ocupacional
-          </h1>
+          <EditableText
+            id="login.title"
+            defaultText="Sistema Documental de Salud Ocupacional"
+            as="h1"
+            className="text-xl font-extrabold text-navy-900 dark:text-white leading-tight pt-1"
+          />
+          <EditableText
+            id="login.subtitle"
+            defaultText=""
+            as="p"
+            hideWhenEmpty
+            className="text-xs text-slate-500 dark:text-slate-400"
+          />
         </div>
 
         {isLoadingSession ? (

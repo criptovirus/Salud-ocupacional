@@ -10,6 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   getWorkAreaLabel,
   MD19_AREAS,
@@ -336,12 +337,19 @@ export function OperationalAreasView({
               <BriefcaseBusiness className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-navy-900 dark:text-white">
-                Empresas y Áreas Operativas Independientes ({companyAreas.length} empresas)
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Cada empresa (PECSAMBIENTE, PECSAGRO u otras) mantiene sus propias áreas operativas para el Directorio, Certificados, Vacunas y Morbilidad.
-              </p>
+              <EditableText
+                id="areas.title"
+                defaultText="Empresas y Áreas Operativas Independientes"
+                suffix={` (${companyAreas.length} empresas)`}
+                as="h2"
+                className="text-base font-extrabold text-navy-900 dark:text-white"
+              />
+              <EditableText
+                id="areas.subtitle"
+                defaultText="Cada empresa (PECSAMBIENTE, PECSAGRO u otras) mantiene sus propias áreas operativas para el Directorio, Certificados, Vacunas y Morbilidad."
+                as="p"
+                className="text-xs text-slate-500 dark:text-slate-400"
+              />
             </div>
           </div>
 

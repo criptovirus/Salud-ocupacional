@@ -1,0 +1,15 @@
+{
+  "restorePoints": [
+    {
+      "id": "version-1.0",
+      "label": "Versión 1.0 (Estado base guardado el 2026-12-17)",
+      "createdAt": "2026-12-17T16:59:00-08:00",
+      "triggerPhrases": [
+        "volver a a la versión 1.0",
+        "volver a la versión 1.0"
+      ],
+      "archive": ".restore-points/version-1.0.tar.gz",
+      "restoreNotes": "Para restaurar completamente esta versión: limpiar src/ y public/, extraer .restore-points/version-1.0.tar.gz en la raíz del proyecto, reinstalar dependencias si package.json cambió, verificar compilación y reiniciar el servidor."
+    }
+  ]
+}

@@ -25,6 +25,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 
 export type AppTab =
   | 'dashboard'
+  | 'total-stats'
   | 'certificate-form'
   | 'morbidity'
   | 'immunizations'
@@ -175,6 +176,8 @@ export interface OccupationalExamRecord {
   physician?: string;
   findings?: string;
   restrictions?: string;
+  /** Datos clínicos completos de la matriz PECS-SSA-DM-18 (56 columnas A-BD) */
+  dm18Data?: Record<string, string>;
   updatedAt: string;
 }
 

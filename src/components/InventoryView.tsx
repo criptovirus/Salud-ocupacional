@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import type { InventoryPdfSection } from '../utils/pdfGenerators';
 import {
@@ -843,9 +844,19 @@ export function InventoryView({
       {/* Header Toolbar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Inventario de Insumos
-          </h1>
+          <EditableText
+            id="inventory.title"
+            defaultText="Inventario de Insumos"
+            as="h1"
+            className="text-xl font-bold text-slate-900 dark:text-white tracking-tight"
+          />
+          <EditableText
+            id="inventory.subtitle"
+            defaultText=""
+            as="p"
+            hideWhenEmpty
+            className="text-xs text-slate-500 dark:text-slate-400"
+          />
           <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {summary.totalItems} insumo(s) · {summary.totalUnits} unidad(es) disponibles ·{' '}
             {summary.lowStockCount + summary.outOfStockCount} con stock crítico ·{' '}

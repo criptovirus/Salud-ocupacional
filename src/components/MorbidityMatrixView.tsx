@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Chart, registerables } from 'chart.js';
 import { ChevronDown, Database, Trash2, X } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   calculateAgeFromBirthDate,
   findWorkAreaByLabel,
@@ -1653,12 +1654,18 @@ export function MorbidityMatrixView({
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm sm:text-base font-bold tracking-tight leading-none text-slate-900 dark:text-slate-100">
-                  Registro de Morbilidad e Inmunizaciones
-                </h2>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
-                  PECS-SSA-MD-19
-                </span>
+                <EditableText
+                  id="morbidity.title"
+                  defaultText="Registro de Morbilidad e Inmunizaciones"
+                  as="h2"
+                  className="text-sm sm:text-base font-bold tracking-tight leading-none text-slate-900 dark:text-slate-100"
+                />
+                <EditableText
+                  id="morbidity.subtitle"
+                  defaultText="PECS-SSA-MD-19"
+                  as="span"
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-semibold"
+                />
                 {templateWorkbookBase64 && (
                   <span
                     className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 font-semibold"

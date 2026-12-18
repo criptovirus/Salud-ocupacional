@@ -13,6 +13,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BarChart3,
   BookOpen,
   BriefcaseMedical,
   Building2,
@@ -183,6 +184,12 @@ import {
 import { LoginScreen } from './components/LoginScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
+import { EditableText } from './components/EditableText';
+import {
+  DEFAULT_PROJECT_TITLES,
+  ProjectTitlesProvider,
+  useProjectTitles,
+} from './context/ProjectTitlesContext';
 
 const SsoDashboard = lazy(() =>
   import('./components/SsoDashboard').then((m) => ({ default: m.SsoDashboard }))
@@ -247,6 +254,11 @@ const OperationalAreasView = lazy(() =>
     default: m.OperationalAreasView,
   }))
 );
+const TotalStatisticsView = lazy(() =>
+  import('./components/TotalStatisticsView').then((m) => ({
+    default: m.TotalStatisticsView,
+  }))
+);
 const UsersManagementView = lazy(() =>
   import('./components/UsersManagementView').then((m) => ({
     default: m.UsersManagementView,
@@ -275,6 +287,11 @@ const SystemToolsModal = lazy(() =>
     default: m.SystemToolsModal,
   }))
 );
+const ProjectTitlesEditorModal = lazy(() =>
+  import('./components/ProjectTitlesEditorModal').then((m) => ({
+    default: m.ProjectTitlesEditorModal,
+  }))
+);
 
 const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
@@ -286,6 +303,7 @@ const COLLECTIONS = {
 
 const PROTOCOLS_DOC_ID = 'protocolos_medicos_personalizados';
 const NAV_LABELS_DOC_ID = 'etiquetas_menu_sso';
+const TITLES_DOC_ID = 'titulos_subtitulos_sso';
 const AUTH_BOOTSTRAP_DOC_ID = 'auth_bootstrap';
 
 function ViewLoader() {
@@ -293,6 +311,95 @@ function ViewLoader() {
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-sm font-semibold text-slate-500 dark:text-slate-400">
       Cargando módulo...
     </div>
+  );
+}
+
+function AdminTitlesToolbarButton() {
+  const { isAdmin, inlineEditMode, setEditorModalOpen } = useProjectTitles();
+  if (!isAdmin) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => setEditorModalOpen(true)}
+      className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+        inlineEditMode
+          ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm'
+          : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+      }`}
+      title="Editar títulos y subtítulos de todo el proyecto (Solo Administrador General)"
+    >
+      <Pencil
+        className={`w-3.5 h-3.5 ${
+          inlineEditMode ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'
+        }`}
+      />
+      <span className="hidden md:inline">Títulos</span>
+    </button>
+  );
+}
+
+function AdminTitlesModalHost({
+  navOrder,
+  navLabels,
+  defaultNavLabels,
+  onSaveNavLabels,
+  onNotify,
+}: {
+  navOrder: AppTab[];
+  navLabels: Record<AppTab, string>;
+  defaultNavLabels: Record<AppTab, string>;
+  onSaveNavLabels: (next: Record<AppTab, string>) => Promise<void>;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}) {
+  const {
+    isAdmin,
+    inlineEditMode,
+    setInlineEditMode,
+    editorModalOpen,
+    setEditorModalOpen,
+  } = useProjectTitles();
+
+  if (!isAdmin) return null;
+
+  return (
+    <>
+      {editorModalOpen && (
+        <Suspense fallback={null}>
+          <ProjectTitlesEditorModal
+            open={editorModalOpen}
+            onClose={() => setEditorModalOpen(false)}
+            navOrder={navOrder}
+            navLabels={navLabels}
+            defaultNavLabels={defaultNavLabels}
+            onSaveNavLabels={onSaveNavLabels}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
+
+      {inlineEditMode && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[75] px-3.5 py-2 rounded-2xl bg-navy-950/95 text-white border border-emerald-400/50 shadow-2xl flex flex-wrap items-center gap-2.5 text-xs no-print">
+          <span className="font-bold text-emerald-300 inline-flex items-center gap-1.5">
+            <Pencil className="w-3.5 h-3.5" />
+            <span>Edición directa de títulos activa · Haz clic en cualquier título para editarlo</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditorModalOpen(true)}
+            className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer transition"
+          >
+            Abrir lista completa
+          </button>
+          <button
+            type="button"
+            onClick={() => setInlineEditMode(false)}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer transition"
+          >
+            Finalizar
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -305,10 +412,12 @@ const STORAGE_KEYS = {
   NAV_LABELS: 'pecs_nav_labels_v1',
   NAV_ORDER: 'pecs_nav_order_v1',
   SIDEBAR_HIDDEN: 'pecs_sidebar_hidden_v1',
+  PROJECT_TITLES: 'pecs_project_titles_v1',
 };
 
 const DEFAULT_NAV_ORDER: AppTab[] = [
   'dashboard',
+  'total-stats',
   'certificate-form',
   'morbidity',
   'immunizations',
@@ -349,6 +458,7 @@ function normalizeNavOrder(raw: unknown): AppTab[] {
 
 const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   dashboard: 'Dashboard SSO',
+  'total-stats': 'Estadística Total',
   'certificate-form': 'Certificados Alto Riesgo',
   morbidity: 'Morbilidad MD-19',
   immunizations: 'Inmunizaciones',
@@ -784,6 +894,7 @@ export default function App() {
     );
     return {
       dashboard: saved.dashboard || DEFAULT_NAV_LABELS.dashboard,
+      'total-stats': saved['total-stats'] || DEFAULT_NAV_LABELS['total-stats'],
       'certificate-form':
         saved['certificate-form'] || DEFAULT_NAV_LABELS['certificate-form'],
       morbidity: saved.morbidity || DEFAULT_NAV_LABELS.morbidity,
@@ -802,6 +913,13 @@ export default function App() {
       records: saved.records || DEFAULT_NAV_LABELS.records,
       users: saved.users || DEFAULT_NAV_LABELS.users,
     };
+  });
+  const [projectTitles, setProjectTitles] = useState<Record<string, string>>(() => {
+    const saved = safeReadJson<Record<string, string>>(
+      STORAGE_KEYS.PROJECT_TITLES,
+      {}
+    );
+    return { ...DEFAULT_PROJECT_TITLES, ...saved };
   });
   const [isEditingNavLabels, setIsEditingNavLabels] = useState(false);
   const [inductionOpen, setInductionOpen] = useState(false);
@@ -881,6 +999,10 @@ export default function App() {
   useEffect(() => {
     safeWriteJson(STORAGE_KEYS.NAV_LABELS, navLabels);
   }, [navLabels]);
+
+  useEffect(() => {
+    safeWriteJson(STORAGE_KEYS.PROJECT_TITLES, projectTitles);
+  }, [projectTitles]);
 
   useEffect(() => {
     safeWriteJson(STORAGE_KEYS.NAV_ORDER, navOrder);
@@ -1666,6 +1788,7 @@ export default function App() {
               if (!cloudLabels) return;
               setNavLabels((prev) => ({
                 dashboard: cloudLabels.dashboard || prev.dashboard,
+                'total-stats': cloudLabels['total-stats'] || prev['total-stats'],
                 'certificate-form':
                   cloudLabels['certificate-form'] || prev['certificate-form'],
                 morbidity: cloudLabels.morbidity || prev.morbidity,
@@ -1684,6 +1807,20 @@ export default function App() {
                 records: cloudLabels.records || prev.records,
                 users: cloudLabels.users || prev.users,
               }));
+            }
+          ),
+          fb.subscribeDoc<Record<string, string>>(
+            COLLECTIONS.CONFIG,
+            TITLES_DOC_ID,
+            (cloudTitles) => {
+              if (!cloudTitles) return;
+              const next: Record<string, string> = { ...DEFAULT_PROJECT_TITLES };
+              Object.entries(cloudTitles).forEach(([k, v]) => {
+                if (k !== 'updatedAt' && k !== 'updatedBy' && typeof v === 'string') {
+                  next[k] = v;
+                }
+              });
+              setProjectTitles(next);
             }
           )
         );
@@ -3213,35 +3350,39 @@ export default function App() {
     setIsEditingNavLabels(true);
   };
 
-  const handleSaveNavLabels = async () => {
+  const handleSaveNavLabels = async (overrideLabels?: Record<AppTab, string>) => {
     if (!isAdmin) return;
+    const src = overrideLabels || draftNavLabels;
     const cleaned: Record<AppTab, string> = {
-      dashboard: draftNavLabels.dashboard.trim() || DEFAULT_NAV_LABELS.dashboard,
+      dashboard: src.dashboard.trim() || DEFAULT_NAV_LABELS.dashboard,
+      'total-stats':
+        src['total-stats'].trim() ||
+        DEFAULT_NAV_LABELS['total-stats'],
       'certificate-form':
-        draftNavLabels['certificate-form'].trim() ||
+        src['certificate-form'].trim() ||
         DEFAULT_NAV_LABELS['certificate-form'],
-      morbidity: draftNavLabels.morbidity.trim() || DEFAULT_NAV_LABELS.morbidity,
+      morbidity: src.morbidity.trim() || DEFAULT_NAV_LABELS.morbidity,
       immunizations:
-        draftNavLabels.immunizations.trim() || DEFAULT_NAV_LABELS.immunizations,
+        src.immunizations.trim() || DEFAULT_NAV_LABELS.immunizations,
       'priority-groups':
-        draftNavLabels['priority-groups'].trim() ||
+        src['priority-groups'].trim() ||
         DEFAULT_NAV_LABELS['priority-groups'],
       'pending-tasks':
-        draftNavLabels['pending-tasks'].trim() ||
+        src['pending-tasks'].trim() ||
         DEFAULT_NAV_LABELS['pending-tasks'],
       botiquines:
-        draftNavLabels.botiquines.trim() || DEFAULT_NAV_LABELS.botiquines,
+        src.botiquines.trim() || DEFAULT_NAV_LABELS.botiquines,
       inventory:
-        draftNavLabels.inventory.trim() || DEFAULT_NAV_LABELS.inventory,
-      workers: draftNavLabels.workers.trim() || DEFAULT_NAV_LABELS.workers,
+        src.inventory.trim() || DEFAULT_NAV_LABELS.inventory,
+      workers: src.workers.trim() || DEFAULT_NAV_LABELS.workers,
       'clinical-history':
-        draftNavLabels['clinical-history'].trim() ||
+        src['clinical-history'].trim() ||
         DEFAULT_NAV_LABELS['clinical-history'],
       'operational-areas':
-        draftNavLabels['operational-areas'].trim() ||
+        src['operational-areas'].trim() ||
         DEFAULT_NAV_LABELS['operational-areas'],
-      records: draftNavLabels.records.trim() || DEFAULT_NAV_LABELS.records,
-      users: draftNavLabels.users.trim() || DEFAULT_NAV_LABELS.users,
+      records: src.records.trim() || DEFAULT_NAV_LABELS.records,
+      users: src.users.trim() || DEFAULT_NAV_LABELS.users,
     };
     setNavLabels(cleaned);
     setDraftNavLabels(cleaned);
@@ -3252,7 +3393,9 @@ export default function App() {
       ...cleaned,
       updatedAt: new Date().toISOString(),
     });
-    notify('Etiquetas del menú izquierdo actualizadas.', 'success');
+    if (!overrideLabels) {
+      notify('Etiquetas del menú izquierdo actualizadas.', 'success');
+    }
   };
 
   const handleResetNavLabels = async () => {
@@ -3269,6 +3412,40 @@ export default function App() {
     });
     notify('Etiquetas originales del menú restauradas.', 'info');
   };
+
+  const handleSaveProjectTitles = useCallback(
+    async (nextTitles: Record<string, string>) => {
+      if (!isAdmin) return;
+      const merged: Record<string, string> = { ...DEFAULT_PROJECT_TITLES };
+      Object.entries(nextTitles).forEach(([k, v]) => {
+        if (typeof v === 'string') merged[k] = v;
+      });
+      setProjectTitles(merged);
+      safeWriteJson(STORAGE_KEYS.PROJECT_TITLES, merged);
+      const fb = await import('./services/firebase');
+      await fb.saveDocToCloud(COLLECTIONS.CONFIG, TITLES_DOC_ID, {
+        ...merged,
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser?.email || currentUser?.uid || 'admin',
+      });
+      notify('Títulos y subtítulos actualizados.', 'success');
+    },
+    [isAdmin, currentUser, notify]
+  );
+
+  const handleResetProjectTitles = useCallback(async () => {
+    if (!isAdmin) return;
+    const restored = { ...DEFAULT_PROJECT_TITLES };
+    setProjectTitles(restored);
+    safeWriteJson(STORAGE_KEYS.PROJECT_TITLES, restored);
+    const fb = await import('./services/firebase');
+    await fb.saveDocToCloud(COLLECTIONS.CONFIG, TITLES_DOC_ID, {
+      ...restored,
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser?.email || currentUser?.uid || 'admin',
+    });
+    notify('Títulos y subtítulos originales restaurados.', 'info');
+  }, [isAdmin, currentUser, notify]);
 
   const handleRestoreFullBackup = useCallback(
     async (payload: FullSystemBackupPayload) => {
@@ -3464,6 +3641,12 @@ export default function App() {
       visible: true,
     },
     {
+      id: 'total-stats',
+      label: navLabels['total-stats'],
+      icon: BarChart3,
+      visible: true,
+    },
+    {
       id: 'certificate-form',
       label: navLabels['certificate-form'],
       icon: FilePlus2,
@@ -3580,72 +3763,87 @@ export default function App() {
   const activeTabLabel =
     navItems.find((item) => item.id === activeTab)?.label || navLabels.dashboard;
 
-  if (!currentUser) {
-    return (
-      <>
-        <LoginScreen
-          isLoadingSession={!authReady}
-          externalError={authError}
-          externalInfo={authInfo}
-          onSignInEmail={handleSignInEmail}
-          onRegisterFirstAdmin={handleRegisterFirstAdmin}
-          onSignInGoogle={handleSignInGoogle}
-          onResetPassword={handleResetPassword}
-        />
-        <OfflineIndicator />
-        <ToastContainer
-          toasts={toasts}
-          onDismiss={(id) =>
-            setToasts((prev) => prev.filter((t) => t.id !== id))
-          }
-        />
-      </>
-    );
-  }
-
   return (
-    <div className="min-h-screen flex bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200">
-      {/* Desktop Sidebar */}
-      <aside
-        className={
-          sidebarHidden
-            ? 'hidden'
-            : 'hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-navy-950 text-white border-r border-white/10 z-30'
-        }
-      >
-        <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
-              <Stethoscope className="w-5 h-5 text-emerald-400" />
-            </div>
-            <div className="min-w-0">
-              <span className="block text-sm font-extrabold tracking-tight text-white truncate">
-                SDSO
-              </span>
-              <span className="block text-[11px] text-slate-400 truncate">
-                PECKSAMBIENTE S.A.
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSidebarHidden(true)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
-            title="Ocultar panel lateral"
-            aria-label="Ocultar panel lateral"
+    <ProjectTitlesProvider
+      isAdmin={isAdmin}
+      titles={projectTitles}
+      onSaveTitles={handleSaveProjectTitles}
+      onResetTitles={handleResetProjectTitles}
+    >
+      {!currentUser ? (
+        <>
+          <LoginScreen
+            isLoadingSession={!authReady}
+            externalError={authError}
+            externalInfo={authInfo}
+            onSignInEmail={handleSignInEmail}
+            onRegisterFirstAdmin={handleRegisterFirstAdmin}
+            onSignInGoogle={handleSignInGoogle}
+            onResetPassword={handleResetPassword}
+          />
+          <OfflineIndicator />
+          <ToastContainer
+            toasts={toasts}
+            onDismiss={(id) =>
+              setToasts((prev) => prev.filter((t) => t.id !== id))
+            }
+          />
+        </>
+      ) : (
+        <div className="min-h-screen flex bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200">
+          {/* Desktop Sidebar */}
+          <aside
+            className={
+              sidebarHidden
+                ? 'hidden'
+                : 'hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-navy-950 text-white border-r border-white/10 z-30'
+            }
           >
-            <PanelLeftClose className="w-4 h-4" />
-          </button>
-        </div>
+            <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div className="min-w-0">
+                  <EditableText
+                    id="app.shortName"
+                    defaultText="SDSO"
+                    as="span"
+                    darkSurface
+                    className="block text-sm font-extrabold tracking-tight text-white truncate"
+                  />
+                  <EditableText
+                    id="app.companyName"
+                    defaultText="PECKSAMBIENTE S.A."
+                    as="span"
+                    darkSurface
+                    className="block text-[11px] text-slate-400 truncate"
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSidebarHidden(true)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                title="Ocultar panel lateral"
+                aria-label="Ocultar panel lateral"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            </div>
 
-        <nav
-          aria-label="Módulos del SDSO"
-          className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto sidebar-scroll"
-        >
-          <div className="flex items-center justify-between gap-1 px-2 pb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Módulos
-            </span>
+            <nav
+              aria-label="Módulos del SDSO"
+              className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto sidebar-scroll"
+            >
+              <div className="flex items-center justify-between gap-1 px-2 pb-1">
+                <EditableText
+                  id="sidebar.modulesTitle"
+                  defaultText="Módulos"
+                  as="span"
+                  darkSurface
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                />
             <div className="flex items-center gap-2 shrink-0">
               {!isEditingNavLabels && (
                 <>
@@ -3983,9 +4181,12 @@ export default function App() {
               </button>
             )}
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                SDSO
-              </span>
+              <EditableText
+                id="app.shortName"
+                defaultText="SDSO"
+                as="span"
+                className="font-bold text-slate-900 dark:text-white whitespace-nowrap"
+              />
               <span className="text-slate-400" aria-hidden="true">
                 /
               </span>
@@ -4011,6 +4212,7 @@ export default function App() {
                 Ctrl+K
               </kbd>
             </button>
+            <AdminTitlesToolbarButton />
             <button
               type="button"
               onClick={() => setSystemToolsOpen(true)}
@@ -4091,9 +4293,13 @@ export default function App() {
         {mobileMenuOpen && (
           <div className="lg:hidden bg-navy-950 text-white px-4 py-3 border-b border-white/10 space-y-1 max-h-[75vh] overflow-y-auto sidebar-scroll">
             <div className="flex items-center justify-between px-1 pb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Módulos
-              </span>
+              <EditableText
+                id="sidebar.modulesTitle"
+                defaultText="Módulos"
+                as="span"
+                darkSurface
+                className="text-[11px] font-bold uppercase tracking-wider text-slate-400"
+              />
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -4572,6 +4778,25 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'total-stats' && (
+              <TotalStatisticsView
+                workers={workers}
+                certificates={records}
+                morbidityRecords={morbidityRecords}
+                immunizationWorkers={immunizationWorkers}
+                priorityWorkers={priorityWorkers}
+                botiquinInspections={botiquinInspections}
+                inventoryItems={inventoryItems}
+                inventoryMovements={inventoryMovements}
+                pendSections={pendSections}
+                operationalAreas={operationalAreas}
+                companyAreas={companyAreas}
+                vaccineScheme={vaccineScheme}
+                isDark={isDark}
+                onNotify={notify}
+              />
+            )}
+
             {activeTab === 'records' && (
               <CertificateRecordsView
                 records={records}
@@ -4751,6 +4976,14 @@ export default function App() {
         )}
       </Suspense>
 
+      <AdminTitlesModalHost
+        navOrder={navOrder}
+        navLabels={navLabels}
+        defaultNavLabels={DEFAULT_NAV_LABELS}
+        onSaveNavLabels={handleSaveNavLabels}
+        onNotify={notify}
+      />
+
       <OfflineIndicator />
 
       {welcomeBanner && (
@@ -4770,9 +5003,12 @@ export default function App() {
             <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               ¡Bienvenido, {welcomeBanner.name}!
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Cargando Sistema Documental en Salud Ocupacional...
-            </p>
+            <EditableText
+              id="loading.title"
+              defaultText="Cargando Sistema Documental en Salud Ocupacional..."
+              as="p"
+              className="text-xs text-slate-500 dark:text-slate-400"
+            />
           </div>
         </div>
       )}
@@ -4783,6 +5019,8 @@ export default function App() {
           setToasts((prev) => prev.filter((t) => t.id !== id))
         }
       />
-    </div>
+        </div>
+      )}
+    </ProjectTitlesProvider>
   );
 }

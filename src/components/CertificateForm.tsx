@@ -23,6 +23,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   BASE_PROTOCOLS,
   calculateAgeFromBirthDate,
@@ -1245,9 +1246,13 @@ export function CertificateForm({
         {/* Paso 1: Selección de Riesgos (Fija) */}
         <div className="bg-navy-900 text-white rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm sm:text-base font-extrabold">
-              1. Seleccione Trabajos de Alto Riesgo
-            </h2>
+            <EditableText
+              id="certForm.step1Title"
+              defaultText="1. Seleccione Trabajos de Alto Riesgo"
+              as="h2"
+              darkSurface
+              className="text-sm sm:text-base font-extrabold"
+            />
             <span className="text-xs font-bold text-emerald-300 tabular-nums">
               {risks.length} seleccionado(s)
             </span>
@@ -1307,9 +1312,12 @@ export function CertificateForm({
             }`}
           >
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-navy-900 dark:text-white">
-                2. Identificación del Trabajador y Evaluación
-              </h2>
+              <EditableText
+                id="certForm.step2Title"
+                defaultText="2. Identificación del Trabajador y Evaluación"
+                as="h2"
+                className="text-sm font-bold text-navy-900 dark:text-white"
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {workerName.trim()
                   ? `${workerName} · ${regNumber}`
@@ -1579,9 +1587,12 @@ export function CertificateForm({
             }`}
           >
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-navy-900 dark:text-white">
-                3. Signos Vitales
-              </h2>
+              <EditableText
+                id="certForm.step3Title"
+                defaultText="3. Signos Vitales"
+                as="h2"
+                className="text-sm font-bold text-navy-900 dark:text-white"
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 PA {vSys}/{vDia} · FC {vHr} lpm · SpO₂ {vSpo2}%
                 {vWeight.trim() ? ` · Peso ${vWeight.trim()} kg` : ''}
@@ -1707,9 +1718,12 @@ export function CertificateForm({
             }`}
           >
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-navy-900 dark:text-white">
-                4. Evaluaciones Médicas (Apto / No Apto)
-              </h2>
+              <EditableText
+                id="certForm.step4Title"
+                defaultText="4. Evaluaciones Médicas (Apto / No Apto)"
+                as="h2"
+                className="text-sm font-bold text-navy-900 dark:text-white"
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {risks.length > 0
                   ? `${risks.map((rk) => BASE_PROTOCOLS[rk].shortLabel).join(' · ')} — protocolos personalizables`
@@ -1944,9 +1958,12 @@ export function CertificateForm({
             }`}
           >
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-navy-900 dark:text-white">
-                5. Concepto de Aptitud Médica y Firmas
-              </h2>
+              <EditableText
+                id="certForm.step5Title"
+                defaultText="5. Concepto de Aptitud Médica y Firmas"
+                as="h2"
+                className="text-sm font-bold text-navy-900 dark:text-white"
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Dictamen actual: {aptitude} · {doctorName}
               </p>

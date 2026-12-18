@@ -29,6 +29,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { EditableText } from './EditableText';
 import {
   calculateAgeFromBirthDate,
   findWorkAreaByLabel,
@@ -1786,12 +1787,18 @@ export function PriorityGroupsView({
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-extrabold text-sm sm:text-base tracking-tight text-slate-800 dark:text-white">
-                Control de Personal en Grupos Prioritarios
-              </h2>
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
-                PECS-SSA-DM-07 · REV 01
-              </span>
+              <EditableText
+                id="priority.title"
+                defaultText="Control de Personal en Grupos Prioritarios"
+                as="h2"
+                className="font-extrabold text-sm sm:text-base tracking-tight text-slate-800 dark:text-white"
+              />
+              <EditableText
+                id="priority.subtitle"
+                defaultText="PECS-SSA-DM-07 · REV 01"
+                as="span"
+                className="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25"
+              />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Vigilancia clínica integrada al Directorio ({sharedWorkers.length} trabajadores) y recordatorios automáticos en Pendientes
