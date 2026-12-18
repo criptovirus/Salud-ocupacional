@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   FileSpreadsheet,
   FileText,
   History,
@@ -22,6 +23,7 @@ import {
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
   type BotiquinCatalogItem,
+  type BotiquinInspection,
   type InventoryItem,
   type InventoryMovement,
   type InventoryMovementType,
@@ -38,6 +40,7 @@ interface InventoryViewProps {
   operationalAreas: string[];
   botiquinLocations: string[];
   botiquinCatalog: BotiquinCatalogItem[];
+  botiquinInspections?: BotiquinInspection[];
   currentUser: UserAccount;
   canEdit: boolean;
   onSaveInventory: (
@@ -85,6 +88,287 @@ function getExpiryStatus(
   return 'ok';
 }
 
+function normalizeDestinationSearchKey(raw?: string): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface DestinationSuggestionOption {
+  value: string;
+  hint?: string;
+  badge?: string;
+  badgeTone?: 'botiquin' | 'area' | 'history' | 'standard';
+  searchText: string;
+  priority: number;
+}
+
+function getDestinationBadgeClass(tone?: DestinationSuggestionOption['badgeTone']): string {
+  if (tone === 'botiquin') {
+    return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60';
+  }
+  if (tone === 'area') {
+    return 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300 border border-sky-200 dark:border-sky-700/60';
+  }
+  return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700';
+}
+
+interface InventoryDestinationInputProps {
+  value: string;
+  onChange: (val: string) => void;
+  options: DestinationSuggestionOption[];
+  placeholder?: string;
+}
+
+function InventoryDestinationInput({
+  value,
+  onChange,
+  options,
+  placeholder = '',
+}: InventoryDestinationInputProps) {
+  const [open, setOpen] = useState(false);
+  const [filterByInput, setFilterByInput] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [dropdownStyle, setDropdownStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    dropUp: boolean;
+    originX: string;
+  } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const filteredOptions = useMemo(() => {
+    const q = filterByInput ? normalizeDestinationSearchKey(value) : '';
+    if (!q) return options.slice(0, 50);
+    const terms = q.split(' ').filter(Boolean);
+    const starts: DestinationSuggestionOption[] = [];
+    const contains: DestinationSuggestionOption[] = [];
+
+    options.forEach((opt) => {
+      const normVal = normalizeDestinationSearchKey(opt.value);
+      const normSearch = opt.searchText;
+      const allTermsMatch = terms.every((t) => normSearch.includes(t));
+      if (!allTermsMatch) return;
+      if (normVal.startsWith(q)) {
+        starts.push(opt);
+      } else {
+        contains.push(opt);
+      }
+    });
+
+    return [...starts, ...contains].slice(0, 50);
+  }, [filterByInput, value, options]);
+
+  useEffect(() => {
+    setHighlightedIdx(0);
+  }, [filteredOptions.length, open]);
+
+  const computePlacement = (clickClientX?: number) => {
+    const el = containerRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const dropUp = spaceBelow < 220 && spaceAbove > spaceBelow + 24;
+
+    let originX = '50%';
+    if (typeof clickClientX === 'number' && rect.width > 0) {
+      const clampedX = Math.max(18, Math.min(rect.width - 18, clickClientX - rect.left));
+      originX = `${Math.round(clampedX)}px`;
+    }
+
+    setDropdownStyle({
+      left: rect.left,
+      width: rect.width,
+      dropUp,
+      originX,
+      ...(dropUp
+        ? { bottom: window.innerHeight - rect.top + 6 }
+        : { top: rect.bottom + 6 }),
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handleReposition = () => computePlacement();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [open]);
+
+  const openAtClick = (clientX?: number) => {
+    computePlacement(clientX);
+    setOpen(true);
+  };
+
+  const selectOption = (optValue: string) => {
+    onChange(optValue);
+    setOpen(false);
+    setFilterByInput(false);
+    setHighlightedIdx(0);
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <input
+        type="text"
+        value={value}
+        onMouseDown={(e) => {
+          computePlacement(e.clientX);
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setFilterByInput(true);
+          openAtClick();
+        }}
+        onFocus={() => {
+          setFilterByInput(Boolean(value.trim()));
+          openAtClick();
+        }}
+        onBlur={() => {
+          setTimeout(() => {
+            setOpen(false);
+            setFilterByInput(false);
+          }, 160);
+        }}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            setFilterByInput(false);
+            openAtClick();
+            return;
+          }
+          if (!open || filteredOptions.length === 0) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setHighlightedIdx((prev) =>
+              Math.min(filteredOptions.length - 1, prev + 1)
+            );
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setHighlightedIdx((prev) => Math.max(0, prev - 1));
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const chosen = filteredOptions[highlightedIdx];
+            if (chosen) selectOption(chosen.value);
+          } else if (e.key === 'Escape') {
+            setOpen(false);
+            setFilterByInput(false);
+          }
+        }}
+        placeholder={placeholder}
+        className="w-full px-3 py-2 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 transition"
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Mostrar lugares de destino y botiquines"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setFilterByInput(false);
+          if (open) {
+            setOpen(false);
+          } else {
+            openAtClick(e.clientX);
+          }
+        }}
+        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition"
+      >
+        <ChevronDown
+          className={`w-3.5 h-3.5 transition-transform duration-200 ${
+            open ? 'rotate-180 text-emerald-600 dark:text-emerald-400' : ''
+          }`}
+        />
+      </button>
+
+      {open && dropdownStyle && filteredOptions.length > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            top: dropdownStyle.top,
+            bottom: dropdownStyle.bottom,
+            left: dropdownStyle.left,
+            width: dropdownStyle.width,
+            transformOrigin: `${dropdownStyle.originX} ${
+              dropdownStyle.dropUp ? 'bottom' : 'top'
+            }`,
+          }}
+          className={`z-[70] bg-white dark:bg-slate-900 border border-emerald-500/40 dark:border-emerald-700/60 rounded-xl shadow-xl overflow-hidden max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 ${
+            dropdownStyle.dropUp
+              ? 'dm18-dropdown-enter-up'
+              : 'dm18-dropdown-enter'
+          }`}
+        >
+          <div className="px-3 py-1.5 bg-emerald-50/85 dark:bg-emerald-950/60 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2 sticky top-0 backdrop-blur-sm z-10">
+            <span className="truncate">
+              Botiquines y destinos registrados ({filteredOptions.length})
+            </span>
+            <span className="shrink-0">Clic o Enter</span>
+          </div>
+          {filteredOptions.map((opt, idx) => {
+            const isHighlighted = idx === highlightedIdx;
+            const isCurrent =
+              normalizeDestinationSearchKey(value) !== '' &&
+              normalizeDestinationSearchKey(value) ===
+                normalizeDestinationSearchKey(opt.value);
+            return (
+              <button
+                key={`${opt.value}-${idx}`}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  selectOption(opt.value);
+                }}
+                onMouseEnter={() => setHighlightedIdx(idx)}
+                className={`w-full px-3 py-2 text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                  isHighlighted
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {opt.value}
+                  </div>
+                  {opt.hint && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {opt.hint}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {opt.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${getDestinationBadgeClass(
+                        opt.badgeTone
+                      )}`}
+                    >
+                      {opt.badge}
+                    </span>
+                  )}
+                  {isCurrent && (
+                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                      Actual
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function InventoryView({
   items,
   movements,
@@ -92,6 +376,7 @@ export function InventoryView({
   operationalAreas,
   botiquinLocations,
   botiquinCatalog,
+  botiquinInspections = [],
   currentUser,
   canEdit,
   onSaveInventory,
@@ -151,33 +436,151 @@ export function InventoryView({
   });
   const [saving, setSaving] = useState(false);
 
-  const destinationSuggestions = useMemo(() => {
-    const map = new Map<string, string>();
-    const addDest = (val?: string) => {
-      const clean = String(val || '').trim();
+  const destinationSuggestions = useMemo<DestinationSuggestionOption[]>(() => {
+    const map = new Map<string, DestinationSuggestionOption>();
+
+    const upsertOption = (
+      rawVal: string | undefined,
+      meta: {
+        hint?: string;
+        badge?: string;
+        badgeTone?: DestinationSuggestionOption['badgeTone'];
+        extraSearch?: string[];
+        priority: number;
+      }
+    ) => {
+      const clean = String(rawVal || '').trim();
       if (!clean) return;
-      const key = clean.toUpperCase();
-      if (!map.has(key)) map.set(key, clean);
+      const key = normalizeDestinationSearchKey(clean);
+      if (!key) return;
+      const extraText = (meta.extraSearch || []).filter(Boolean).join(' ');
+      const searchText = normalizeDestinationSearchKey(
+        `${clean} ${meta.hint || ''} ${meta.badge || ''} ${extraText}`
+      );
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          value: clean,
+          hint: meta.hint,
+          badge: meta.badge,
+          badgeTone: meta.badgeTone,
+          searchText,
+          priority: meta.priority,
+        });
+      } else {
+        const mergedHint = existing.hint || meta.hint;
+        const keepNewBadge = meta.priority < existing.priority;
+        map.set(key, {
+          value: existing.value,
+          hint: mergedHint,
+          badge: keepNewBadge ? meta.badge || existing.badge : existing.badge || meta.badge,
+          badgeTone: keepNewBadge
+            ? meta.badgeTone || existing.badgeTone
+            : existing.badgeTone || meta.badgeTone,
+          searchText: `${existing.searchText} ${searchText}`,
+          priority: Math.min(existing.priority, meta.priority),
+        });
+      }
     };
 
-    customDestinations.forEach(addDest);
-    movements.forEach((m) => addDest(m.destination));
-    operationalAreas.forEach(addDest);
-    botiquinLocations.forEach(addDest);
-    botiquinCatalog.forEach((kit) => {
-      const label = [kit.registroPlaca, kit.ubicacion].filter(Boolean).join(' - ');
-      if (label) addDest(label);
-    });
-    addDest('Dispensario Médico');
-    addDest('Atención Médica Ocupacional');
+    const registerBotiquinKit = (kit: {
+      clasificacion?: string;
+      registroPlaca?: string;
+      ubicacion?: string;
+      responsable?: string;
+    }) => {
+      const placa = String(kit.registroPlaca || '').trim();
+      const ubic = String(kit.ubicacion || '').trim();
+      const cls = String(kit.clasificacion || '').trim();
+      const resp = String(kit.responsable || '').trim();
+      const baseLabel = [placa, ubic].filter(Boolean).join(' - ');
+      if (!baseLabel) return;
+      const value = /^botiqu[ií]n\b/i.test(baseLabel)
+        ? baseLabel
+        : `Botiquín ${baseLabel}`;
+      const hintParts = [
+        cls || 'Botiquín registrado',
+        ubic && !placa ? '' : ubic ? `Ubicación: ${ubic}` : '',
+        resp ? `Resp: ${resp}` : '',
+      ].filter(Boolean);
 
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+      upsertOption(value, {
+        hint: hintParts.join(' · '),
+        badge: 'Botiquín',
+        badgeTone: 'botiquin',
+        extraSearch: ['botiquin', placa, ubic, cls, resp],
+        priority: 1,
+      });
+    };
+
+    // 1. Botiquines registrados en catálogo e inspecciones
+    botiquinCatalog.forEach(registerBotiquinKit);
+    botiquinInspections.forEach(registerBotiquinKit);
+
+    // 2. Ubicaciones de botiquines configuradas
+    botiquinLocations.forEach((loc) => {
+      upsertOption(loc, {
+        hint: 'Ubicación registrada de botiquines',
+        badge: 'Botiquín / Ubic.',
+        badgeTone: 'botiquin',
+        extraSearch: ['botiquin', loc],
+        priority: 2,
+      });
+    });
+
+    // 3. Áreas operativas
+    operationalAreas.forEach((area) => {
+      upsertOption(area, {
+        hint: 'Área operativa de la empresa',
+        badge: 'Área',
+        badgeTone: 'area',
+        priority: 3,
+      });
+    });
+
+    // 4. Destinos frecuentes / guardados
+    upsertOption('Dispensario Médico', {
+      hint: 'Atención interna de salud ocupacional',
+      badge: 'Estándar',
+      badgeTone: 'standard',
+      priority: 4,
+    });
+    upsertOption('Atención Médica Ocupacional', {
+      hint: 'Consumo en consultas o curaciones',
+      badge: 'Estándar',
+      badgeTone: 'standard',
+      priority: 4,
+    });
+    customDestinations.forEach((dest) => {
+      upsertOption(dest, {
+        hint: 'Destino registrado anteriormente',
+        badge: 'Frecuente',
+        badgeTone: 'history',
+        priority: 5,
+      });
+    });
+    movements.forEach((m) => {
+      if (m.destination) {
+        upsertOption(m.destination, {
+          hint: 'Usado en salidas anteriores',
+          badge: 'Historial',
+          badgeTone: 'history',
+          priority: 5,
+        });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.value.localeCompare(b.value);
+    });
   }, [
     customDestinations,
     movements,
     operationalAreas,
     botiquinLocations,
     botiquinCatalog,
+    botiquinInspections,
   ]);
 
   const categoriesList = useMemo(() => {
@@ -1909,21 +2312,14 @@ export function InventoryView({
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Lugar de destino (¿A qué lugar se dirige?) *
                   </label>
-                  <input
-                    type="text"
-                    list="inventory-destination-suggestions"
+                  <InventoryDestinationInput
                     value={movForm.destination}
-                    onChange={(e) =>
-                      setMovForm((prev) => ({ ...prev, destination: e.target.value }))
+                    onChange={(val) =>
+                      setMovForm((prev) => ({ ...prev, destination: val }))
                     }
-                    placeholder="Ej. Campamento, Botiquín Camioneta 04, Planta, Frente Norte..."
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
+                    options={destinationSuggestions}
+                    placeholder="Escribe para buscar botiquín registrado, placa, área o destino..."
                   />
-                  <datalist id="inventory-destination-suggestions">
-                    {destinationSuggestions.map((dest) => (
-                      <option key={dest} value={dest} />
-                    ))}
-                  </datalist>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

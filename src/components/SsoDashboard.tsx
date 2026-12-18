@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import {
   Activity,
+  BriefcaseMedical,
   CalendarClock,
   FilePlus2,
   HeartPulse,
   ListTodo,
+  Stethoscope,
   Syringe,
   UserCheck,
   Users,
@@ -26,6 +28,11 @@ import {
   buildClinicalReminders,
   buildRetiredPersonnelLookup,
 } from '../utils/clinicalReminders';
+import {
+  buildDm18ListsFromWorkers,
+  getDm18VigenciaInfo,
+  loadStandaloneDm18Rows,
+} from '../utils/dm18Matrix';
 import { EditableText } from './EditableText';
 
 interface SsoDashboardProps {
@@ -48,6 +55,8 @@ interface SsoDashboardProps {
   onOpenPriorityGroups: () => void;
   onOpenPendingTasks: () => void;
   onOpenWorkers: () => void;
+  onOpenDm18?: () => void;
+  onOpenBotiquines?: () => void;
 }
 
 export function daysUntilExpiry(expDate: string): number {
@@ -112,6 +121,8 @@ export function SsoDashboard({
   onOpenPriorityGroups,
   onOpenPendingTasks,
   onOpenWorkers,
+  onOpenDm18,
+  onOpenBotiquines,
 }: SsoDashboardProps) {
   const retiredLookup = useMemo(
     () =>
@@ -269,6 +280,71 @@ export function SsoDashboard({
     };
   }, [workers]);
 
+  const dm18Summary = useMemo(() => {
+    const standalone = loadStandaloneDm18Rows();
+    const lists = buildDm18ListsFromWorkers(workers, standalone);
+    const workerExamsCount = workers.reduce(
+      (sum, w) => sum + (Array.isArray(w.emoRecords) ? w.emoRecords.length : 0),
+      0
+    );
+    const standalonePerformedCount = [...standalone.activos, ...standalone.retirados].filter(
+      (r) => Boolean((r['FECHA REALIZADA'] || '').trim())
+    ).length;
+    const totalRealizados = workerExamsCount + standalonePerformedCount;
+
+    let vigentes = 0;
+    let proximos = 0;
+    let vencidos = 0;
+    let sinFecha = 0;
+    lists.activos.forEach((r) => {
+      const vig = getDm18VigenciaInfo(r['FECHA REALIZADA']);
+      if (vig.status === 'VIGENTE') vigentes += 1;
+      else if (vig.status === 'PROXIMO') proximos += 1;
+      else if (vig.status === 'VENCIDO') vencidos += 1;
+      else sinFecha += 1;
+    });
+    const evaluated = vigentes + proximos + vencidos;
+    const compliancePct = evaluated > 0 ? Math.round((vigentes / evaluated) * 100) : 0;
+
+    return {
+      totalRealizados,
+      evaluated,
+      vigentes,
+      proximos,
+      vencidos,
+      sinFecha,
+      compliancePct,
+    };
+  }, [workers]);
+
+  const botiquinSummary = useMemo(() => {
+    let totalEvalItems = 0;
+    let okItems = 0;
+    let noOkItems = 0;
+    let maintenanceCount = 0;
+
+    botiquinInspections.forEach((ins) => {
+      if (ins.mantenimiento === 'SÍ') maintenanceCount += 1;
+      (ins.items || []).forEach((it) => {
+        if (it.status !== 'N/A') {
+          totalEvalItems += 1;
+          if (it.status === 'OK') okItems += 1;
+          else if (it.status === 'NO OK') noOkItems += 1;
+        }
+      });
+    });
+
+    const compliancePct =
+      totalEvalItems > 0 ? Math.round((okItems / totalEvalItems) * 100) : 0;
+
+    return {
+      total: botiquinInspections.length,
+      compliancePct,
+      noOkItems,
+      maintenanceCount,
+    };
+  }, [botiquinInspections]);
+
   let aptos = 0;
   let rest = 0;
   let noApto = 0;
@@ -346,7 +422,7 @@ export function SsoDashboard({
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {/* Certificados Alto Riesgo Summary */}
           <button
             type="button"
@@ -536,6 +612,70 @@ export function SsoDashboard({
             </div>
             <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
               {workersSummary.withArea} con área asignada · {workersSummary.withBlood} con tipo sangre · {workersSummary.male} M / {workersSummary.female} F
+            </p>
+          </button>
+
+          {/* Exámenes Ocupacionales PECS-SSA-DM-18 Summary */}
+          <button
+            type="button"
+            onClick={onOpenDm18}
+            className="text-left rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 hover:border-emerald-400 dark:hover:border-emerald-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  Exámenes Ocupacionales (DM-18)
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {dm18Summary.totalRealizados}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                exámenes realizados ({dm18Summary.compliancePct}% vig.)
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {dm18Summary.vigentes} vigentes · {dm18Summary.proximos} próx. ≤30d · {dm18Summary.vencidos} vencidos
+            </p>
+          </button>
+
+          {/* Inspección de Botiquines Summary */}
+          <button
+            type="button"
+            onClick={onOpenBotiquines}
+            className="text-left rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/20 hover:border-teal-400 dark:hover:border-teal-600 p-4 transition cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                  <BriefcaseMedical className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {navLabels.botiquines || 'Inspección de Botiquines'}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 opacity-80 group-hover:opacity-100 shrink-0">
+                Abrir →
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-teal-700 dark:text-teal-400 tabular-nums">
+                {botiquinSummary.total}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                inspecciones ({botiquinSummary.compliancePct}% ítems OK)
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              {botiquinSummary.maintenanceCount} en mantenimiento · {botiquinSummary.noOkItems} novedades NO OK
             </p>
           </button>
         </div>

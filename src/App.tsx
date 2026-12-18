@@ -940,6 +940,15 @@ export default function App() {
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
   const [openWorkerTarget, setOpenWorkerTarget] =
     useState<OpenWorkerTarget | null>(null);
+  const [totalStatsRequest, setTotalStatsRequest] = useState<{
+    key: number;
+    tab?: 'overview' | 'companies' | 'areas' | 'individual';
+    workerId?: string;
+  } | null>(null);
+  const [clinicalHistoryModeRequest, setClinicalHistoryModeRequest] = useState<{
+    key: number;
+    mode: 'individual' | 'dm18';
+  } | null>(null);
   const [editingUserModal, setEditingUserModal] = useState<UserAccount | null>(
     null
   );
@@ -4417,6 +4426,11 @@ export default function App() {
                 onOpenPriorityGroups={() => setActiveTab('priority-groups')}
                 onOpenPendingTasks={() => setActiveTab('pending-tasks')}
                 onOpenWorkers={() => setActiveTab('workers')}
+                onOpenDm18={() => {
+                  setClinicalHistoryModeRequest({ key: Date.now(), mode: 'dm18' });
+                  setActiveTab('clinical-history');
+                }}
+                onOpenBotiquines={() => setActiveTab('botiquines')}
               />
             )}
 
@@ -4639,6 +4653,7 @@ export default function App() {
                 operationalAreas={operationalAreas}
                 botiquinLocations={botiquinLocations}
                 botiquinCatalog={botiquinCatalog}
+                botiquinInspections={botiquinInspections}
                 currentUser={currentUser}
                 canEdit={canEdit}
                 onSaveInventory={handleSaveInventory}
@@ -4713,8 +4728,10 @@ export default function App() {
                 immunizationWorkers={immunizationWorkers}
                 priorityWorkers={priorityWorkers}
                 operationalAreas={operationalAreas}
+                companyAreas={companyAreas}
                 vaccineScheme={vaccineScheme}
                 selectedWorkerId={selectedHistoryWorkerId}
+                workspaceModeRequest={clinicalHistoryModeRequest}
                 canEdit={canEdit}
                 onSelectWorkerId={(id) => setSelectedHistoryWorkerId(id)}
                 onUpdateWorker={(updated, meta) =>
@@ -4746,6 +4763,14 @@ export default function App() {
                     workerName: w.workerName,
                   });
                   setActiveTab(tab);
+                }}
+                onOpenAnnualStats={(w) => {
+                  setTotalStatsRequest({
+                    key: Date.now(),
+                    tab: 'individual',
+                    workerId: w.workerId,
+                  });
+                  setActiveTab('total-stats');
                 }}
                 onOpenCertificatePreview={(cert) => setPreviewCert(cert)}
                 onDownloadCertificatePdf={(cert) => {
@@ -4793,6 +4818,7 @@ export default function App() {
                 companyAreas={companyAreas}
                 vaccineScheme={vaccineScheme}
                 isDark={isDark}
+                initialViewRequest={totalStatsRequest}
                 onNotify={notify}
               />
             )}

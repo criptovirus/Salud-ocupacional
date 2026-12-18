@@ -16,6 +16,7 @@ import {
   AlignRight,
   ArrowLeft,
   Award,
+  BarChart3,
   Bold,
   Building2,
   CalendarClock,
@@ -79,6 +80,7 @@ import {
   type AppTab,
   type AuditLogEntry,
   type CertificateRecord,
+  type CompanyAreasItem,
   type Md19Record,
   type OccupationalExamAptitude,
   type OccupationalExamRecord,
@@ -179,8 +181,10 @@ interface ClinicalHistoryViewProps {
   immunizationWorkers: VaccineWorkerRecord[];
   priorityWorkers: PriorityWorkerRecord[];
   operationalAreas: string[];
+  companyAreas?: CompanyAreasItem[];
   vaccineScheme?: VaccineCatalogItem[];
   selectedWorkerId?: string | null;
+  workspaceModeRequest?: { key: number; mode: 'individual' | 'dm18' } | null;
   canEdit: boolean;
   onSelectWorkerId?: (workerId: string) => void;
   onUpdateWorker?: (
@@ -207,6 +211,7 @@ interface ClinicalHistoryViewProps {
     tab: Extract<AppTab, 'immunizations' | 'priority-groups'>,
     worker: WorkerProfile
   ) => void;
+  onOpenAnnualStats?: (worker: WorkerProfile) => void;
   onOpenCertificatePreview?: (cert: CertificateRecord) => void;
   onDownloadCertificatePdf?: (cert: CertificateRecord) => void;
   onEditCertificate?: (cert: CertificateRecord) => void;
@@ -282,8 +287,10 @@ export function ClinicalHistoryView({
   immunizationWorkers,
   priorityWorkers,
   operationalAreas,
+  companyAreas = [],
   vaccineScheme,
   selectedWorkerId,
+  workspaceModeRequest,
   canEdit,
   onSelectWorkerId,
   onUpdateWorker,
@@ -291,6 +298,7 @@ export function ClinicalHistoryView({
   onEvaluateWorker,
   onDownloadPdf,
   onOpenModuleForWorker,
+  onOpenAnnualStats,
   onOpenCertificatePreview,
   onDownloadCertificatePdf,
   onEditCertificate,
@@ -308,8 +316,13 @@ export function ClinicalHistoryView({
   );
   const [selectionAnimTick, setSelectionAnimTick] = useState(0);
   const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<'individual' | 'dm18'>(
-    'individual'
+    () => workspaceModeRequest?.mode || 'individual'
   );
+  useEffect(() => {
+    if (workspaceModeRequest?.mode) {
+      setHistoryWorkspaceMode(workspaceModeRequest.mode);
+    }
+  }, [workspaceModeRequest]);
   const [workerDm18ModalOpen, setWorkerDm18ModalOpen] = useState(false);
   const [workerDm18InitialRow, setWorkerDm18InitialRow] = useState<Dm18Row | null>(null);
   const [savingWorkerDm18, setSavingWorkerDm18] = useState(false);
@@ -2914,6 +2927,7 @@ export function ClinicalHistoryView({
         <div className="history-worker-content-enter">
           <Dm18OccupationalExamsPanel
             workers={workers}
+            companyAreas={companyAreas}
             canEdit={canEdit}
             onUpdateWorker={onUpdateWorker}
             onOpenWorkerHistory={(workerId) => {
@@ -3111,6 +3125,16 @@ export function ClinicalHistoryView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenAnnualStats && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAnnualStats(w)}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Estadística Anual</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onDownloadPdf(w, consolidated)}

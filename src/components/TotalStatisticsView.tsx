@@ -5,18 +5,21 @@ import {
   Award,
   BarChart3,
   BriefcaseMedical,
+  Building2,
   ClipboardList,
   Download,
   FileSpreadsheet,
   FileText,
   Filter,
   HeartPulse,
+  Layers,
   ListTodo,
   Package,
   RotateCcw,
   ShieldAlert,
   Stethoscope,
   Syringe,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
@@ -48,9 +51,23 @@ import {
 } from '../utils/clinicalCloudSync';
 import { buildDm18ListsFromWorkers, getDm18VigenciaInfo } from '../utils/dm18Matrix';
 import { computeDm18CompleteStats } from '../utils/dm18Stats';
+import { computeCompanyStatistics } from '../utils/ssoBreakdownStats';
 import { buildVaccineBreakdown } from '../utils/vaccineScheme';
+import {
+  AreaStatsPanel,
+  CompanyStatsPanel,
+  IndividualPatientAnnualPanel,
+} from './TotalStatisticsBreakdownPanels';
 
 Chart.register(...registerables);
+
+export type TotalStatsSubTab = 'overview' | 'companies' | 'areas' | 'individual';
+
+export interface TotalStatsViewRequest {
+  key: number;
+  tab?: TotalStatsSubTab;
+  workerId?: string;
+}
 
 interface TotalStatisticsViewProps {
   workers: WorkerProfile[];
@@ -66,6 +83,7 @@ interface TotalStatisticsViewProps {
   companyAreas: CompanyAreasItem[];
   vaccineScheme: VaccineCatalogItem[];
   isDark: boolean;
+  initialViewRequest?: TotalStatsViewRequest | null;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -92,13 +110,27 @@ export function TotalStatisticsView({
   companyAreas,
   vaccineScheme,
   isDark,
+  initialViewRequest,
   onNotify,
 }: TotalStatisticsViewProps) {
+  const [activeSubTab, setActiveSubTab] = useState<TotalStatsSubTab>('overview');
+  const [areaTabCompany, setAreaTabCompany] = useState<string>('');
+  const [individualWorkerId, setIndividualWorkerId] = useState<string>('');
   const [filterCompany, setFilterCompany] = useState('');
   const [filterArea, setFilterArea] = useState('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Activo' | 'Retirado'>('ALL');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
+
+  useEffect(() => {
+    if (!initialViewRequest) return;
+    if (initialViewRequest.tab) {
+      setActiveSubTab(initialViewRequest.tab);
+    }
+    if (initialViewRequest.workerId) {
+      setIndividualWorkerId(initialViewRequest.workerId);
+    }
+  }, [initialViewRequest]);
 
   const chartAgeSexRef = useRef<HTMLCanvasElement | null>(null);
   const chartEmoRef = useRef<HTMLCanvasElement | null>(null);
@@ -126,15 +158,57 @@ export function TotalStatisticsView({
   }, [companyAreas, workers, certificates]);
 
   const areaOptions = useMemo(() => {
+    if (filterCompany) {
+      const matchedComp = companyAreas.find(
+        (c) => normalizeCompanyName(c.name) === filterCompany
+      );
+      const set = new Set<string>(matchedComp?.areas || []);
+      workers.forEach((w) => {
+        if (normalizeCompanyName(w.company) === filterCompany) {
+          const a = getWorkAreaLabel(w);
+          if (a) set.add(a);
+        }
+      });
+      return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    }
     const set = new Set<string>(
       operationalAreas.length > 0 ? operationalAreas : [...MD19_AREAS]
     );
+    companyAreas.forEach((c) => {
+      (c.areas || []).forEach((a) => {
+        if (a) set.add(a);
+      });
+    });
     workers.forEach((w) => {
       const a = getWorkAreaLabel(w);
       if (a) set.add(a);
     });
     return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b));
-  }, [operationalAreas, workers]);
+  }, [operationalAreas, companyAreas, workers, filterCompany]);
+
+  const sharedDatasets = useMemo(
+    () => ({
+      workers,
+      morbidityRecords,
+      immunizationWorkers,
+      priorityWorkers,
+      certificates,
+      vaccineScheme,
+    }),
+    [
+      workers,
+      morbidityRecords,
+      immunizationWorkers,
+      priorityWorkers,
+      certificates,
+      vaccineScheme,
+    ]
+  );
+
+  const companySummaryRows = useMemo(
+    () => computeCompanyStatistics(companyAreas, sharedDatasets),
+    [companyAreas, sharedDatasets]
+  );
 
   const filteredWorkers = useMemo(() => {
     return workers.filter((w) => {
@@ -739,6 +813,7 @@ export function TotalStatisticsView({
   useEffect(() => {
     chartInstancesRef.current.forEach((c) => c.destroy());
     chartInstancesRef.current = [];
+    if (activeSubTab !== 'overview') return;
 
     const textColor = isDark ? '#cbd5e1' : '#334155';
     const gridColor = isDark
@@ -971,7 +1046,7 @@ export function TotalStatisticsView({
       chartInstancesRef.current.forEach((c) => c.destroy());
       chartInstancesRef.current = [];
     };
-  }, [stats, isDark]);
+  }, [stats, isDark, activeSubTab]);
 
   const handleExportTotalPdf = async () => {
     setExportingPdf(true);
@@ -1155,6 +1230,40 @@ export function TotalStatisticsView({
       stats.topDiagnoses.forEach(([dx, count]) => wsDx.addRow([dx, count]));
       wsDx.getColumn(1).width = 48;
 
+      const wsComp = wb.addWorksheet('Por Empresa');
+      wsComp.addRow([
+        'Empresa',
+        'Áreas Cat.',
+        'Trabajadores',
+        'Activos',
+        'Retirados',
+        'EMO Vigentes',
+        '% EMO',
+        'Atenciones MD-19',
+        'Días Reposo',
+        'Vacunación %',
+        'Grupos Prioritarios',
+        'Certificados AR',
+      ]);
+      wsComp.getRow(1).font = { bold: true };
+      companySummaryRows.forEach((c) =>
+        wsComp.addRow([
+          c.company,
+          c.configuredAreasCount,
+          c.trabajadores,
+          c.activos,
+          c.retirados,
+          c.emoVigentes,
+          c.emoCompliancePct,
+          c.morbAtenciones,
+          c.morbReposoDias,
+          c.immCoveragePct,
+          c.prioritarios,
+          c.certificados,
+        ])
+      );
+      wsComp.getColumn(1).width = 28;
+
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1220,6 +1329,92 @@ export function TotalStatisticsView({
         </div>
       </div>
 
+      {/* Selector de Vistas Estadísticas */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-2 flex flex-wrap gap-1.5 no-print">
+        {[
+          {
+            id: 'overview' as const,
+            label: 'General Integral',
+            icon: <BarChart3 className="w-4 h-4" />,
+          },
+          {
+            id: 'companies' as const,
+            label: 'Por Empresa',
+            icon: <Building2 className="w-4 h-4" />,
+          },
+          {
+            id: 'areas' as const,
+            label: 'Por Áreas',
+            icon: <Layers className="w-4 h-4" />,
+          },
+          {
+            id: 'individual' as const,
+            label: 'Individual (Anual por Paciente)',
+            icon: <UserCheck className="w-4 h-4" />,
+          },
+        ].map((tab) => {
+          const isActive = activeSubTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveSubTab(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition cursor-pointer ${
+                isActive
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeSubTab === 'companies' && (
+        <CompanyStatsPanel
+          companyAreas={companyAreas}
+          datasets={sharedDatasets}
+          isDark={isDark}
+          onInspectCompanyAreas={(compName) => {
+            setAreaTabCompany(compName);
+            setActiveSubTab('areas');
+          }}
+          onInspectWorker={(wId) => {
+            setIndividualWorkerId(wId);
+            setActiveSubTab('individual');
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {activeSubTab === 'areas' && (
+        <AreaStatsPanel
+          companyAreas={companyAreas}
+          operationalAreas={operationalAreas}
+          datasets={sharedDatasets}
+          isDark={isDark}
+          initialCompany={areaTabCompany}
+          onInspectWorker={(wId) => {
+            setIndividualWorkerId(wId);
+            setActiveSubTab('individual');
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {activeSubTab === 'individual' && (
+        <IndividualPatientAnnualPanel
+          datasets={sharedDatasets}
+          isDark={isDark}
+          initialWorkerId={individualWorkerId}
+          onNotify={onNotify}
+        />
+      )}
+
+      {activeSubTab === 'overview' && (
+      <>
       {/* Filtros Globales */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-3.5 flex flex-wrap items-center gap-2.5 no-print">
         <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-600 dark:text-slate-300 px-1">
@@ -1229,7 +1424,10 @@ export function TotalStatisticsView({
 
         <select
           value={filterCompany}
-          onChange={(e) => setFilterCompany(e.target.value)}
+          onChange={(e) => {
+            setFilterCompany(e.target.value);
+            setFilterArea('');
+          }}
           className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100"
         >
           <option value="">Empresa: Todas</option>
@@ -1729,6 +1927,8 @@ export function TotalStatisticsView({
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

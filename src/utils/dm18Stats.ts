@@ -9,6 +9,7 @@ import {
   normalizeHeightToCm,
   normalizeWaistToCm,
 } from './clinicalCloudSync';
+import { renderChartToDataUrl } from './pdfChartRenderer';
 
 export interface Dm18ChemistryStat {
   key: string;
@@ -780,6 +781,258 @@ export async function exportDm18FullStatsPdf(
       ]),
     ],
   });
+
+  // 4. Gráficos Estadísticos PECS-SSA-DM-18
+  const textColor = '#1e293b';
+  const gridColor = 'rgba(148, 163, 184, 0.25)';
+
+  const tipoEntries = Object.entries(stats.examTypes);
+  const nutEntries = Object.entries(stats.nutritionalCounts).filter(
+    ([k, v]) => v > 0 || k !== 'SIN DATO'
+  );
+
+  const chartSpecs: Array<{ title: string; img: string | null }> = [
+    {
+      title: '1. Cumplimiento / Vigencia de Exámenes',
+      img: renderChartToDataUrl(
+        {
+          type: 'doughnut',
+          data: {
+            labels: [
+              `Vigente (${stats.vigentes})`,
+              `Próximo <=30d (${stats.proximos})`,
+              `Vencido (${stats.vencidos})`,
+              `Sin registro (${stats.sinFecha})`,
+            ],
+            datasets: [
+              {
+                data: [stats.vigentes, stats.proximos, stats.vencidos, stats.sinFecha],
+                backgroundColor: ['#10b981', '#f59e0b', '#ef4444', '#94a3b8'],
+                borderWidth: 1,
+                borderColor: '#ffffff',
+              },
+            ],
+          },
+          options: {
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: { color: textColor, font: { size: 13, weight: 'bold' } },
+              },
+            },
+          },
+        },
+        760,
+        420
+      ),
+    },
+    {
+      title: '2. Distribución por Tipo de Examen',
+      img: renderChartToDataUrl(
+        {
+          type: 'bar',
+          data: {
+            labels: tipoEntries.map(([k]) => k),
+            datasets: [
+              {
+                label: 'Trabajadores',
+                data: tipoEntries.map(([, v]) => v),
+                backgroundColor: '#0284c7',
+                borderRadius: 6,
+              },
+            ],
+          },
+          options: {
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: textColor, font: { size: 12 } }, grid: { display: false } },
+              y: { ticks: { color: textColor, precision: 0, font: { size: 12 } }, grid: { color: gridColor } },
+            },
+          },
+        },
+        760,
+        420
+      ),
+    },
+    {
+      title: '3. Grupo de Edad y Sexo (Apilado)',
+      img: renderChartToDataUrl(
+        {
+          type: 'bar',
+          data: {
+            labels: stats.ageGroupBuckets.map((b) => b.group),
+            datasets: [
+              {
+                label: 'Masculino',
+                data: stats.ageGroupBuckets.map((b) => b.M),
+                backgroundColor: '#3b82f6',
+                borderRadius: 4,
+              },
+              {
+                label: 'Femenino',
+                data: stats.ageGroupBuckets.map((b) => b.F),
+                backgroundColor: '#ec4899',
+                borderRadius: 4,
+              },
+            ],
+          },
+          options: {
+            plugins: {
+              legend: { position: 'bottom', labels: { color: textColor, font: { size: 12 } } },
+            },
+            scales: {
+              x: { stacked: true, ticks: { color: textColor, font: { size: 12 } }, grid: { display: false } },
+              y: { stacked: true, ticks: { color: textColor, precision: 0, font: { size: 12 } }, grid: { color: gridColor } },
+            },
+          },
+        },
+        760,
+        420
+      ),
+    },
+    {
+      title: '4. Valoración Nutricional (IMC)',
+      img: renderChartToDataUrl(
+        {
+          type: 'bar',
+          data: {
+            labels: nutEntries.map(([k]) => k),
+            datasets: [
+              {
+                label: 'Cantidad',
+                data: nutEntries.map(([, v]) => v),
+                backgroundColor: '#10b981',
+                borderRadius: 6,
+              },
+            ],
+          },
+          options: {
+            indexAxis: 'y',
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: textColor, precision: 0, font: { size: 12 } }, grid: { color: gridColor } },
+              y: { ticks: { color: textColor, font: { size: 12 } }, grid: { display: false } },
+            },
+          },
+        },
+        760,
+        420
+      ),
+    },
+    {
+      title: '5. Química Sanguínea: Normal vs Alterado',
+      img: renderChartToDataUrl(
+        {
+          type: 'bar',
+          data: {
+            labels: stats.chemistry.map((c) => c.label),
+            datasets: [
+              {
+                label: 'Normal',
+                data: stats.chemistry.map((c) => c.normal),
+                backgroundColor: '#10b981',
+                borderRadius: 4,
+              },
+              {
+                label: 'Alterado (Alto/Bajo)',
+                data: stats.chemistry.map((c) => c.altered),
+                backgroundColor: '#f43f5e',
+                borderRadius: 4,
+              },
+            ],
+          },
+          options: {
+            plugins: {
+              legend: { position: 'bottom', labels: { color: textColor, font: { size: 12 } } },
+            },
+            scales: {
+              x: { stacked: true, ticks: { color: textColor, font: { size: 11 } }, grid: { display: false } },
+              y: { stacked: true, ticks: { color: textColor, precision: 0, font: { size: 12 } }, grid: { color: gridColor } },
+            },
+          },
+        },
+        820,
+        450
+      ),
+    },
+    {
+      title: '6. Exámenes Especiales: Normal vs Hallazgo',
+      img: renderChartToDataUrl(
+        {
+          type: 'bar',
+          data: {
+            labels: stats.specialExams.map((s) => s.label),
+            datasets: [
+              {
+                label: 'Normal',
+                data: stats.specialExams.map((s) => s.normal),
+                backgroundColor: '#0ea5e9',
+                borderRadius: 4,
+              },
+              {
+                label: 'Hallazgo / Alterado',
+                data: stats.specialExams.map((s) => s.altered),
+                backgroundColor: '#f59e0b',
+                borderRadius: 4,
+              },
+            ],
+          },
+          options: {
+            indexAxis: 'y',
+            plugins: {
+              legend: { position: 'bottom', labels: { color: textColor, font: { size: 12 } } },
+            },
+            scales: {
+              x: { stacked: true, ticks: { color: textColor, precision: 0, font: { size: 12 } }, grid: { color: gridColor } },
+              y: { stacked: true, ticks: { color: textColor, font: { size: 11 } }, grid: { display: false } },
+            },
+          },
+        },
+        820,
+        450
+      ),
+    },
+  ].filter((c) => Boolean(c.img));
+
+  if (chartSpecs.length > 0) {
+    doc.addPage();
+    let cy = 16;
+    doc.setFillColor(4, 120, 87);
+    doc.roundedRect(m, cy, pageW - m * 2, 11, 2, 2, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text('4. GRÁFICOS ESTADÍSTICOS PECS-SSA-DM-18', m + 4, cy + 7.2);
+    cy += 16;
+
+    const gap = 6;
+    const cardW = (pageW - m * 2 - gap) / 2;
+    const cardH = 66;
+    const pageH = doc.internal.pageSize.getHeight();
+
+    for (let i = 0; i < chartSpecs.length; i += 2) {
+      if (cy + cardH > pageH - 12) {
+        doc.addPage();
+        cy = 16;
+      }
+      const rowItems = [chartSpecs[i], chartSpecs[i + 1]].filter(Boolean);
+      rowItems.forEach((item, colIdx) => {
+        if (!item?.img) return;
+        const x = m + colIdx * (cardW + gap);
+        doc.setDrawColor(203, 213, 225);
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(x, cy, cardW, cardH, 2, 2, 'FD');
+
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2);
+        doc.text(item.title, x + 3, cy + 6);
+
+        doc.addImage(item.img, 'PNG', x + 2.5, cy + 8.5, cardW - 5, cardH - 11);
+      });
+      cy += cardH + 6;
+    }
+  }
 
   doc.save(`Estadistica_Completa_PECS_SSA_DM_18_${new Date().toISOString().split('T')[0]}.pdf`);
 }
