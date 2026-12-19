@@ -29,6 +29,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  getBrandConfig,
+  getPriorityCodeWithRev,
+  sanitizeFilenameToken,
+} from '../utils/brandingConfig';
 import { EditableText } from './EditableText';
 import {
   calculateAgeFromBirthDate,
@@ -1413,7 +1418,12 @@ export function PriorityGroupsView({
     const ws2 = XLSX.utils.json_to_sheet(
       evolutionRows.length ? evolutionRows : [{ NOTA: 'Sin evoluciones registradas' }]
     );
-    XLSX.utils.book_append_sheet(wb, ws2, 'Evoluciones_PECS-SSA-DM-07');
+    const pBrand = getBrandConfig();
+    XLSX.utils.book_append_sheet(
+      wb,
+      ws2,
+      `Evol_${sanitizeFilenameToken(pBrand.codes.priority)}`.slice(0, 31)
+    );
 
     const totalAt = pathStats.reduce((acc, p) => acc + p.atenciones, 0);
     const statsRows = pathStats.map((p, idx) => ({
@@ -1430,7 +1440,10 @@ export function PriorityGroupsView({
     );
     XLSX.utils.book_append_sheet(wb, ws3, 'Estadistica_Patologias');
 
-    XLSX.writeFile(wb, `PECSAMBIENTE_Grupos_Prioritarios_${getTodayISO()}.xlsx`);
+    XLSX.writeFile(
+      wb,
+      `${sanitizeFilenameToken(pBrand.companyName)}_Grupos_Prioritarios_${getTodayISO()}.xlsx`
+    );
     onNotify('Archivo Excel (.xlsx) generado con estadística de patologías.', 'success');
     setDataMenuOpen(false);
   };
@@ -1441,14 +1454,15 @@ export function PriorityGroupsView({
       import('jspdf-autotable'),
     ]);
     const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pdfBrand = getBrandConfig();
 
     doc.setFontSize(13);
     doc.setFont('helvetica', 'bold');
-    doc.text('PECSAMBIENTE S.A. - CONTROL DE PERSONAL EN GRUPOS PRIORITARIOS', 14, 15);
+    doc.text(`${pdfBrand.companyName} - CONTROL DE PERSONAL EN GRUPOS PRIORITARIOS`, 14, 15);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `Documento: PECS-SSA-DM-07 (REV 01) | Emisión: ${new Date().toLocaleDateString('es-EC')} | Registros: ${filteredWorkers.length}`,
+      `Documento: ${getPriorityCodeWithRev(pdfBrand)} | Emisión: ${new Date().toLocaleDateString('es-EC')} | Registros: ${filteredWorkers.length}`,
       14,
       21
     );
@@ -1527,11 +1541,12 @@ export function PriorityGroupsView({
     ]);
     const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
+    const indBrand = getBrandConfig();
     doc.setFontSize(13);
     doc.setFont('helvetica', 'bold');
-    doc.text('PECSAMBIENTE S.A. - REGISTRO DE EVOLUCIÓN MÉDICA', 14, 14);
+    doc.text(`${indBrand.companyName} - REGISTRO DE EVOLUCIÓN MÉDICA`, 14, 14);
     doc.setFontSize(9);
-    doc.text('Documento No. PECS-SSA-DM-07 | REV 01', 230, 14);
+    doc.text(`Documento No. ${getPriorityCodeWithRev(indBrand)}`, 220, 14);
 
     const estadoLabel =
       w.estado === 'Retirado'
@@ -1623,8 +1638,8 @@ export function PriorityGroupsView({
       headStyles: { fillColor: [15, 23, 42] },
     });
 
-    doc.save(`PECS-SSA-DM-07_${w.cedula}_${w.nombre.replace(/\s+/g, '_')}.pdf`);
-    onNotify('Ficha individual PECS-SSA-DM-07 exportada a PDF.', 'success');
+    doc.save(`${sanitizeFilenameToken(indBrand.codes.priority)}_${w.cedula}_${w.nombre.replace(/\s+/g, '_')}.pdf`);
+    onNotify(`Ficha individual ${indBrand.codes.priority} exportada a PDF.`, 'success');
   };
 
   const handleExportJSON = () => {
@@ -3221,7 +3236,7 @@ export function PriorityGroupsView({
               <div className="flex-1 min-w-[240px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono text-[11px] font-bold">
-                    PECS-SSA-DM-07 · REV 01
+                    {getPriorityCodeWithRev(getBrandConfig())}
                   </span>
                   <h3 className="font-bold text-base text-slate-900 dark:text-white">
                     {clinicalWorker.nombre}

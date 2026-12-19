@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { getBrandConfig } from '../utils/brandingConfig';
 import {
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
@@ -1499,7 +1500,7 @@ export function TotalStatisticsView({
 
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-emerald-200 dark:border-emerald-900/50 shadow-sm">
           <div className="flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
-            <span>EMO · PECS-SSA-DM-18</span>
+            <span>EMO · {getBrandConfig().codes.dm18}</span>
             <Stethoscope className="w-4 h-4" />
           </div>
           <div className="mt-1.5 text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
@@ -1630,7 +1631,7 @@ export function TotalStatisticsView({
 
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
           <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">
-            Vigencia de Exámenes Ocupacionales (PECS-SSA-DM-18)
+            Vigencia de Exámenes Ocupacionales ({getBrandConfig().codes.dm18})
           </h3>
           <div className="h-64">
             <canvas ref={chartEmoRef} />
@@ -1679,7 +1680,7 @@ export function TotalStatisticsView({
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3">
           <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200 flex items-center gap-2">
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Indicadores Clínicos PECS-SSA-DM-18 &amp; Cardiometabólicos</span>
+            <span>Indicadores Clínicos {getBrandConfig().codes.dm18} &amp; Cardiometabólicos</span>
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
             {[
@@ -1754,7 +1755,7 @@ export function TotalStatisticsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
             <FileSpreadsheet className="w-4 h-4" />
-            <span>Estadística Integral PECS-SSA-DM-18 (Biometría, Química, Laboratorio y Especiales)</span>
+            <span>Estadística Integral {getBrandConfig().codes.dm18} (Biometría, Química, Laboratorio y Especiales)</span>
           </h3>
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             HGB prom: {stats.dm18Full.hgb.avg ?? '—'} g/dL · HTO prom: {stats.dm18Full.hto.avg ?? '—'}% · IMC prom: {stats.dm18Full.avgImc ?? '—'}

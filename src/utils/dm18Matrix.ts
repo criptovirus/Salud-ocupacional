@@ -9,6 +9,7 @@ import {
   type WorkerProfile,
 } from '../types/sso';
 import { normalizeCompanyName, parseMetricNumber } from './clinicalCloudSync';
+import { getBrandConfig, sanitizeFilenameToken } from './brandingConfig';
 
 export interface Dm18ColumnGroup {
   id: 'gen' | 'bio' | 'qui' | 'lab' | 'esp' | 'ant' | 'dia';
@@ -854,8 +855,9 @@ export async function exportDm18ToExcel(
     wsMain = wb.addWorksheet('INGRESO Y PERIÓDICOS 2025-2026');
     wsRet = wb.addWorksheet('RETIRADOS 2026');
     const buildHeaders = (ws: import('exceljs').Worksheet) => {
+      const b = getBrandConfig();
       ws.getRow(2).getCell(1).value =
-        'PECS-SSA-DM-18. MATRIZ DE RESULTADOS DE EXÁMENES OCUPACIONALES 2026 - PECKSAMBIENTE S.A.';
+        `${b.codes.dm18}. MATRIZ DE RESULTADOS DE EXÁMENES OCUPACIONALES 2026 - ${b.companyName}`;
       ws.getRow(2).getCell(1).font = { bold: true, size: 13 };
       DM18_COLUMN_GROUPS.forEach((g) => {
         ws.mergeCells(7, g.start + 1, 7, g.end + 1);
@@ -932,7 +934,7 @@ export async function exportDm18ToExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `PECS-SSA-DM-18_Actualizado_${new Date().toISOString().split('T')[0]}.xlsx`;
+  a.download = `${sanitizeFilenameToken(getBrandConfig().codes.dm18)}_Actualizado_${new Date().toISOString().split('T')[0]}.xlsx`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -957,10 +959,11 @@ export async function exportDm18ToPdf(
   ]);
   const doc = new JsPDF({ orientation: 'landscape' });
   doc.setFontSize(14);
-  doc.text('PECS-SSA-DM-18 | Reporte Ejecutivo de Exámenes Ocupacionales', 14, 15);
+  const pdfBrand = getBrandConfig();
+  doc.text(`${pdfBrand.codes.dm18} | Reporte Ejecutivo de Exámenes Ocupacionales`, 14, 15);
   doc.setFontSize(10);
   doc.text(
-    `PECKSAMBIENTE S.A.  |  Activos: ${activos.length}  |  Retirados: ${retirados.length}  |  Fecha: ${new Date().toLocaleDateString()}`,
+    `${pdfBrand.companyName}  |  Activos: ${activos.length}  |  Retirados: ${retirados.length}  |  Fecha: ${new Date().toLocaleDateString()}`,
     14,
     22
   );

@@ -12,6 +12,7 @@ import {
   normalizeOperationalAreaName,
   normalizeWaistToCm,
 } from './clinicalCloudSync';
+import { getBrandConfig } from './brandingConfig';
 import {
   getDm18VigenciaInfo,
   normalizeDm18NameKey,
@@ -764,7 +765,7 @@ export async function exportDm18CompanyAreasPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(255, 255, 255);
-  doc.text('ESTADÍSTICA PECS-SSA-DM-18 POR EMPRESA Y SUS ÁREAS', m + 5, 19);
+  doc.text(`ESTADÍSTICA ${getBrandConfig().codes.dm18} POR EMPRESA Y SUS ÁREAS`, m + 5, 19);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.text(
@@ -1004,7 +1005,7 @@ export async function exportDm18IndividualPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(255, 255, 255);
-  doc.text('ESTADÍSTICA INDIVIDUAL PECS-SSA-DM-18 (HISTORIAL OCUPACIONAL COMPLETO)', m + 5, 18);
+  doc.text(`ESTADÍSTICA INDIVIDUAL ${getBrandConfig().codes.dm18} (HISTORIAL OCUPACIONAL COMPLETO)`, m + 5, 18);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);

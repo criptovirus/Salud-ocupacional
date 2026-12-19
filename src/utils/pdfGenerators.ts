@@ -24,6 +24,13 @@ import {
   getTodayISO,
 } from './morbidityHelpers';
 import {
+  getBrandConfig,
+  getEffectiveLogoDataUrl,
+  getInventarioCodeWithRev,
+  getMorbidityCodeWithRev,
+  sanitizeFilenameToken,
+} from './brandingConfig';
+import {
   calculateBMIValue,
   calculateWaistToHeightRisk,
   normalizeHeightToCm,
@@ -145,8 +152,9 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
+  const brand = getBrandConfig();
   doc.text(
-    `${c.companyName || 'PECKSAMBIENTE S.A.'} — SISTEMA DOCUMENTAL EN SSO`,
+    `${c.companyName || brand.companyName} — SISTEMA DOCUMENTAL EN SSO`,
     centerX,
     y + 6.5,
     { align: 'center' }
@@ -515,8 +523,9 @@ export async function generateMorbidityStatisticalPdf(
   doc.text('INFORME ESTADÍSTICO DE MORBILIDAD E INMUNIZACIONES', 18, 21);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
+  const brandMd = getBrandConfig();
   doc.text(
-    `PECKSAMBIENTE S.A.  |  Código: PECS-SSA-MD-19  |  Periodo: ${periodLabel}`,
+    `${brandMd.companyName}  |  Código: ${getMorbidityCodeWithRev(brandMd)}  |  Periodo: ${periodLabel}`,
     18,
     27.5
   );
@@ -716,13 +725,15 @@ export async function generateMorbidityStatisticalPdf(
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `PECS-SSA-MD-19 · Matriz Registro de Morbilidad e Inmunizaciones · Página ${i} de ${pageCount}`,
+      `${brandMd.codes.morbidity} · Matriz Registro de Morbilidad e Inmunizaciones · Página ${i} de ${pageCount}`,
       14,
       290
     );
   }
 
-  doc.save(`Informe_Estadistico_PECS-SSA-MD-19_${fileTag}.pdf`);
+  doc.save(
+    `Informe_Estadistico_${sanitizeFilenameToken(brandMd.codes.morbidity)}_${fileTag}.pdf`
+  );
 }
 
 export async function generateWorkerClinicalHistoryPdf(
@@ -813,7 +824,7 @@ export async function generateWorkerClinicalHistoryPdf(
       ['Fecha Nacimiento:', `${birthDisplay} (${ageVal} años)`, 'Sexo:', sexoLabel],
       ['Tipo de Sangre:', worker.bloodType || 'Sin registrar', 'Fecha de Ingreso:', ingresoDisplay],
       ['Peso / Talla / IMC:', `${effPeso !== null ? `${effPeso} kg` : '—'} | ${effTallaCm !== null ? `${effTallaCm} cm` : '—'}${bmi.label ? ` | IMC ${bmi.label}` : ''}`, 'Cintura Abdominal:', effCinturaCm !== null ? `${effCinturaCm} cm` : 'Sin registrar'],
-      ['Índice Cintura/Talla:', cardioRisk.ratio !== null ? `${cardioRisk.ratioLabel} (${cardioRisk.title})` : 'Pendiente (Cintura / Talla)', 'Riesgo Cardiometabólico:', sanitizePdfText(cardioRisk.description)],
+      ['Índice Cintura/Talla:', cardioRisk.ratio !== null ? cardioRisk.ratioLabel : '—', 'Riesgo Cardiometabólico:', sanitizePdfText(cardioRisk.title)],
       ['Alergias Conocidas:', sanitizePdfText(worker.allergies || 'Ninguna reportada'), 'Teléfono / Emerg.:', sanitizePdfText(worker.phone || 'Sin registrar')],
     ],
   });
@@ -1155,9 +1166,10 @@ export async function generateWorkerVaccinationPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.3);
   doc.setTextColor(167, 243, 208);
+  const brandImm = getBrandConfig();
   doc.text(
     sanitizePdfText(
-      `Código: PECS-SSA-DM-16  |  Empresa: ${companyLabel}  |  Emisión: ${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`
+      `Código: ${brandImm.codes.dm16}  |  Empresa: ${companyLabel}  |  Emisión: ${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`
     ),
     m + 5,
     26.5
@@ -1364,7 +1376,7 @@ export async function generateWorkerVaccinationPdf(
     doc.setTextColor(100, 116, 139);
     doc.text(
       sanitizePdfText(
-        `PECS-SSA-DM-16 · Ficha de Vacunación: ${workerImm.nombre} (${cedulaLabel}) · Página ${i} de ${pageCount}`
+        `${brandImm.codes.dm16} · Ficha de Vacunación: ${workerImm.nombre} (${cedulaLabel}) · Página ${i} de ${pageCount}`
       ),
       m,
       290
@@ -1400,6 +1412,7 @@ export interface GenerateInventoryPdfPayload {
   exitsByDestination: InventoryDestinationGroupPdf[];
   generatedBy?: string;
   filterNote?: string;
+  documentCode?: string;
 }
 
 function getInventoryExpiryState(
@@ -1427,38 +1440,138 @@ export async function generateInventoryPdf(
   const todayIso = getTodayISO();
 
   const titleBySection: Record<InventoryPdfSection, string> = {
-    stock: 'REPORTE DE EXISTENCIAS DE INVENTARIO',
-    movements: 'REPORTE DE ENTRADAS Y SALIDAS DE INVENTARIO',
-    destinations: 'REPORTE DE SALIDAS POR LUGAR DE DESTINO',
-    all: 'REPORTE INTEGRAL DE INVENTARIO DE INSUMOS',
+    stock: 'INFORME DE EXISTENCIAS DE INVENTARIO',
+    movements: 'INFORME DE ENTRADAS Y SALIDAS DE INVENTARIO',
+    destinations: 'INFORME DE SALIDAS POR LUGAR DE DESTINO',
+    all: 'INFORME INTEGRAL DE INVENTARIO DE INSUMOS',
   };
 
   const titleText = titleBySection[payload.section];
   const hasFilter = Boolean(payload.filterNote && payload.filterNote.trim());
-  const bannerHeight = hasFilter ? 24 : 20;
+  const bannerHeight = hasFilter ? 25 : 22;
+  const brand = getBrandConfig();
+  const logoUrl = getEffectiveLogoDataUrl(brand, true);
+  const resolvedDocCode = (payload.documentCode ?? getInventarioCodeWithRev(brand)).trim();
+  const logoBoxW = logoUrl ? 56 : 0;
+  const codeBoxW = resolvedDocCode ? 46 : 0;
+  const innerW = w - m * 2;
+  const centerX = m + logoBoxW;
+  const centerW = innerW - logoBoxW - codeBoxW;
+  const textX = centerX + 5;
 
-  // Header Banner
-  doc.setFillColor(11, 37, 69);
-  doc.roundedRect(m, 10, w - m * 2, bannerHeight, 2, 2, 'F');
+  // Header Banner (white left logo box + dark navy center panel + optional right white code box)
+  if (logoUrl || resolvedDocCode) {
+    if (logoUrl) {
+      doc.setFillColor(255, 255, 255);
+      doc.rect(m, 10, logoBoxW, bannerHeight, 'F');
+    }
+    doc.setFillColor(11, 37, 69);
+    doc.rect(centerX, 10, centerW, bannerHeight, 'F');
+    if (resolvedDocCode) {
+      doc.setFillColor(255, 255, 255);
+      doc.rect(centerX + centerW, 10, codeBoxW, bannerHeight, 'F');
+    }
+    doc.setDrawColor(11, 37, 69);
+    doc.setLineWidth(0.35);
+    doc.rect(m, 10, innerW, bannerHeight, 'S');
+    if (logoUrl) {
+      doc.line(centerX, 10, centerX, 10 + bannerHeight);
+    }
+    if (resolvedDocCode) {
+      doc.line(centerX + centerW, 10, centerX + centerW, 10 + bannerHeight);
+    }
+
+    if (logoUrl) {
+      try {
+        const imgFmt =
+          logoUrl.startsWith('data:image/jpeg') || logoUrl.startsWith('data:image/jpg')
+            ? 'JPEG'
+            : 'PNG';
+        const padX = 4;
+        const padY = 3.5;
+        const maxW = logoBoxW - padX * 2;
+        const maxH = bannerHeight - padY * 2;
+        // Preserve image aspect ratio (default PECS logo is 320x94)
+        let natW = 320;
+        let natH = 94;
+        await new Promise<void>((resolve) => {
+          const probe = new Image();
+          probe.onload = () => {
+            if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+              natW = probe.naturalWidth;
+              natH = probe.naturalHeight;
+            }
+            resolve();
+          };
+          probe.onerror = () => resolve();
+          probe.src = logoUrl;
+        });
+        const ratio = natW / natH;
+        let drawW = maxW;
+        let drawH = drawW / ratio;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = drawH * ratio;
+        }
+        const imgX = m + (logoBoxW - drawW) / 2;
+        const imgY = 10 + (bannerHeight - drawH) / 2;
+        doc.addImage(logoUrl, imgFmt, imgX, imgY, drawW, drawH);
+      } catch {
+        // Ignore logo decode errors gracefully
+      }
+    }
+
+    if (resolvedDocCode) {
+      const boxCx = centerX + centerW + codeBoxW / 2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.4);
+      doc.setTextColor(100, 116, 139);
+      doc.text('CÓDIGO', boxCx, 10 + bannerHeight * 0.34, { align: 'center' });
+
+      const codeParts = resolvedDocCode
+        .split('·')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const codeLines = codeParts.flatMap((part) =>
+        doc.splitTextToSize(sanitizePdfText(part), codeBoxW - 4) as string[]
+      );
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(codeLines.length > 2 ? 7 : 8.2);
+      doc.setTextColor(11, 37, 69);
+      doc.text(codeLines, boxCx, 10 + bannerHeight * 0.56, {
+        align: 'center',
+        lineHeightFactor: 1.2,
+        maxWidth: codeBoxW - 4,
+      });
+    }
+  } else {
+    doc.setFillColor(11, 37, 69);
+    doc.roundedRect(m, 10, innerW, bannerHeight, 2, 2, 'F');
+  }
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
+  doc.setFontSize(resolvedDocCode ? 11.2 : 12);
   doc.setTextColor(255, 255, 255);
-  doc.text(titleText, m + 5, 17.5);
+  doc.text(titleText, textX, hasFilter ? 17.5 : 18, { maxWidth: centerW - 8 });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
+  doc.setFontSize(8.1);
   doc.setTextColor(167, 243, 208);
   const metaParts = [
     'Sistema Documental SSO',
     `Emisión: ${formatDateToDDMMYYYY(todayIso)} ${getNowHHMM()}`,
     payload.generatedBy ? `Responsable: ${payload.generatedBy}` : '',
   ].filter(Boolean);
-  doc.text(sanitizePdfText(metaParts.join('  |  ')), m + 5, 23.5);
+  doc.text(sanitizePdfText(metaParts.join('  |  ')), textX, hasFilter ? 23.5 : 24.5, {
+    maxWidth: centerW - 8,
+  });
 
   if (hasFilter) {
-    doc.setFontSize(7.8);
+    doc.setFontSize(7.6);
     doc.setTextColor(226, 232, 240);
-    doc.text(sanitizePdfText(`Filtros aplicados: ${payload.filterNote}`), m + 5, 29.5);
+    doc.text(sanitizePdfText(`Filtros aplicados: ${payload.filterNote}`), textX, 29.5, {
+      maxWidth: centerW - 8,
+    });
   }
 
   let currentY = 10 + bannerHeight + 5;
@@ -1860,7 +1973,14 @@ export async function generateInventoryPdf(
     doc.setTextColor(100, 116, 139);
     doc.text(
       sanitizePdfText(
-        `Sistema Documental SSO · ${titleText} · Página ${i} de ${pageCount}`
+        [
+          'Sistema Documental SSO',
+          resolvedDocCode,
+          titleText,
+          `Página ${i} de ${pageCount}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
       ),
       m,
       h - 7

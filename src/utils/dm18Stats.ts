@@ -10,6 +10,7 @@ import {
   normalizeWaistToCm,
 } from './clinicalCloudSync';
 import { renderChartToDataUrl } from './pdfChartRenderer';
+import { getBrandConfig } from './brandingConfig';
 
 export interface Dm18ChemistryStat {
   key: string;
@@ -652,7 +653,7 @@ export async function exportDm18FullStatsPdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('ESTADÍSTICA INTEGRAL PECS-SSA-DM-18 (56 COLUMNAS)', m, 11);
+  doc.text(`ESTADÍSTICA INTEGRAL ${getBrandConfig().codes.dm18} (56 COLUMNAS)`, m, 11);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.text(
@@ -1002,7 +1003,7 @@ export async function exportDm18FullStatsPdf(
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
-    doc.text('4. GRÁFICOS ESTADÍSTICOS PECS-SSA-DM-18', m + 4, cy + 7.2);
+    doc.text(`4. GRÁFICOS ESTADÍSTICOS ${getBrandConfig().codes.dm18}`, m + 4, cy + 7.2);
     cy += 16;
 
     const gap = 6;

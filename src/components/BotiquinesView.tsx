@@ -34,10 +34,11 @@ import {
   X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import {
-  BOTIQUINES_DEFAULT_ITEMS,
-  EMBEDDED_LOGO_B64,
-} from '../data/botiquinesLogo';
+  getBrandConfig,
+  getEffectiveLogoDataUrl,
+} from '../utils/brandingConfig';
 import {
   BOTIQUIN_CLASSES,
   type BotiquinCatalogItem,
@@ -1225,7 +1226,7 @@ export function BotiquinesView({
       setIsExporting(true);
       try {
         await exportBotiquinInspectionExcel(record);
-        onNotify('Archivo Excel PECS-RE-SSA-09 A generado.', 'success');
+        onNotify(`Archivo Excel ${getBrandConfig().codes.botiquines} generado.`, 'success');
       } finally {
         setIsExporting(false);
       }
@@ -1265,7 +1266,7 @@ export function BotiquinesView({
     setIsExporting(true);
     try {
       await exportBotiquinInspectionExcel(record);
-      onNotify('Archivo Excel PECS-RE-SSA-09 A generado.', 'success');
+      onNotify(`Archivo Excel ${getBrandConfig().codes.botiquines} generado.`, 'success');
     } catch {
       onNotify('Error al generar el archivo Excel.', 'error');
     } finally {
@@ -1293,7 +1294,7 @@ export function BotiquinesView({
     setIsExporting(true);
     try {
       await generateBotiquinOfficialPdf(record);
-      onNotify('PDF oficial PECS-RE-SSA-09 A descargado.', 'success');
+      onNotify(`PDF oficial ${getBrandConfig().codes.botiquines} descargado.`, 'success');
     } catch {
       onNotify('Error al generar el PDF oficial.', 'error');
     } finally {
@@ -1712,12 +1713,12 @@ export function BotiquinesView({
                 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white"
               />
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-bold">
-                PECS-RE-SSA-09 A
+                {getBrandConfig().codes.botiquines}
               </span>
             </div>
             <EditableText
               id="botiquines.subtitle"
-              defaultText="PECKSAMBIENTE S.A. · Fijos, Shelter, Proyectos y Vehiculares · Rev. 04"
+              defaultText={`${getBrandConfig().companyName} · Fijos, Shelter, Proyectos y Vehiculares${getBrandConfig().codes.botiquinesRev ? ` · ${getBrandConfig().codes.botiquinesRev}` : ''}`}
               as="p"
               className="text-xs text-slate-500 dark:text-slate-400"
             />
@@ -2351,7 +2352,8 @@ export function BotiquinesView({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
             <div>
               <span className="text-xs font-mono uppercase text-emerald-500 font-semibold">
-                PECKSAMBIENTE S.A. · FORMATO PECS-RE-SSA-09 A (REV. 04)
+                {getBrandConfig().companyName} · FORMATO {getBrandConfig().codes.botiquines}
+                {getBrandConfig().codes.botiquinesRev ? ` (${getBrandConfig().codes.botiquinesRev.toUpperCase()})` : ''}
               </span>
               <h2 className="text-xl font-bold mt-0.5">
                 {editingId
@@ -3538,17 +3540,23 @@ export function BotiquinesView({
                         className="b-med-t b-med-b b-med-l b-med-r text-center align-middle"
                         style={{ padding: '3px' }}
                       >
-                        <img
-                          src={`data:image/png;base64,${EMBEDDED_LOGO_B64}`}
-                          alt="PECKSAMBIENTE S.A."
-                          style={{
-                            maxHeight: '46px',
-                            width: 'auto',
-                            maxWidth: '100%',
-                            margin: '0 auto',
-                            display: 'block',
-                          }}
-                        />
+                        {getEffectiveLogoDataUrl(getBrandConfig(), true) ? (
+                          <img
+                            src={getEffectiveLogoDataUrl(getBrandConfig(), true)}
+                            alt={getBrandConfig().companyName}
+                            style={{
+                              maxHeight: '46px',
+                              width: 'auto',
+                              maxWidth: '100%',
+                              margin: '0 auto',
+                              display: 'block',
+                            }}
+                          />
+                        ) : (
+                          <div className="font-bold text-[10px] text-slate-700">
+                            {getBrandConfig().companyName}
+                          </div>
+                        )}
                       </td>
                       <td
                         colSpan={5}
@@ -3576,10 +3584,10 @@ export function BotiquinesView({
                         colSpan={3}
                         className="b-med-b b-med-l b-med-r text-center font-bold text-[9.5px]"
                       >
-                        PECS-RE-SSA-09 A
+                        {getBrandConfig().codes.botiquines}
                       </td>
                       <td className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[8.5px]">
-                        Revisión: 04
+                        {getBrandConfig().codes.botiquinesRev || 'Revisión: —'}
                       </td>
                       <td className="b-med-t b-med-b b-med-l b-med-r text-center text-[8.2px]">
                         Página: 1 de 1
@@ -3629,12 +3637,7 @@ export function BotiquinesView({
                         colSpan={2}
                         className="b-thin-b b-thin-t text-center font-semibold text-[8.5px]"
                       >
-                        {[
-                          officialModalRecord.registroPlaca || '',
-                          getEffectiveClass(officialModalRecord.clasificacion),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+                        {(officialModalRecord.registroPlaca || '').trim()}
                       </td>
                     </tr>
 

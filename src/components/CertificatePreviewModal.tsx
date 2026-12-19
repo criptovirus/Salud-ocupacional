@@ -1,5 +1,6 @@
 import { Download, Edit2, Trash2, X } from 'lucide-react';
 import type { CertificateRecord } from '../types/sso';
+import { useProjectTitles } from '../context/ProjectTitlesContext';
 
 interface CertificatePreviewModalProps {
   cert: CertificateRecord | null;
@@ -18,6 +19,7 @@ export function CertificatePreviewModal({
   onEdit,
   onDelete,
 }: CertificatePreviewModalProps) {
+  const { branding } = useProjectTitles();
   if (!cert) return null;
 
   return (
@@ -26,7 +28,7 @@ export function CertificatePreviewModal({
         <div className="bg-navy-900 text-white px-5 py-3.5 flex items-center justify-between">
           <div>
             <h3 className="font-bold text-sm sm:text-base">
-              Certificado de Aptitud Médica — {cert.companyName || 'PECKSAMBIENTE S.A.'}
+              Certificado de Aptitud Médica — {cert.companyName || branding.companyName}
             </h3>
             <p className="text-xs text-slate-300 tabular-nums">
               {cert.regNumber} · Vigencia: {cert.issueDate} al {cert.expiryDate}

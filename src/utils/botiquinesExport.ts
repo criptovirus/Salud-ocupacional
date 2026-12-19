@@ -1,10 +1,19 @@
 import type { Worksheet } from 'exceljs';
-import {
-  BOTIQUINES_DEFAULT_ITEMS,
-  EMBEDDED_LOGO_B64,
-} from '../data/botiquinesLogo';
+import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import type { BotiquinInspection } from '../types/sso';
 import { BOTIQUINES_TEMPLATE_KEY } from './clinicalCloudSync';
+import {
+  getBrandConfig,
+  getEffectiveLogoDataUrl,
+  sanitizeFilenameToken,
+} from './brandingConfig';
+
+function detectImageExt(dataUrl: string): { ext: 'png' | 'jpeg'; jsPdfFmt: 'PNG' | 'JPEG' } {
+  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
+    return { ext: 'jpeg', jsPdfFmt: 'JPEG' };
+  }
+  return { ext: 'png', jsPdfFmt: 'PNG' };
+}
 
 export type ExpiryStatus = 'VALID' | 'EXPIRING_SOON' | 'EXPIRED';
 
@@ -163,11 +172,15 @@ export async function exportBotiquinInspectionExcel(
     ws.getCell('H2').alignment = { vertical: 'middle', horizontal: 'center' };
     ws.getCell('H2').font = { name: 'Century Gothic', size: 10 };
 
-    ws.getCell('D3').value = 'PECS-RE-SSA-09 A';
+    const brand = getBrandConfig();
+    const logoUrl = getEffectiveLogoDataUrl(brand, true);
+    ws.getCell('D3').value = brand.codes.botiquines;
     ws.getCell('D3').alignment = { vertical: 'middle', horizontal: 'center' };
     ws.getCell('D3').font = { name: 'Century Gothic', size: 10, bold: true };
 
-    ws.getCell('G3').value = 'Revisión:      04';
+    ws.getCell('G3').value = brand.codes.botiquinesRev
+      ? `Revisión:      ${brand.codes.botiquinesRev.replace(/^rev\.?\s*/i, '')}`
+      : 'Revisión: —';
     ws.getCell('G3').alignment = { vertical: 'middle', horizontal: 'center' };
     ws.getCell('G3').font = { name: 'Century Gothic', size: 9, bold: true };
 
@@ -195,15 +208,20 @@ export async function exportBotiquinInspectionExcel(
       }
     }
 
-    if (EMBEDDED_LOGO_B64) {
-      const logoId = workbook.addImage({
-        base64: `data:image/png;base64,${EMBEDDED_LOGO_B64}`,
-        extension: 'png',
-      });
-      ws.addImage(logoId, {
-        tl: { col: 0.15, row: 0.15 },
-        ext: { width: 225, height: 66 },
-      });
+    if (logoUrl) {
+      try {
+        const { ext } = detectImageExt(logoUrl);
+        const logoId = workbook.addImage({
+          base64: logoUrl,
+          extension: ext,
+        });
+        ws.addImage(logoId, {
+          tl: { col: 0.15, row: 0.15 },
+          ext: { width: 225, height: 66 },
+        });
+      } catch {
+        // ignore unsupported image format
+      }
     }
 
     ws.getRow(5).height = 20.1;
@@ -387,9 +405,7 @@ export async function exportBotiquinInspectionExcel(
   const f5Text = String(sheet.getCell('F5').value || '').toLowerCase();
   const a7Text = String(sheet.getCell('A7').value || '').toLowerCase();
 
-  const plateWithClass = [record.registroPlaca, record.clasificacion]
-    .filter(Boolean)
-    .join(' · ');
+  const plateValue = (record.registroPlaca || '').trim();
 
   if (f5Text.includes('fecha') || !a7Text.includes('fecha')) {
     if (!f5Text) {
@@ -401,19 +417,19 @@ export async function exportBotiquinInspectionExcel(
       sheet.getCell('F6').value = 'N° Registro/Placa:';
       sheet.getCell('F6').font = { name: 'Century Gothic', size: 10, bold: true };
     }
-    sheet.getCell('G6').value = plateWithClass;
+    sheet.getCell('G6').value = plateValue;
   } else {
     sheet.getCell('C7').value = formattedDate;
     const f6Text = String(sheet.getCell('F6').value || '').toLowerCase();
     const f7Text = String(sheet.getCell('F7').value || '').toLowerCase();
     if (f7Text.includes('registro') || f7Text.includes('placa')) {
-      sheet.getCell('G7').value = plateWithClass;
+      sheet.getCell('G7').value = plateValue;
     } else {
       if (!f6Text) {
         sheet.getCell('F6').value = 'N° Registro/Placa:';
         sheet.getCell('F6').font = { name: 'Century Gothic', size: 10, bold: true };
       }
-      sheet.getCell('G6').value = plateWithClass;
+      sheet.getCell('G6').value = plateValue;
     }
   }
 
@@ -485,9 +501,10 @@ export async function exportBotiquinInspectionExcel(
     ? `${record.registroPlaca.replace(/[^a-zA-Z0-9_-]/g, '_')}_`
     : '';
   const safeLoc = (record.ubicacion || 'Botiquin').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const codeToken = sanitizeFilenameToken(getBrandConfig().codes.botiquines);
   triggerDownload(
     blob,
-    `PECS-RE-SSA-09_A_${safePlaca}${safeLoc}_${record.fecha || 'sin_fecha'}.xlsx`
+    `${codeToken}_${safePlaca}${safeLoc}_${record.fecha || 'sin_fecha'}.xlsx`
   );
 }
 
@@ -586,11 +603,14 @@ export async function generateBotiquinOfficialPdf(
   doc.rect(colX[6], y + h1 + h2, colW[6], h3);
   doc.rect(colX[7], y + h1 + h2, colW[7], h3);
 
-  if (EMBEDDED_LOGO_B64) {
+  const pdfBrand = getBrandConfig();
+  const pdfLogoUrl = getEffectiveLogoDataUrl(pdfBrand, true);
+  if (pdfLogoUrl) {
     try {
+      const { jsPdfFmt } = detectImageExt(pdfLogoUrl);
       doc.addImage(
-        `data:image/png;base64,${EMBEDDED_LOGO_B64}`,
-        'PNG',
+        pdfLogoUrl,
+        jsPdfFmt,
         colX[0] + 4,
         y + 2,
         colX[3] - colX[0] - 8,
@@ -616,30 +636,86 @@ export async function generateBotiquinOfficialPdf(
     align: 'center',
   });
   doc.setFontSize(9);
-  doc.text('PECS-RE-SSA-09 A', (colX[3] + colX[6]) / 2, y + h1 + h2 + 4.5, {
+  doc.text(pdfBrand.codes.botiquines, (colX[3] + colX[6]) / 2, y + h1 + h2 + 4.5, {
     align: 'center',
   });
 
-  doc.setFontSize(6.5);
-  doc.text('Última Actualización:', colX[6] + colW[6] / 2, y + h1 + 4.2, {
-    align: 'center',
-  });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text('25/01/2022', colX[7] + colW[7] / 2, y + h1 + 4.3, {
-    align: 'center',
-  });
+  const fitSingleOrWrap = (
+    text: string,
+    cellX: number,
+    cellY: number,
+    cellW: number,
+    cellH: number,
+    fontSize: number,
+    lineHeightFactor = 1.15
+  ) => {
+    doc.setFontSize(fontSize);
+    const maxW = cellW - 2;
+    const lines = doc.splitTextToSize(text, maxW) as string[];
+    const ptToMm = 0.352778;
+    const capH = fontSize * ptToMm * 0.72;
+    const step = fontSize * ptToMm * lineHeightFactor;
+    const blockH = capH + (lines.length - 1) * step;
+    const firstBaselineY = cellY + (cellH - blockH) / 2 + capH;
+    doc.text(lines, cellX + cellW / 2, firstBaselineY, {
+      align: 'center',
+      lineHeightFactor,
+      maxWidth: maxW,
+    });
+  };
 
+  // G2: Última Actualización: (wrapped onto 2 clean centered lines inside cell)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.text('Revisión: 04', colX[6] + colW[6] / 2, y + h1 + h2 + 4.3, {
-    align: 'center',
-  });
+  doc.setFontSize(5.8);
+  {
+    const g2Lines = ['Última', 'Actualización:'];
+    const ptToMm = 0.352778;
+    const fontSize = 5.8;
+    const lineHeightFactor = 1.15;
+    const capH = fontSize * ptToMm * 0.72;
+    const step = fontSize * ptToMm * lineHeightFactor;
+    const blockH = capH + (g2Lines.length - 1) * step;
+    const firstBaselineY = y + h1 + (h2 - blockH) / 2 + capH;
+    doc.text(g2Lines, colX[6] + colW[6] / 2, firstBaselineY, {
+      align: 'center',
+      lineHeightFactor,
+      maxWidth: colW[6] - 1.6,
+    });
+  }
+
+  // H2: Fecha de última actualización
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text('Página: 1 de 1', colX[7] + colW[7] / 2, y + h1 + h2 + 4.3, {
-    align: 'center',
-  });
+  fitSingleOrWrap('25/01/2022', colX[7], y + h1, colW[7], h2, 6.4);
+
+  // G3: Revisión
+  doc.setFont('helvetica', 'bold');
+  fitSingleOrWrap(
+    pdfBrand.codes.botiquinesRev || 'Revisión: —',
+    colX[6],
+    y + h1 + h2,
+    colW[6],
+    h3,
+    6.8
+  );
+
+  // H3: Página: 1 de 1 (wrapped onto 2 clean centered lines inside cell)
+  doc.setFont('helvetica', 'normal');
+  {
+    const h3Lines = ['Página:', '1 de 1'];
+    const ptToMm = 0.352778;
+    const fontSize = 6;
+    const lineHeightFactor = 1.15;
+    const capH = fontSize * ptToMm * 0.72;
+    const step = fontSize * ptToMm * lineHeightFactor;
+    const blockH = capH + (h3Lines.length - 1) * step;
+    const firstBaselineY = y + h1 + h2 + (h3 - blockH) / 2 + capH;
+    doc.setFontSize(fontSize);
+    doc.text(h3Lines, colX[7] + colW[7] / 2, firstBaselineY, {
+      align: 'center',
+      lineHeightFactor,
+      maxWidth: colW[7] - 1.6,
+    });
+  }
 
   y += totalHdrH + 3;
 
@@ -663,7 +739,7 @@ export async function generateBotiquinOfficialPdf(
       'Ubicación botiquín:',
       record.ubicacion || '',
       'N° Registro/Placa:',
-      [record.registroPlaca, record.clasificacion].filter(Boolean).join(' · '),
+      (record.registroPlaca || '').trim(),
       true,
     ],
   ];
@@ -864,7 +940,7 @@ export async function generateBotiquinOfficialPdf(
     : '';
   const safeLoc = (record.ubicacion || 'Botiquin').replace(/[^a-zA-Z0-9_-]/g, '_');
   doc.save(
-    `PECS-RE-SSA-09_A_${safePlaca}${safeLoc}_${record.fecha || 'sin_fecha'}.pdf`
+    `${sanitizeFilenameToken(pdfBrand.codes.botiquines)}_${safePlaca}${safeLoc}_${record.fecha || 'sin_fecha'}.pdf`
   );
 }
 
@@ -1064,7 +1140,7 @@ export async function exportBotiquinAlertsExcel(
   ws.mergeCells('A1:I1');
   ws.getRow(1).height = 26;
   ws.getCell('A1').value =
-    'PECKSAMBIENTE S.A. · REPOSICIONES, CADUCIDADES Y ESTADO GENERAL POR BOTIQUÍN';
+    `${getBrandConfig().companyName} · REPOSICIONES, CADUCIDADES Y ESTADO GENERAL POR BOTIQUÍN`;
   ws.getCell('A1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   ws.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
   ws.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
@@ -1382,13 +1458,16 @@ export async function generateBotiquinAlertsPdf(
     doc.setFillColor(15, 118, 110);
     doc.rect(margin, 10, usableW, 16, 'F');
 
-    if (EMBEDDED_LOGO_B64) {
+    const alertBrand = getBrandConfig();
+    const alertLogoUrl = getEffectiveLogoDataUrl(alertBrand, true);
+    if (alertLogoUrl) {
       try {
+        const { jsPdfFmt } = detectImageExt(alertLogoUrl);
         doc.setFillColor(255, 255, 255);
         doc.roundedRect(margin + 2, 11.5, 36, 13, 1.5, 1.5, 'F');
         doc.addImage(
-          `data:image/png;base64,${EMBEDDED_LOGO_B64}`,
-          'PNG',
+          alertLogoUrl,
+          jsPdfFmt,
           margin + 3.5,
           12.3,
           33,
@@ -1404,14 +1483,14 @@ export async function generateBotiquinAlertsPdf(
     doc.setFontSize(12);
     doc.text(
       'CENTRO DE ALERTAS: REPOSICIONES, CADUCIDADES Y ESTADO POR BOTIQUÍN',
-      margin + 44,
+      margin + (alertLogoUrl ? 44 : 4),
       17
     );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.2);
     doc.text(
-      `PECKSAMBIENTE S.A. · PECS-RE-SSA-09 A   |   Generado: ${todayStr}   |   Filtro: ${meta?.filterLabel || 'Todos'}`,
-      margin + 44,
+      `${alertBrand.companyName} · ${alertBrand.codes.botiquines}   |   Generado: ${todayStr}   |   Filtro: ${meta?.filterLabel || 'Todos'}`,
+      margin + (alertLogoUrl ? 44 : 4),
       22.5
     );
 

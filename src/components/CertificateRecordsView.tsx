@@ -3,6 +3,7 @@ import { Edit2, Eye, FileDown, FileSpreadsheet, Trash2 } from 'lucide-react';
 import type { CertificateRecord } from '../types/sso';
 import { ValidityBadge } from './SsoDashboard';
 import { EditableText } from './EditableText';
+import { getBrandConfig, sanitizeFilenameToken } from '../utils/brandingConfig';
 
 interface CertificateRecordsViewProps {
   records: CertificateRecord[];
@@ -78,7 +79,7 @@ export function CertificateRecordsView({
     XLSX.utils.book_append_sheet(wb, ws, 'Certificados_SSO');
     XLSX.writeFile(
       wb,
-      `Sistema_SSO_PECKSAMBIENTE_${new Date().toISOString().split('T')[0]}.xlsx`
+      `Sistema_SSO_${sanitizeFilenameToken(getBrandConfig().companyName)}_${new Date().toISOString().split('T')[0]}.xlsx`
     );
     onNotify('Excel exportado correctamente.', 'success');
   };

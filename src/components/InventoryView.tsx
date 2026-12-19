@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  FileCode2,
   FileSpreadsheet,
   FileText,
   History,
@@ -18,6 +19,8 @@ import {
 } from 'lucide-react';
 import { EditableText } from './EditableText';
 import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
+import { useProjectTitles } from '../context/ProjectTitlesContext';
+import { getInventarioCodeWithRev } from '../utils/brandingConfig';
 import type { InventoryPdfSection } from '../utils/pdfGenerators';
 import {
   INVENTORY_CATEGORIES,
@@ -383,7 +386,46 @@ export function InventoryView({
   onRequestConfirm,
   onNotify,
 }: InventoryViewProps) {
+  const { branding, saveBranding, isAdmin } = useProjectTitles();
   const [subTab, setSubTab] = useState<InventorySubTab>('stock');
+  const [docCodeOpen, setDocCodeOpen] = useState(false);
+  const [docCodeDraft, setDocCodeDraft] = useState(branding.codes.inventario);
+  const [docRevDraft, setDocRevDraft] = useState(branding.codes.inventarioRev);
+  const [savingDocCode, setSavingDocCode] = useState(false);
+  const currentInventoryDocCode = getInventarioCodeWithRev(branding);
+
+  useEffect(() => {
+    if (docCodeOpen) {
+      setDocCodeDraft(branding.codes.inventario);
+      setDocRevDraft(branding.codes.inventarioRev);
+    }
+  }, [docCodeOpen, branding.codes.inventario, branding.codes.inventarioRev]);
+
+  const handleSaveInventoryDocCode = async () => {
+    setSavingDocCode(true);
+    try {
+      await saveBranding(
+        {
+          ...branding,
+          codes: {
+            ...branding.codes,
+            inventario: docCodeDraft.trim(),
+            inventarioRev: docRevDraft.trim(),
+          },
+        },
+        false
+      );
+      setDocCodeOpen(false);
+      onNotify(
+        docCodeDraft.trim() || docRevDraft.trim()
+          ? 'Código documental del informe de inventario guardado.'
+          : 'Código documental del informe eliminado.',
+        'success'
+      );
+    } finally {
+      setSavingDocCode(false);
+    }
+  };
 
   // Filters: Existencias
   const [stockSearch, setStockSearch] = useState('');
@@ -1106,76 +1148,7 @@ export function InventoryView({
     );
   };
 
-  const handleExportExcel = async () => {
-    const XLSX = await import('xlsx');
-    const wb = XLSX.utils.book_new();
-
-    const stockRows = filteredItems.map((it) => ({
-      Código: it.code || '',
-      Insumo: it.name,
-      Categoría: it.category,
-      Unidad: it.unit,
-      'Stock Actual': it.stock,
-      'Stock Mínimo': it.minStock,
-      Estado:
-        it.stock <= 0
-          ? 'Agotado'
-          : it.minStock > 0 && it.stock <= it.minStock
-            ? 'Stock bajo'
-            : 'Disponible',
-      Lote: it.lote || '',
-      Caducidad: it.expiryDate ? formatDateDMY(it.expiryDate) : '',
-      Ubicación: it.location || '',
-      Observaciones: it.notes || '',
-    }));
-
-    const movRows = filteredMovements.map((m) => ({
-      Fecha: formatDateDMY(m.fecha),
-      Hora: m.hora || '',
-      Tipo: m.type === 'entrada' ? 'ENTRADA' : 'SALIDA',
-      Insumo: m.itemName,
-      Cantidad: m.quantity,
-      Unidad: m.unit,
-      'Stock Antes': m.stockBefore,
-      'Stock Después': m.stockAfter,
-      'Lugar de Destino / Origen':
-        m.type === 'salida' ? m.destination || '' : m.originOrSupplier || '',
-      Responsable: m.responsible || '',
-      Referencia: m.reference || '',
-      Observaciones: m.notes || '',
-    }));
-
-    const destRows = exitsByDestination.flatMap((d) =>
-      d.items.map((it) => ({
-        'Lugar de Destino': d.destination,
-        Insumo: it.itemName,
-        Unidad: it.unit,
-        'Total Enviado': it.totalQty,
-        'Última Salida': formatDateDMY(it.lastDate),
-      }))
-    );
-
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(stockRows.length > 0 ? stockRows : [{ Mensaje: 'Sin insumos' }]),
-      'Existencias'
-    );
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(movRows.length > 0 ? movRows : [{ Mensaje: 'Sin movimientos' }]),
-      'Entradas y Salidas'
-    );
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(destRows.length > 0 ? destRows : [{ Mensaje: 'Sin salidas registradas' }]),
-      'Salidas por Lugar'
-    );
-
-    XLSX.writeFile(wb, `Inventario_Insumos_SSO_${getTodayISO()}.xlsx`);
-    onNotify('Reporte Excel de inventario descargado.', 'success');
-  };
-
-  const handleExportPdf = async (section: InventoryPdfSection) => {
+  const buildReportFilterNote = (section: InventoryPdfSection): string => {
     const noteParts: string[] = [];
     if (section === 'stock' || section === 'all') {
       if (categoryFilter !== 'ALL') noteParts.push(`Categoría: ${categoryFilter}`);
@@ -1208,7 +1181,31 @@ export function InventoryView({
     if (section === 'destinations' || section === 'all') {
       if (destSearch.trim()) noteParts.push(`Búsqueda lugar: "${destSearch.trim()}"`);
     }
+    return noteParts.join(' · ');
+  };
 
+  const handleExportExcel = async (section: InventoryPdfSection = 'all') => {
+    const { generateInventoryExcel } = await import('../utils/inventoryExport');
+    await generateInventoryExcel({
+      section,
+      items: filteredItems,
+      movements: filteredMovements,
+      exitsByDestination,
+      generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
+      filterNote: buildReportFilterNote(section),
+      documentCode: currentInventoryDocCode,
+    });
+
+    const msgBySection: Record<InventoryPdfSection, string> = {
+      stock: 'Excel de Existencias de inventario descargado.',
+      movements: 'Excel de Entradas y Salidas descargado.',
+      destinations: 'Excel de Salidas por Lugar de destino descargado.',
+      all: 'Informe Excel de inventario descargado con el mismo diseño del PDF.',
+    };
+    onNotify(msgBySection[section], 'success');
+  };
+
+  const handleExportPdf = async (section: InventoryPdfSection) => {
     const { generateInventoryPdf } = await import('../utils/pdfGenerators');
     await generateInventoryPdf({
       section,
@@ -1216,7 +1213,8 @@ export function InventoryView({
       movements: filteredMovements,
       exitsByDestination,
       generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
-      filterNote: noteParts.join(' · '),
+      filterNote: buildReportFilterNote(section),
+      documentCode: currentInventoryDocCode,
     });
 
     const msgBySection: Record<InventoryPdfSection, string> = {
@@ -1265,6 +1263,11 @@ export function InventoryView({
             {summary.lowStockCount + summary.outOfStockCount} con stock crítico ·{' '}
             {summary.totalMovements} movimiento(s) registrados
           </p>
+          {currentInventoryDocCode && (
+            <p className="text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300">
+              Código informe: {currentInventoryDocCode}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1295,6 +1298,79 @@ export function InventoryView({
                 <span>Nuevo Insumo</span>
               </button>
             </>
+          )}
+          {isAdmin && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDocCodeOpen((prev) => !prev)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+                title="Configurar código documental del informe PDF y Excel"
+              >
+                <FileCode2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <span>{currentInventoryDocCode ? 'Editar Código' : 'Código Informe'}</span>
+              </button>
+              {docCodeOpen && (
+                <div className="absolute right-0 mt-2 w-72 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      Código del Informe
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDocCodeOpen(false)}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      aria-label="Cerrar"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Código documental
+                      </label>
+                      <input
+                        type="text"
+                        value={docCodeDraft}
+                        onChange={(e) => setDocCodeDraft(e.target.value)}
+                        placeholder="Ej. PECS-SSA-INV-01"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Revisión (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={docRevDraft}
+                        onChange={(e) => setDocRevDraft(e.target.value)}
+                        placeholder="Ej. Rev. 01"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setDocCodeOpen(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingDocCode}
+                      onClick={() => void handleSaveInventoryDocCode()}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {savingDocCode ? 'Guardando...' : 'Guardar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           <button
             type="button"

@@ -19,6 +19,7 @@ import type {
   WorkerProfile,
 } from '../types/sso';
 import type { Dm18Row } from './dm18Matrix';
+import type { BrandConfig } from './brandingConfig';
 
 const AUDIT_LOG_STORAGE_KEY = 'pecs_audit_log_v1';
 const MAX_AUDIT_ENTRIES = 500;
@@ -171,6 +172,7 @@ export interface FullSystemBackupPayload {
     teamUsers?: TeamMemberDirectoryItem[];
     protocolTemplates: ProtocolTemplates;
     projectTitles?: Record<string, string>;
+    branding?: BrandConfig;
     navLabels?: Record<string, string>;
     navOrder?: AppTab[];
     fieldPhraseHistory?: Record<string, string[]>;
@@ -225,7 +227,8 @@ export function parseFullBackupJson(
       Array.isArray(d.inventoryItems) ||
       Array.isArray(d.companyAreas) ||
       (Boolean(d.dm18StandaloneRows) && typeof d.dm18StandaloneRows === 'object') ||
-      (Boolean(d.projectTitles) && typeof d.projectTitles === 'object');
+      (Boolean(d.projectTitles) && typeof d.projectTitles === 'object') ||
+      (Boolean(d.branding) && typeof d.branding === 'object');
     if (!hasRecognized) {
       return {
         ok: false,

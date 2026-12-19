@@ -9,6 +9,7 @@ import {
   type TouchEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
+import { getBrandConfig } from '../utils/brandingConfig';
 import {
   ArrowUpDown,
   Award,
@@ -1162,7 +1163,7 @@ export function CertificateForm({
 
     const cert: CertificateRecord = {
       id: initialCert?.id || `CERT-${Date.now()}`,
-      companyName: companyName.trim() || 'PECKSAMBIENTE S.A.',
+      companyName: companyName.trim() || getBrandConfig().companyName,
       regNumber: regNumber.trim() || nextRegNumber,
       issueDate,
       expiryDate,

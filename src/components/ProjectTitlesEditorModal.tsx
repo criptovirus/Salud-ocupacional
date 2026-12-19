@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
   Check,
   MousePointerClick,
   Pencil,
@@ -38,6 +39,7 @@ export function ProjectTitlesEditorModal({
     titles,
     inlineEditMode,
     setInlineEditMode,
+    setBrandingModalOpen,
     saveAllTitles,
     resetAllTitles,
   } = useProjectTitles();
@@ -140,7 +142,19 @@ export function ProjectTitlesEditorModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                setBrandingModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition cursor-pointer"
+              title="Configurar empresa, logotipo y códigos documentales"
+            >
+              <Building2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <span>Empresa, Logo y Códigos</span>
+            </button>
             <button
               type="button"
               onClick={() => {

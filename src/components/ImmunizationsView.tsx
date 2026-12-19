@@ -10,6 +10,10 @@ import { Chart, registerables } from 'chart.js';
 import { CalendarClock, CheckCircle2, CircleDashed, X } from 'lucide-react';
 import { EditableText } from './EditableText';
 import {
+  getBrandConfig,
+  sanitizeFilenameToken,
+} from '../utils/brandingConfig';
+import {
   getWorkAreaLabel,
   MONTHS,
   isValidCedula10,
@@ -1174,11 +1178,12 @@ export function ImmunizationsView({
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(13);
     doc.setFont('helvetica', 'bold');
-    doc.text('ORDEN DE PEDIDO Y SEGUIMIENTO DE VACUNACIÓN (PECS-SSA-DM-16)', 14, 10);
+    const brand = getBrandConfig();
+    doc.text(`ORDEN DE PEDIDO Y SEGUIMIENTO DE VACUNACIÓN (${brand.codes.dm16})`, 14, 10);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `PECSAMBIENTE S.A. / PECSAGRO · Fecha de emisión: ${todayStr} · Ventana de proyección: ${windowDays} días`,
+      `${brand.companyName} · Fecha de emisión: ${todayStr} · Ventana de proyección: ${windowDays} días`,
       14,
       16
     );
@@ -1233,7 +1238,7 @@ export function ImmunizationsView({
       headStyles: { fillColor: [30, 41, 59] },
     });
 
-    doc.save(`Orden_Pedido_Vacunas_PECS-SSA-DM-16_${todayStr}.pdf`);
+    doc.save(`Orden_Pedido_Vacunas_${sanitizeFilenameToken(brand.codes.dm16)}_${todayStr}.pdf`);
     onNotify('Orden de pedido PDF generada.', 'success');
   };
 
@@ -1385,9 +1390,10 @@ export function ImmunizationsView({
         });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `PECS-SSA-DM-16_Actualizado_${todayStr}.xlsx`;
+        const dm16Code = getBrandConfig().codes.dm16;
+        a.download = `${sanitizeFilenameToken(dm16Code)}_Actualizado_${todayStr}.xlsx`;
         a.click();
-        onNotify('Excel PECS-SSA-DM-16 exportado preservando estilos originales.', 'success');
+        onNotify(`Excel ${dm16Code} exportado preservando estilos originales.`, 'success');
         return;
       } catch (err) {
         console.error('Error exportando con ExcelJS, usando respaldo estructural SheetJS:', err);
@@ -1454,8 +1460,9 @@ export function ImmunizationsView({
       'RETIRADOS'
     );
 
-    XLSX.writeFile(wb, `PECS-SSA-DM-16_Actualizado_${todayStr}.xlsx`);
-    onNotify('Excel PECS-SSA-DM-16 exportado.', 'success');
+    const dm16FallbackCode = getBrandConfig().codes.dm16;
+    XLSX.writeFile(wb, `${sanitizeFilenameToken(dm16FallbackCode)}_Actualizado_${todayStr}.xlsx`);
+    onNotify(`Excel ${dm16FallbackCode} exportado.`, 'success');
   };
 
   // Importar Excel (.xlsx / .xls)

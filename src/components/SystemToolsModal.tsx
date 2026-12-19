@@ -187,8 +187,8 @@ export function SystemToolsModal({
       detail: `${metrics.pendActivities} act. / ${metrics.pendNotes} notas`,
     },
     {
-      label: 'Títulos, Subtítulos y Menú',
-      detail: `${metrics.titlesCount} títulos`,
+      label: 'Empresa, Logo, Códigos y Títulos',
+      detail: `${metrics.titlesCount} títulos${backupSource.branding ? ' + marca' : ''}`,
     },
     {
       label: 'Equipo, Frases Autocompletado y Bitácora',

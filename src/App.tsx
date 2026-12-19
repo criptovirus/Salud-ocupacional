@@ -206,6 +206,17 @@ import {
   ProjectTitlesProvider,
   useProjectTitles,
 } from './context/ProjectTitlesContext';
+import {
+  DEFAULT_BRAND_CODES,
+  DEFAULT_BRAND_CONFIG,
+  buildSyncedTitleOverrides,
+  getEffectiveLogoDataUrl,
+  loadBrandConfig,
+  normalizeBrandConfig,
+  saveBrandConfigLocal,
+  syncDocumentTitle,
+  type BrandConfig,
+} from './utils/brandingConfig';
 
 const SsoDashboard = lazy(() =>
   import('./components/SsoDashboard').then((m) => ({ default: m.SsoDashboard }))
@@ -308,6 +319,11 @@ const ProjectTitlesEditorModal = lazy(() =>
     default: m.ProjectTitlesEditorModal,
   }))
 );
+const CompanyBrandingModal = lazy(() =>
+  import('./components/CompanyBrandingModal').then((m) => ({
+    default: m.CompanyBrandingModal,
+  }))
+);
 
 const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
@@ -354,6 +370,22 @@ function AdminTitlesToolbarButton() {
   );
 }
 
+function AdminBrandingToolbarButton() {
+  const { isAdmin, setBrandingModalOpen } = useProjectTitles();
+  if (!isAdmin) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => setBrandingModalOpen(true)}
+      className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+      title="Configurar empresa, logotipo y códigos documentales editables (Solo Administrador General)"
+    >
+      <Building2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+      <span className="hidden md:inline">Empresa</span>
+    </button>
+  );
+}
+
 function AdminTitlesModalHost({
   navOrder,
   navLabels,
@@ -373,6 +405,8 @@ function AdminTitlesModalHost({
     setInlineEditMode,
     editorModalOpen,
     setEditorModalOpen,
+    brandingModalOpen,
+    setBrandingModalOpen,
   } = useProjectTitles();
 
   if (!isAdmin) return null;
@@ -388,6 +422,16 @@ function AdminTitlesModalHost({
             navLabels={navLabels}
             defaultNavLabels={defaultNavLabels}
             onSaveNavLabels={onSaveNavLabels}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
+
+      {brandingModalOpen && (
+        <Suspense fallback={null}>
+          <CompanyBrandingModal
+            open={brandingModalOpen}
+            onClose={() => setBrandingModalOpen(false)}
             onNotify={onNotify}
           />
         </Suspense>
@@ -1049,6 +1093,14 @@ export default function App() {
     );
     return { ...DEFAULT_PROJECT_TITLES, ...saved };
   });
+  const [branding, setBranding] = useState<BrandConfig>(() => loadBrandConfig());
+  const effectiveLogoUrl = useMemo(
+    () => getEffectiveLogoDataUrl(branding, false),
+    [branding]
+  );
+  useEffect(() => {
+    syncDocumentTitle(branding);
+  }, [branding]);
   const [isEditingNavLabels, setIsEditingNavLabels] = useState(false);
   const [inductionOpen, setInductionOpen] = useState(false);
   const [draftNavLabels, setDraftNavLabels] =
@@ -1978,11 +2030,17 @@ export default function App() {
               }));
             }
           ),
-          fb.subscribeDoc<Partial<Record<AppTab, string>>>(
+          fb.subscribeDoc<Partial<Record<AppTab, string>> & { branding?: unknown }>(
             COLLECTIONS.CONFIG,
             NAV_LABELS_DOC_ID,
             (cloudLabels) => {
               if (!cloudLabels) return;
+              if (cloudLabels.branding && typeof cloudLabels.branding === 'object') {
+                const nextBrand = saveBrandConfigLocal(
+                  normalizeBrandConfig(cloudLabels.branding)
+                );
+                setBranding(nextBrand);
+              }
               setNavLabels((prev) => ({
                 dashboard: cloudLabels.dashboard || prev.dashboard,
                 'total-stats': cloudLabels['total-stats'] || prev['total-stats'],
@@ -3448,8 +3506,9 @@ export default function App() {
       const m = String(r.regNumber || '').match(/(\d+)$/);
       if (m && parseInt(m[1], 10) > max) max = parseInt(m[1], 10);
     });
-    return `PECS-AR-${y}-${String(max + 1).padStart(3, '0')}`;
-  }, [records]);
+    const prefix = branding.codes.certPrefix || DEFAULT_BRAND_CODES.certPrefix;
+    return `${prefix}${y}-${String(max + 1).padStart(3, '0')}`;
+  }, [records, branding.codes.certPrefix]);
 
   const downloadPdfAsync = useCallback(
     async (cert: CertificateRecord) => {
@@ -3798,7 +3857,7 @@ export default function App() {
     setIsEditingNavLabels(false);
 
     const fb = await import('./services/firebase');
-    await fb.saveDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+    await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
       ...cleaned,
       updatedAt: new Date().toISOString(),
     });
@@ -3820,7 +3879,7 @@ export default function App() {
     setIsEditingNavLabels(false);
 
     const fb = await import('./services/firebase');
-    await fb.saveDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+    await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
       ...restored,
       updatedAt: new Date().toISOString(),
     });
@@ -3878,6 +3937,73 @@ export default function App() {
     );
     notify('Títulos y subtítulos originales restaurados.', 'info');
   }, [isAdmin, currentUser, logAudit, notify]);
+
+  const handleSaveBranding = useCallback(
+    async (nextBrand: BrandConfig, syncTitles = true) => {
+      if (!isAdmin) return;
+      const stamped = saveBrandConfigLocal({
+        ...normalizeBrandConfig(nextBrand),
+        updatedAt: new Date().toISOString(),
+      });
+      setBranding(stamped);
+      const fb = await import('./services/firebase');
+      const res = await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+        branding: fb.sanitizeForFirestore(stamped),
+        updatedAt: stamped.updatedAt,
+      });
+      if (!res.ok) {
+        notify(
+          `Configuración guardada localmente, pero no se pudo sincronizar en la nube: ${res.error || 'error'}.`,
+          'error'
+        );
+      }
+      if (syncTitles) {
+        const syncedTitles = buildSyncedTitleOverrides(stamped, projectTitles);
+        await handleSaveProjectTitles(syncedTitles);
+      }
+      logAudit(
+        'Empresa y Códigos',
+        'update',
+        `Actualizó marca (${stamped.companyName}), logo (${stamped.logoMode}) y códigos documentales (prefijo ${stamped.documentPrefix})`
+      );
+      notify(
+        'Configuración de empresa, logotipo y códigos guardada y sincronizada.',
+        'success'
+      );
+    },
+    [isAdmin, projectTitles, handleSaveProjectTitles, logAudit, notify]
+  );
+
+  const handleResetBranding = useCallback(
+    async (syncTitles = true) => {
+      if (!isAdmin) return;
+      const restored = saveBrandConfigLocal({
+        ...DEFAULT_BRAND_CONFIG,
+        codes: { ...DEFAULT_BRAND_CODES },
+        updatedAt: new Date().toISOString(),
+      });
+      setBranding(restored);
+      const fb = await import('./services/firebase');
+      await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+        branding: fb.sanitizeForFirestore(restored),
+        updatedAt: restored.updatedAt,
+      });
+      if (syncTitles) {
+        const syncedTitles = buildSyncedTitleOverrides(restored, projectTitles);
+        await handleSaveProjectTitles(syncedTitles);
+      }
+      logAudit(
+        'Empresa y Códigos',
+        'update',
+        'Restauró configuración original de empresa, logotipo y códigos documentales'
+      );
+      notify(
+        'Empresa, logotipo y códigos restaurados a sus valores originales.',
+        'info'
+      );
+    },
+    [isAdmin, projectTitles, handleSaveProjectTitles, logAudit, notify]
+  );
 
   const handleRestoreFullBackup = useCallback(
     async (payload: FullSystemBackupPayload) => {
@@ -4087,9 +4213,21 @@ export default function App() {
         setNavLabels(mergedLabels);
         setDraftNavLabels(mergedLabels);
         safeWriteJson(STORAGE_KEYS.NAV_LABELS, mergedLabels);
-        await fb.saveDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+        await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
           ...mergedLabels,
           updatedAt: new Date().toISOString(),
+        });
+      }
+
+      if (d.branding && typeof d.branding === 'object' && isAdmin) {
+        const restoredBrand = saveBrandConfigLocal({
+          ...normalizeBrandConfig(d.branding),
+          updatedAt: new Date().toISOString(),
+        });
+        setBranding(restoredBrand);
+        await fb.patchDocToCloud(COLLECTIONS.CONFIG, NAV_LABELS_DOC_ID, {
+          branding: fb.sanitizeForFirestore(restoredBrand),
+          updatedAt: restoredBrand.updatedAt,
         });
       }
 
@@ -4120,6 +4258,7 @@ export default function App() {
         Array.isArray(d.inventoryItems) ? `${d.inventoryItems.length} insumos` : null,
         Array.isArray(d.companyAreas) ? `${d.companyAreas.length} empresas` : null,
         d.projectTitles && isAdmin ? 'títulos' : null,
+        d.branding && isAdmin ? 'empresa/logo/códigos' : null,
         d.navLabels && isAdmin ? 'menú' : null,
         d.fieldPhraseHistory ? 'frases auto.' : null,
       ].filter(Boolean);
@@ -4343,8 +4482,11 @@ export default function App() {
     <ProjectTitlesProvider
       isAdmin={isAdmin}
       titles={projectTitles}
+      branding={branding}
       onSaveTitles={handleSaveProjectTitles}
       onResetTitles={handleResetProjectTitles}
+      onSaveBranding={handleSaveBranding}
+      onResetBranding={handleResetBranding}
     >
       {!currentUser ? (
         <>
@@ -4377,9 +4519,19 @@ export default function App() {
           >
             <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
-                  <Stethoscope className="w-5 h-5 text-emerald-400" />
-                </div>
+                {effectiveLogoUrl ? (
+                  <div className="h-9 max-w-[78px] px-1.5 rounded-xl bg-white flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
+                    <img
+                      src={effectiveLogoUrl}
+                      alt={branding.companyName}
+                      className="max-h-7 w-auto object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                    <Stethoscope className="w-5 h-5 text-emerald-400" />
+                  </div>
+                )}
                 <div className="min-w-0">
                   <EditableText
                     id="app.shortName"
@@ -4788,6 +4940,7 @@ export default function App() {
                 Ctrl+K
               </kbd>
             </button>
+            <AdminBrandingToolbarButton />
             <AdminTitlesToolbarButton />
             <button
               type="button"
@@ -5554,6 +5707,7 @@ export default function App() {
               teamUsers,
               protocolTemplates,
               projectTitles,
+              branding,
               navLabels,
               navOrder,
               fieldPhraseHistory: loadFieldHistory(),

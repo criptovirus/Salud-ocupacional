@@ -308,6 +308,22 @@ export async function saveDocToCloud(
   }
 }
 
+export async function patchDocToCloud(
+  colName: string,
+  docId: string,
+  data: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  const db = getDb();
+  if (!db) return { ok: false, error: 'Sin conexión' };
+  try {
+    await setDoc(doc(db, colName, docId), data, { merge: true });
+    return { ok: true };
+  } catch (err: unknown) {
+    const e = err as { code?: string; message?: string };
+    return { ok: false, error: e.code || e.message || 'Error al actualizar' };
+  }
+}
+
 export function sanitizeForFirestore<T>(value: T): T {
   if (value === null || value === undefined) return '' as unknown as T;
   if (value instanceof Date) {

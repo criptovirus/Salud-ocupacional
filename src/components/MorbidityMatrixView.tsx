@@ -10,6 +10,10 @@ import { Chart, registerables } from 'chart.js';
 import { ChevronDown, Database, Trash2, X } from 'lucide-react';
 import { EditableText } from './EditableText';
 import {
+  getBrandConfig,
+  sanitizeFilenameToken,
+} from '../utils/brandingConfig';
+import {
   calculateAgeFromBirthDate,
   findWorkAreaByLabel,
   getWorkAreaLabel,
@@ -1078,7 +1082,7 @@ export function MorbidityMatrixView({
         });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `PECS-SSA-DM-19_Morbilidad_2026_${todayStr}.xlsx`;
+        a.download = `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_2026_${todayStr}.xlsx`;
         a.click();
         onNotify('Libro XLSX exportado conservando la plantilla original.', 'success');
         return;
@@ -1131,7 +1135,7 @@ export function MorbidityMatrixView({
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), m);
     });
 
-    XLSX.writeFile(wb, `PECS-SSA-DM-19_Morbilidad_2026_${todayStr}.xlsx`);
+    XLSX.writeFile(wb, `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_2026_${todayStr}.xlsx`);
     onNotify('Libro XLSX completo exportado.', 'success');
   };
 
@@ -1278,15 +1282,16 @@ export function MorbidityMatrixView({
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(13);
     doc.setFont('helvetica', 'bold');
+    const brand = getBrandConfig();
     doc.text(
-      `INFORME DE MORBILIDAD E INMUNIZACIONES (PECS-SSA-MD-19) - ${monthFilter}`,
+      `INFORME DE MORBILIDAD E INMUNIZACIONES (${brand.codes.morbidity}) - ${monthFilter}`,
       14,
       10
     );
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `PECSAMBIENTE S.A. · Dispensario Médico Base Sacha · Dr. Andrés Rivero · Emisión: ${todayStr}`,
+      `${brand.companyName} · ${brand.subtitle || 'Salud y Seguridad Ocupacional'} · Emisión: ${todayStr}`,
       14,
       16
     );
@@ -1322,7 +1327,7 @@ export function MorbidityMatrixView({
       headStyles: { fillColor: [16, 185, 129] },
     });
 
-    doc.save(`Informe_Morbilidad_PECS-SSA-MD-19_${monthFilter}_${todayStr}.pdf`);
+    doc.save(`Informe_Morbilidad_${sanitizeFilenameToken(brand.codes.morbidity)}_${monthFilter}_${todayStr}.pdf`);
     onNotify('Informe estadístico en PDF generado.', 'success');
   };
 
@@ -1332,7 +1337,7 @@ export function MorbidityMatrixView({
     });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `Respaldo_Morbilidad_PECS-SSA-MD-19_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `Respaldo_Morbilidad_${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     onNotify('Respaldo JSON descargado.', 'success');
   };

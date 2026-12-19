@@ -12,6 +12,8 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { useProjectTitles } from '../context/ProjectTitlesContext';
+import { getEffectiveLogoDataUrl } from '../utils/brandingConfig';
 
 interface LoginScreenProps {
   isLoadingSession?: boolean;
@@ -47,6 +49,8 @@ export function LoginScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
+  const { branding } = useProjectTitles();
+  const loginLogoUrl = getEffectiveLogoDataUrl(branding, false);
   const displayedError = errorMsg || externalError;
   const displayedInfo = infoMsg || externalInfo;
 
@@ -109,15 +113,25 @@ export function LoginScreen({
     <div className="fixed inset-0 z-50 bg-gradient-to-br from-navy-950 via-navy-900 to-slate-900 flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-200 dark:border-slate-800 space-y-5 my-auto">
         <div className="text-center space-y-3">
-          <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="login-icon-ring absolute inset-0 rounded-2xl bg-emerald-400/25 dark:bg-emerald-400/20"
-            />
-            <div className="login-icon-badge relative w-16 h-16 rounded-2xl bg-gradient-to-br from-navy-900 via-navy-800 to-emerald-900 text-emerald-400 flex items-center justify-center shadow-lg ring-1 ring-emerald-400/30">
-              <Stethoscope className="w-8 h-8 login-stethoscope-beat" />
+          {loginLogoUrl ? (
+            <div className="mx-auto max-w-[200px] h-16 px-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center shadow-sm">
+              <img
+                src={loginLogoUrl}
+                alt={branding.companyName}
+                className="max-h-12 w-auto object-contain"
+              />
             </div>
-          </div>
+          ) : (
+            <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="login-icon-ring absolute inset-0 rounded-2xl bg-emerald-400/25 dark:bg-emerald-400/20"
+              />
+              <div className="login-icon-badge relative w-16 h-16 rounded-2xl bg-gradient-to-br from-navy-900 via-navy-800 to-emerald-900 text-emerald-400 flex items-center justify-center shadow-lg ring-1 ring-emerald-400/30">
+                <Stethoscope className="w-8 h-8 login-stethoscope-beat" />
+              </div>
+            </div>
+          )}
           <EditableText
             id="login.title"
             defaultText="Sistema Documental de Salud Ocupacional"
@@ -126,10 +140,10 @@ export function LoginScreen({
           />
           <EditableText
             id="login.subtitle"
-            defaultText=""
+            defaultText={branding.companyName}
             as="p"
             hideWhenEmpty
-            className="text-xs text-slate-500 dark:text-slate-400"
+            className="text-xs font-semibold text-slate-500 dark:text-slate-400"
           />
         </div>
 

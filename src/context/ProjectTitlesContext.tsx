@@ -6,6 +6,11 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import {
+  DEFAULT_BRAND_CONFIG,
+  replaceBrandCodes,
+  type BrandConfig,
+} from '../utils/brandingConfig';
 
 export interface ProjectTitleDefinition {
   id: string;
@@ -331,47 +336,64 @@ export const DEFAULT_PROJECT_TITLES: Record<string, string> = Object.fromEntries
 interface ProjectTitlesContextValue {
   isAdmin: boolean;
   titles: Record<string, string>;
+  branding: BrandConfig;
   inlineEditMode: boolean;
   setInlineEditMode: (active: boolean) => void;
   editorModalOpen: boolean;
   setEditorModalOpen: (open: boolean) => void;
+  brandingModalOpen: boolean;
+  setBrandingModalOpen: (open: boolean) => void;
   getTitle: (id: string, fallback?: string) => string;
   updateTitle: (id: string, value: string) => Promise<void>;
   saveAllTitles: (next: Record<string, string>) => Promise<void>;
   resetAllTitles: () => Promise<void>;
+  saveBranding: (next: BrandConfig, syncTitles?: boolean) => Promise<void>;
+  resetBranding: (syncTitles?: boolean) => Promise<void>;
 }
 
 const ProjectTitlesContext = createContext<ProjectTitlesContextValue>({
   isAdmin: false,
   titles: DEFAULT_PROJECT_TITLES,
+  branding: DEFAULT_BRAND_CONFIG,
   inlineEditMode: false,
   setInlineEditMode: () => undefined,
   editorModalOpen: false,
   setEditorModalOpen: () => undefined,
+  brandingModalOpen: false,
+  setBrandingModalOpen: () => undefined,
   getTitle: (id, fallback) =>
     DEFAULT_PROJECT_TITLES[id] ?? (fallback !== undefined ? fallback : ''),
   updateTitle: async () => undefined,
   saveAllTitles: async () => undefined,
   resetAllTitles: async () => undefined,
+  saveBranding: async () => undefined,
+  resetBranding: async () => undefined,
 });
 
 interface ProjectTitlesProviderProps {
   isAdmin: boolean;
   titles: Record<string, string>;
+  branding?: BrandConfig;
   onSaveTitles: (next: Record<string, string>) => Promise<void>;
   onResetTitles: () => Promise<void>;
+  onSaveBranding?: (next: BrandConfig, syncTitles?: boolean) => Promise<void>;
+  onResetBranding?: (syncTitles?: boolean) => Promise<void>;
   children: ReactNode;
 }
 
 export function ProjectTitlesProvider({
   isAdmin,
   titles,
+  branding = DEFAULT_BRAND_CONFIG,
   onSaveTitles,
   onResetTitles,
+  onSaveBranding,
+  onResetBranding,
   children,
 }: ProjectTitlesProviderProps) {
   const [inlineEditMode, setInlineEditModeState] = useState(false);
   const [editorModalOpen, setEditorModalOpenState] = useState(false);
+  const [brandingModalOpen, setBrandingModalOpenState] = useState(false);
 
   const setInlineEditMode = useCallback(
     (active: boolean) => {
@@ -389,17 +411,32 @@ export function ProjectTitlesProvider({
     [isAdmin]
   );
 
+  const setBrandingModalOpen = useCallback(
+    (open: boolean) => {
+      if (!isAdmin && open) return;
+      setBrandingModalOpenState(open);
+    },
+    [isAdmin]
+  );
+
   const getTitle = useCallback(
     (id: string, fallback?: string) => {
       if (Object.prototype.hasOwnProperty.call(titles, id)) {
-        return titles[id];
+        const val = titles[id];
+        if (
+          Object.prototype.hasOwnProperty.call(DEFAULT_PROJECT_TITLES, id) &&
+          val === DEFAULT_PROJECT_TITLES[id]
+        ) {
+          return replaceBrandCodes(val, branding);
+        }
+        return val;
       }
       if (Object.prototype.hasOwnProperty.call(DEFAULT_PROJECT_TITLES, id)) {
-        return DEFAULT_PROJECT_TITLES[id];
+        return replaceBrandCodes(DEFAULT_PROJECT_TITLES[id], branding);
       }
-      return fallback ?? '';
+      return replaceBrandCodes(fallback ?? '', branding);
     },
-    [titles]
+    [titles, branding]
   );
 
   const updateTitle = useCallback(
@@ -426,30 +463,56 @@ export function ProjectTitlesProvider({
     await onResetTitles();
   }, [isAdmin, onResetTitles]);
 
+  const saveBranding = useCallback(
+    async (next: BrandConfig, syncTitles = true) => {
+      if (!isAdmin || !onSaveBranding) return;
+      await onSaveBranding(next, syncTitles);
+    },
+    [isAdmin, onSaveBranding]
+  );
+
+  const resetBranding = useCallback(
+    async (syncTitles = true) => {
+      if (!isAdmin || !onResetBranding) return;
+      await onResetBranding(syncTitles);
+    },
+    [isAdmin, onResetBranding]
+  );
+
   const value = useMemo<ProjectTitlesContextValue>(
     () => ({
       isAdmin,
       titles,
+      branding,
       inlineEditMode: isAdmin ? inlineEditMode : false,
       setInlineEditMode,
       editorModalOpen: isAdmin ? editorModalOpen : false,
       setEditorModalOpen,
+      brandingModalOpen: isAdmin ? brandingModalOpen : false,
+      setBrandingModalOpen,
       getTitle,
       updateTitle,
       saveAllTitles,
       resetAllTitles,
+      saveBranding,
+      resetBranding,
     }),
     [
       isAdmin,
       titles,
+      branding,
       inlineEditMode,
       setInlineEditMode,
       editorModalOpen,
       setEditorModalOpen,
+      brandingModalOpen,
+      setBrandingModalOpen,
       getTitle,
       updateTitle,
       saveAllTitles,
       resetAllTitles,
+      saveBranding,
+      resetBranding,
     ]
   );
 

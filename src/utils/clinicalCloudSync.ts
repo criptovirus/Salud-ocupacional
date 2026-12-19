@@ -776,8 +776,7 @@ export function calculateWaistToHeightRisk(
       ratioLabel: '—',
       riskLevel: null,
       title: 'Pendiente de cálculo',
-      description:
-        'Registra talla y cintura abdominal para calcular el índice Cintura / Talla. Menor a 0,50 se asocia generalmente con menor riesgo cardiometabólico; valores iguales o superiores a 0,50 sugieren mayor acumulación de grasa abdominal respecto a tu estatura.',
+      description: '',
     };
   }
   const ratio = cinturaCm / tallaCm;
@@ -791,8 +790,7 @@ export function calculateWaistToHeightRisk(
       ratioLabel,
       riskLevel: 'low',
       title: 'Menor riesgo cardiometabólico',
-      description:
-        'Menor a 0,50 se asocia generalmente con menor riesgo cardiometabólico.',
+      description: '',
     };
   }
   return {
@@ -802,8 +800,7 @@ export function calculateWaistToHeightRisk(
     ratioLabel,
     riskLevel: 'elevated',
     title: 'Mayor riesgo cardiometabólico',
-    description:
-      'Valores iguales o superiores a 0,50 sugieren mayor acumulación de grasa abdominal respecto a tu estatura.',
+    description: '',
   };
 }
 

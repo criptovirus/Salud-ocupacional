@@ -8,6 +8,7 @@ import {
   type DragEvent,
 } from 'react';
 import { EditableText } from './EditableText';
+import { getBrandConfig } from '../utils/brandingConfig';
 import {
   Activity,
   AlertTriangle,
@@ -2903,7 +2904,7 @@ export function ClinicalHistoryView({
             }`}
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>PECS-SSA-DM-18 · Exámenes Ocupacionales</span>
+            <span>{getBrandConfig().codes.dm18} · Exámenes Ocupacionales</span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
                 historyWorkspaceMode === 'dm18'
@@ -3397,14 +3398,9 @@ export function ClinicalHistoryView({
               ) : (
                 <CircleDashed className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
               )}
-              <div className="space-y-0.5">
-                <div className="font-extrabold">
-                  Riesgo cardiometabólico: {cardioRisk.title}
-                  {cardioRisk.ratio !== null ? ` (${cardioRisk.ratioLabel})` : ''}
-                </div>
-                <p className="text-[11px] leading-relaxed font-medium">
-                  {cardioRisk.description}
-                </p>
+              <div className="font-extrabold">
+                Riesgo cardiometabólico: {cardioRisk.title}
+                {cardioRisk.ratio !== null ? ` (${cardioRisk.ratioLabel})` : ''}
               </div>
             </div>
 
