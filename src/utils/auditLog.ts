@@ -1,4 +1,5 @@
 import type {
+  AppTab,
   AuditLogEntry,
   BotiquinCatalogItem,
   BotiquinInspection,
@@ -11,14 +12,17 @@ import type {
   PendSection,
   PriorityWorkerRecord,
   ProtocolTemplates,
+  TeamMemberDirectoryItem,
   UserRole,
   VaccineCatalogItem,
   VaccineWorkerRecord,
   WorkerProfile,
 } from '../types/sso';
+import type { Dm18Row } from './dm18Matrix';
 
 const AUDIT_LOG_STORAGE_KEY = 'pecs_audit_log_v1';
-const MAX_AUDIT_ENTRIES = 300;
+const MAX_AUDIT_ENTRIES = 500;
+export const BACKUP_SCHEMA_VERSION = 2;
 
 export function loadAuditLog(): AuditLogEntry[] {
   try {
@@ -69,6 +73,24 @@ export function appendAuditEntry(payload: {
   return next;
 }
 
+export function mergeAuditLogs(
+  current: AuditLogEntry[],
+  incoming: AuditLogEntry[]
+): AuditLogEntry[] {
+  const map = new Map<string, AuditLogEntry>();
+  [...current, ...incoming].forEach((entry) => {
+    if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string') return;
+    if (!map.has(entry.id)) {
+      map.set(entry.id, entry);
+    }
+  });
+  const merged = Array.from(map.values())
+    .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+    .slice(0, MAX_AUDIT_ENTRIES);
+  saveAuditLog(merged);
+  return merged;
+}
+
 export function clearAuditLog(): AuditLogEntry[] {
   try {
     localStorage.removeItem(AUDIT_LOG_STORAGE_KEY);
@@ -78,12 +100,57 @@ export function clearAuditLog(): AuditLogEntry[] {
   return [];
 }
 
+function escapeCsvCell(value: unknown): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+export function downloadAuditLogCsv(entries: AuditLogEntry[]): string {
+  const headers = ['Fecha / Hora', 'Usuario', 'Correo', 'Rol', 'Módulo', 'Acción', 'Detalle'];
+  const actionLabels: Record<AuditLogEntry['action'], string> = {
+    create: 'Creación',
+    update: 'Edición',
+    delete: 'Eliminación',
+    backup: 'Respaldo',
+    restore: 'Restauración',
+  };
+  const rows = entries.map((e) => [
+    new Date(e.timestamp).toLocaleString('es-ES'),
+    e.userName,
+    e.userEmail,
+    e.userRole,
+    e.module,
+    actionLabels[e.action] || e.action,
+    e.detail,
+  ]);
+  const csv =
+    '\uFEFF' +
+    [headers, ...rows].map((row) => row.map(escapeCsvCell).join(';')).join('\r\n');
+  const datePart = new Date().toISOString().slice(0, 10);
+  const filename = `Bitacora_Auditoria_SSO_${datePart}.csv`;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  return filename;
+}
+
 export interface FullSystemBackupPayload {
   schemaVersion: number;
   exportedAt: string;
   exportedBy: string;
   data: {
     workers: WorkerProfile[];
+    dm18StandaloneRows?: {
+      activos: Dm18Row[];
+      retirados: Dm18Row[];
+    };
     records: CertificateRecord[];
     morbidityRecords: Md19Record[];
     immunizationWorkers: VaccineWorkerRecord[];
@@ -101,7 +168,12 @@ export interface FullSystemBackupPayload {
     inventoryMovements: InventoryMovement[];
     inventoryDestinations: string[];
     companyAreas: CompanyAreasItem[];
+    teamUsers?: TeamMemberDirectoryItem[];
     protocolTemplates: ProtocolTemplates;
+    projectTitles?: Record<string, string>;
+    navLabels?: Record<string, string>;
+    navOrder?: AppTab[];
+    fieldPhraseHistory?: Record<string, string[]>;
     auditLog?: AuditLogEntry[];
   };
 }
@@ -111,7 +183,7 @@ export function buildFullBackupPayload(
   data: FullSystemBackupPayload['data']
 ): FullSystemBackupPayload {
   return {
-    schemaVersion: 1,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     exportedBy,
     data,
@@ -145,7 +217,16 @@ export function parseFullBackupJson(
       };
     }
     const d = parsed.data as Record<string, unknown>;
-    if (!Array.isArray(d.workers) && !Array.isArray(d.records) && !Array.isArray(d.morbidityRecords)) {
+    const hasRecognized =
+      Array.isArray(d.workers) ||
+      Array.isArray(d.records) ||
+      Array.isArray(d.morbidityRecords) ||
+      Array.isArray(d.botiquinInspections) ||
+      Array.isArray(d.inventoryItems) ||
+      Array.isArray(d.companyAreas) ||
+      (Boolean(d.dm18StandaloneRows) && typeof d.dm18StandaloneRows === 'object') ||
+      (Boolean(d.projectTitles) && typeof d.projectTitles === 'object');
+    if (!hasRecognized) {
       return {
         ok: false,
         error: 'El respaldo no contiene colecciones reconocibles del sistema.',

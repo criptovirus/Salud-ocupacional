@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BriefcaseMedical,
@@ -27,6 +27,8 @@ import {
 import {
   buildClinicalReminders,
   buildRetiredPersonnelLookup,
+  DISMISSED_REMINDERS_EVENT,
+  DISMISSED_REMINDERS_STORAGE_KEY,
 } from '../utils/clinicalReminders';
 import {
   buildDm18ListsFromWorkers,
@@ -134,6 +136,21 @@ export function SsoDashboard({
     [workers, priorityWorkers, immunizationWorkers]
   );
 
+  const [dismissedVersion, setDismissedVersion] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setDismissedVersion((v) => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DISMISSED_REMINDERS_STORAGE_KEY) refresh();
+    };
+    window.addEventListener(DISMISSED_REMINDERS_EVENT, refresh);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(DISMISSED_REMINDERS_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
   const clinicalReminders = useMemo(
     () =>
       buildClinicalReminders(
@@ -144,7 +161,14 @@ export function SsoDashboard({
         botiquinInspections,
         inventoryItems
       ),
-    [priorityWorkers, immunizationWorkers, workers, botiquinInspections, inventoryItems]
+    [
+      priorityWorkers,
+      immunizationWorkers,
+      workers,
+      botiquinInspections,
+      inventoryItems,
+      dismissedVersion,
+    ]
   );
 
   const prioritySummary = useMemo(() => {

@@ -34,7 +34,10 @@ import {
   calculateAgeFromBirthDate,
   findWorkAreaByLabel,
   getWorkAreaLabel,
+  isValidCedula10,
   normalizeBirthDateToISO,
+  normalizeCedulaInput,
+  sanitizeCedulaDigits,
   type OpenWorkerTarget,
   type PriorityEvolution,
   type PriorityLevel,
@@ -879,11 +882,11 @@ export function PriorityGroupsView({
     }
 
     const cleanName = workerForm.nombre.trim().toUpperCase();
-    const cleanCed = workerForm.cedula.trim();
+    const cleanCed = normalizeCedulaInput(workerForm.cedula);
     if (!workerForm.id) {
       const matchedDir = sharedWorkers.find(
         (sw) =>
-          (cleanCed && (sw.workerId || '').trim() === cleanCed) ||
+          (cleanCed && normalizeCedulaInput(sw.workerId) === cleanCed) ||
           (cleanName && (sw.workerName || '').trim().toUpperCase() === cleanName)
       );
       if (!matchedDir) {
@@ -893,6 +896,10 @@ export function PriorityGroupsView({
         );
         return;
       }
+    }
+    if (cleanCed && !isValidCedula10(cleanCed)) {
+      onNotify('La cédula debe tener exactamente 10 dígitos numéricos sin guiones (-).', 'error');
+      return;
     }
 
     const parsedPeso = parseMetricNumber(workerForm.peso);
@@ -2763,16 +2770,22 @@ export function PriorityGroupsView({
                   <label className="block text-[11px] font-semibold mb-0.5">CÉDULA *</label>
                   <input
                     type="text"
+                    inputMode="numeric"
                     required
-                    maxLength={13}
+                    maxLength={10}
+                    pattern="\d{10}"
                     readOnly={!workerForm.id}
                     value={workerForm.cedula}
                     onChange={(e) => {
                       if (!workerForm.id) return;
-                      setWorkerForm((p) => ({ ...p, cedula: e.target.value }));
+                      setWorkerForm((p) => ({
+                        ...p,
+                        cedula: sanitizeCedulaDigits(e.target.value),
+                      }));
                     }}
-                    placeholder={workerForm.id ? '17XXXXXXXX' : 'Auto desde Directorio'}
-                    className={`w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-mono ${
+                    placeholder={workerForm.id ? '17XXXXXXXX (10 dígitos)' : 'Auto desde Directorio'}
+                    title="10 dígitos numéricos sin guiones (-)"
+                    className={`w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-mono tabular-nums ${
                       workerForm.id
                         ? 'bg-slate-100 dark:bg-slate-800'
                         : 'bg-slate-200/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 cursor-not-allowed'

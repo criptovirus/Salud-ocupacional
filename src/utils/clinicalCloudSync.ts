@@ -28,6 +28,8 @@ import {
   type TeamMemberDirectoryItem,
   type VaccineCatalogItem,
   type VaccineWorkerRecord,
+  type WorkerImmunizationData,
+  type WorkerProfile,
 } from '../types/sso';
 import {
   cloneDefaultVaccineScheme,
@@ -346,6 +348,7 @@ export interface MorbidityCloudDoc {
   total?: number;
   chunkIndex?: number;
   chunkCount?: number;
+  storageMode?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -444,6 +447,160 @@ export function buildMorbidityCloudBatchOps(
   return ops;
 }
 
+export const IMM_EMBEDDED_STORAGE_MODE = 'embedded_in_workers';
+
+function normalizeCleanStringArray(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.map((v) => String(v ?? '').trim()) : [];
+}
+
+function stableJsonForImm(data?: WorkerImmunizationData | null): string {
+  if (!data) return '';
+  return JSON.stringify({
+    estadoDoc: (data.estadoDoc || '').trim(),
+    fa: normalizeCleanStringArray(data.fa),
+    tif: normalizeCleanStringArray(data.tif),
+    hep: normalizeCleanStringArray(data.hep),
+    tet: normalizeCleanStringArray(data.tet),
+    cov: normalizeCleanStringArray(data.cov),
+    inf: String(data.inf || '').trim(),
+    sar: String(data.sar || '').trim(),
+    customVaccines: data.customVaccines || {},
+    doseDetails: data.doseDetails || {},
+    extraCols: data.extraCols || {},
+  });
+}
+
+export function isSameImmunizationData(
+  a?: WorkerImmunizationData | null,
+  b?: WorkerImmunizationData | null
+): boolean {
+  return stableJsonForImm(a) === stableJsonForImm(b);
+}
+
+export function extractImmunizationDataFromRecord(
+  rec: VaccineWorkerRecord
+): WorkerImmunizationData {
+  const out: WorkerImmunizationData = {
+    ...(rec.id ? { recordId: rec.id } : {}),
+    ...(rec.estadoDoc ? { estadoDoc: rec.estadoDoc } : {}),
+    fa: normalizeCleanStringArray(rec.fa),
+    tif: normalizeCleanStringArray(rec.tif),
+    hep: normalizeCleanStringArray(rec.hep),
+    tet: normalizeCleanStringArray(rec.tet),
+    cov: normalizeCleanStringArray(rec.cov),
+    inf: String(rec.inf || '').trim(),
+    sar: String(rec.sar || '').trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (rec.customVaccines && Object.keys(rec.customVaccines).length > 0) {
+    out.customVaccines = rec.customVaccines;
+  }
+  if (rec.doseDetails && Object.keys(rec.doseDetails).length > 0) {
+    out.doseDetails = rec.doseDetails;
+  }
+  if (rec.extraCols && Object.keys(rec.extraCols).length > 0) {
+    out.extraCols = rec.extraCols;
+  }
+  return out;
+}
+
+export function buildVaccineWorkerRecordFromProfile(
+  worker: WorkerProfile,
+  idx = 0
+): VaccineWorkerRecord | null {
+  const imm = worker.immunizationData;
+  if (!imm) return null;
+  const isRetired = worker.estado === 'Retirado';
+  const companyNorm = normalizeCompanyName(worker.company) || 'PECSAMBIENTE';
+  const fechaRetiro = isRetired ? worker.fechaRetiro || '' : '';
+  const estadoDoc = isRetired
+    ? `RETIRADO${fechaRetiro ? ` (${fechaRetiro})` : ''}`
+    : imm.estadoDoc && !imm.estadoDoc.toUpperCase().includes('RETIRAD')
+      ? imm.estadoDoc
+      : 'EN ESQUEMA';
+
+  return normalizeVaccineWorker(
+    {
+      id: imm.recordId || `vac_w_${worker.workerId || idx}`,
+      empresa: isRetired ? 'RETIRADOS' : companyNorm,
+      empresaOrigen: companyNorm,
+      activo: !isRetired,
+      fechaRetiro,
+      nombre: (worker.workerName || '').trim().toUpperCase(),
+      cedula: (worker.workerId || '').trim(),
+      cargo: (worker.workerRole || '').trim().toUpperCase(),
+      area: (worker.workArea || '').trim().toUpperCase(),
+      estadoDoc,
+      fa: normalizeCleanStringArray(imm.fa),
+      tif: normalizeCleanStringArray(imm.tif),
+      hep: normalizeCleanStringArray(imm.hep),
+      tet: normalizeCleanStringArray(imm.tet),
+      cov: normalizeCleanStringArray(imm.cov),
+      inf: String(imm.inf || '').trim(),
+      sar: String(imm.sar || '').trim(),
+      ...(imm.customVaccines ? { customVaccines: imm.customVaccines } : {}),
+      ...(imm.doseDetails ? { doseDetails: imm.doseDetails } : {}),
+      ...(imm.extraCols ? { extraCols: imm.extraCols } : {}),
+    },
+    idx
+  );
+}
+
+export function deriveImmunizationWorkersFromProfiles(
+  workers: WorkerProfile[]
+): VaccineWorkerRecord[] {
+  const out: VaccineWorkerRecord[] = [];
+  workers.forEach((w, idx) => {
+    const rec = buildVaccineWorkerRecordFromProfile(w, idx);
+    if (rec) out.push(rec);
+  });
+  out.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+  return out;
+}
+
+export function buildImmunizationSchemeMetaOps(
+  vaccineScheme: VaccineCatalogItem[],
+  legacyChunkIdsOrCount: string[] | number,
+  updatedBy: string
+): CloudBatchOp[] {
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const deleteIds = new Set<string>();
+  if (Array.isArray(legacyChunkIdsOrCount)) {
+    legacyChunkIdsOrCount.forEach((id) => {
+      if (id && id.startsWith('dm16_CHUNK_')) deleteIds.add(id);
+    });
+  } else {
+    for (let j = 0; j < legacyChunkIdsOrCount; j++) {
+      deleteIds.add(`dm16_CHUNK_${j}`);
+    }
+  }
+  deleteIds.forEach((docId) => {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId,
+    });
+  });
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: DM16_META_DOC_ID,
+    data: {
+      initialized: true,
+      storageMode: IMM_EMBEDDED_STORAGE_MODE,
+      chunkCount: 0,
+      total: 0,
+      ...(vaccineScheme && vaccineScheme.length > 0 ? { vaccineScheme } : {}),
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return ops;
+}
+
 export function parseImmunizationsFromCloudDocs(
   docs: MorbidityCloudDoc[]
 ): {
@@ -451,10 +608,12 @@ export function parseImmunizationsFromCloudDocs(
   workers: VaccineWorkerRecord[];
   vaccineScheme?: VaccineCatalogItem[];
   chunkCount: number;
+  storageMode?: string;
+  legacyChunkIds: string[];
 } {
   const dm16Docs = docs.filter((d) => d.id.startsWith('dm16_'));
   if (dm16Docs.length === 0) {
-    return { initialized: false, workers: [], chunkCount: 0 };
+    return { initialized: false, workers: [], chunkCount: 0, legacyChunkIds: [] };
   }
 
   const metaDoc = dm16Docs.find((d) => d.id === DM16_META_DOC_ID);
@@ -487,6 +646,8 @@ export function parseImmunizationsFromCloudDocs(
       ? normalizeVaccineScheme(metaDoc.vaccineScheme)
       : undefined,
     chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+    storageMode: metaDoc?.storageMode,
+    legacyChunkIds: chunkDocs.map((cd) => cd.id),
   };
 }
 

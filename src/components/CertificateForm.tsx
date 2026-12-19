@@ -28,8 +28,10 @@ import {
   BASE_PROTOCOLS,
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
+  isValidCedula10,
   MONTHS,
   normalizeCedulaInput,
+  sanitizeCedulaDigits,
   type AptitudeStatus,
   type CertificateRecord,
   type ProtocolTemplates,
@@ -1107,6 +1109,15 @@ export function CertificateForm({
       return;
     }
 
+    if (!isValidCedula10(workerId)) {
+      setOpenSections((prev) => ({ ...prev, trabajador: true }));
+      onNotify(
+        'La cédula debe tener exactamente 10 dígitos numéricos sin guiones (-).',
+        'error'
+      );
+      return;
+    }
+
     const nextActiveItems: ProtocolTemplates = { ...activeProtocolItems };
     const nextTemplates: ProtocolTemplates = { ...protocolTemplates };
     let templatesChanged = false;
@@ -1454,9 +1465,13 @@ export function CertificateForm({
             </label>
             <input
               type="text"
+              inputMode="numeric"
+              maxLength={10}
+              pattern="\d{10}"
               value={workerId}
-              onChange={(e) => setWorkerId(e.target.value)}
-              placeholder="Ej. 2200145896"
+              onChange={(e) => setWorkerId(sanitizeCedulaDigits(e.target.value))}
+              placeholder="Ej. 2200145896 (10 dígitos)"
+              title="10 dígitos numéricos sin guiones (-)"
               className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-mono tabular-nums"
             />
           </div>

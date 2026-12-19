@@ -7,12 +7,14 @@ import {
   type FormEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
-import { X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, CircleDashed, X } from 'lucide-react';
 import { EditableText } from './EditableText';
 import {
   getWorkAreaLabel,
   MONTHS,
+  isValidCedula10,
   normalizeCedulaInput,
+  sanitizeCedulaDigits,
   type OpenWorkerTarget,
   type VaccineCatalogItem,
   type VaccineDoseConfig,
@@ -1594,7 +1596,7 @@ export function ImmunizationsView({
         persistWorkers(imported);
         if (onBatchSyncWorkers) {
           const sharedPayload: WorkerProfile[] = imported
-            .filter((w) => w.cedula && w.nombre)
+            .filter((w) => isValidCedula10(w.cedula) && w.nombre)
             .map((w) => ({
               workerId: normalizeCedulaInput(w.cedula),
               workerName: w.nombre,
@@ -1619,8 +1621,11 @@ export function ImmunizationsView({
         } else {
           persistTemplate(null, detectedMeta);
         }
+        const invalidCedulaCount = imported.filter((w) => !isValidCedula10(w.cedula)).length;
         onNotify(
-          `Matriz cargada exitosamente: ${imported.length} trabajadores importados y sincronizados.`,
+          invalidCedulaCount > 0
+            ? `Matriz cargada: ${imported.length} trabajadores (${invalidCedulaCount} sin cédula válida de 10 dígitos no se agregaron al Directorio). Los demás se sincronizaron sin duplicados.`
+            : `Matriz cargada exitosamente: ${imported.length} trabajadores importados y sincronizados con el Directorio sin duplicados.`,
           'success'
         );
       } else {
@@ -1659,19 +1664,43 @@ export function ImmunizationsView({
     reader.onload = (evt) => {
       try {
         const parsed = JSON.parse(String(evt.target?.result || ''));
+        const syncListToDirectory = (list: VaccineWorkerRecord[]) => {
+          if (!onBatchSyncWorkers) return;
+          const sharedPayload: WorkerProfile[] = list
+            .filter((w) => isValidCedula10(w.cedula) && w.nombre)
+            .map((w) => ({
+              workerId: normalizeCedulaInput(w.cedula),
+              workerName: w.nombre,
+              company:
+                w.activo && w.empresa !== 'RETIRADOS'
+                  ? normalizeCompanyName(w.empresa)
+                  : normalizeCompanyName(w.empresaOrigen) || undefined,
+              workerAge: '',
+              workerRole: w.cargo,
+              workArea: w.area,
+              estado: w.activo ? 'Activo' : 'Retirado',
+              fechaRetiro: w.fechaRetiro || '',
+              updatedAt: new Date().toISOString(),
+            }));
+          if (sharedPayload.length > 0) {
+            void onBatchSyncWorkers(sharedPayload);
+          }
+        };
         if (Array.isArray(parsed)) {
           const list = parsed.map((item, i) => normalizeVaccineWorker(item, i));
           persistWorkers(list);
-          onNotify(`Respaldo JSON restaurado (${list.length} trabajadores).`, 'success');
+          syncListToDirectory(list);
+          onNotify(`Respaldo JSON restaurado (${list.length} trabajadores) y sincronizado con el Directorio.`, 'success');
         } else if (parsed && Array.isArray(parsed.workers)) {
           const list = parsed.workers.map((item: unknown, i: number) =>
             normalizeVaccineWorker(item, i)
           );
           persistWorkers(list);
+          syncListToDirectory(list);
           if (parsed.templateWorkbookBase64) {
             persistTemplate(parsed.templateWorkbookBase64, parsed.templateSheetMeta || {});
           }
-          onNotify(`Respaldo JSON restaurado (${list.length} trabajadores).`, 'success');
+          onNotify(`Respaldo JSON restaurado (${list.length} trabajadores) y sincronizado con el Directorio.`, 'success');
         } else {
           onNotify('Formato JSON no reconocido.', 'error');
         }
@@ -1893,26 +1922,57 @@ export function ImmunizationsView({
 
   const handleSaveWorkerForm = (e: FormEvent) => {
     e.preventDefault();
+    const normMatch = (val: string | undefined | null) =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
+
     const cleanName = formState.nombre.trim().toUpperCase();
-    const cleanCed = formState.cedula.trim();
+    const normName = normMatch(cleanName);
+    const cleanCed = normalizeCedulaInput(formState.cedula);
     if (!cleanName) {
       onNotify('Debe ingresar apellidos y nombres.', 'error');
       return;
     }
 
-    if (!formState.id) {
-      const existsInDir = sharedWorkers.some(
-        (sw) =>
-          (cleanCed && (sw.workerId || '').trim() === cleanCed) ||
-          (sw.workerName || '').trim().toUpperCase() === cleanName
+    const dupInImm = workers.find(
+      (w) =>
+        w.id !== formState.id &&
+        ((cleanCed && normalizeCedulaInput(w.cedula) === cleanCed) ||
+          normMatch(w.nombre) === normName)
+    );
+    if (dupInImm) {
+      onNotify(
+        `Ya existe un registro en Inmunizaciones para "${dupInImm.nombre}"${dupInImm.cedula ? ` (C.I. ${dupInImm.cedula})` : ''}. Edita esa ficha para evitar duplicados.`,
+        'error'
       );
-      if (!existsInDir) {
-        onNotify(
-          'Solo se pueden agregar trabajadores registrados en el Directorio de Trabajadores.',
-          'error'
-        );
-        return;
-      }
+      return;
+    }
+
+    const existingInDir = sharedWorkers.find(
+      (sw) =>
+        (cleanCed && normalizeCedulaInput(sw.workerId) === cleanCed) ||
+        normMatch(sw.workerName) === normName
+    );
+    const resolvedCedula =
+      cleanCed || (existingInDir ? normalizeCedulaInput(existingInDir.workerId) : '');
+
+    if (!formState.id && !existingInDir && !resolvedCedula) {
+      onNotify(
+        'Ingresa el número de cédula (10 dígitos sin guiones) para crear automáticamente al nuevo trabajador en el Directorio.',
+        'error'
+      );
+      return;
+    }
+    if (resolvedCedula && !isValidCedula10(resolvedCedula)) {
+      onNotify(
+        'La cédula debe tener exactamente 10 dígitos numéricos sin guiones (-).',
+        'error'
+      );
+      return;
     }
 
     const emp = formState.empresa;
@@ -1934,7 +1994,7 @@ export function ImmunizationsView({
       activo: !isRetired,
       fechaRetiro: fRet,
       nombre: cleanName,
-      cedula: cleanCed,
+      cedula: resolvedCedula,
       cargo: cleanCargo,
       area: cleanArea,
       estadoDoc: isRetired ? `RETIRADO (${fRet})` : 'EN ESQUEMA',
@@ -1971,9 +2031,9 @@ export function ImmunizationsView({
       : [payload, ...workers];
 
     persistWorkers(next);
-    if (onSyncWorkerProfile && (payload.cedula || cleanName)) {
+    if (onSyncWorkerProfile && resolvedCedula) {
       void onSyncWorkerProfile({
-        workerId: payload.cedula,
+        workerId: resolvedCedula,
         workerName: cleanName,
         workerAge: '',
         workerRole: cleanCargo,
@@ -1988,8 +2048,10 @@ export function ImmunizationsView({
     setModalOpen(false);
     onNotify(
       formState.id
-        ? `Ficha de vacunación de ${cleanName} actualizada.`
-        : `Trabajador ${cleanName} agregado a la matriz.`,
+        ? `Ficha de vacunación de ${cleanName} actualizada y sincronizada.`
+        : existingInDir
+          ? `Trabajador ${cleanName} agregado y vinculado a su ficha existente en el Directorio.`
+          : `Trabajador ${cleanName} agregado en Inmunizaciones y creado en el Directorio.`,
       'success'
     );
   };
@@ -3459,15 +3521,20 @@ export function ImmunizationsView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">N° Cédula</label>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    N° Cédula <span className="text-[10px] font-normal text-slate-500">(10 dígitos sin -)</span>
+                  </label>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    pattern="\d{10}"
                     value={formState.cedula}
                     onChange={(e) => {
-                      const val = e.target.value;
+                      const val = sanitizeCedulaDigits(e.target.value);
                       const matched = !formState.id
                         ? sharedWorkers.find(
-                            (sw) => (sw.workerId || '').trim() === val.trim()
+                            (sw) => normalizeCedulaInput(sw.workerId) === val && val.length === 10
                           )
                         : undefined;
                       if (matched) {
@@ -3482,7 +3549,9 @@ export function ImmunizationsView({
                         setFormState((p) => ({ ...p, cedula: val }));
                       }
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                    placeholder="Ej. 1723456789"
+                    title="10 dígitos numéricos sin guiones (-)"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono tabular-nums"
                   />
                 </div>
 
@@ -3589,192 +3658,322 @@ export function ImmunizationsView({
                 )}
               </div>
 
-              {/* PESTAÑA A: BLOQUES DINÁMICOS DE VACUNAS CON PESTAÑA DEBAJO DE CADA DOSIS */}
-              {modalSubTab === 'dosis' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {activeScheme.map((vac, vIdx) => {
-                    const arr = formState.dosesByVac[vac.key] || vac.doses.map(() => '');
-                    const detArr = formState.doseDetailsByVac[vac.key] || [];
-                    const gridColsClass =
-                      vac.doses.length <= 2
-                        ? 'grid-cols-1 sm:grid-cols-2'
-                        : 'grid-cols-1 sm:grid-cols-2';
-                    return (
-                      <div
-                        key={vac.key}
-                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                            {vIdx + 1}. {vac.name}
-                          </span>
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {vac.includeInAlerts ? 'Con alertas' : 'Registro'}
-                          </span>
-                        </div>
-                        <div className={`grid ${gridColsClass} gap-2.5`}>
-                          {vac.doses.map((doseCfg, dIdx) => {
-                            const doseKey = `${vac.key}__${dIdx}`;
-                            const det = detArr[dIdx] || {};
-                            const hasDet = Boolean(
-                              det.lote || det.aplicadoPor || det.institucion
-                            );
-                            const isOpen = Boolean(expandedDoseKeys[doseKey]);
-                            const updateDetail = (
-                              field: keyof VaccineDoseDetail,
-                              value: string
-                            ) => {
-                              setFormState((p) => {
-                                const currDets = [
-                                  ...(p.doseDetailsByVac[vac.key] || []),
-                                ];
-                                while (currDets.length <= dIdx) {
-                                  currDets.push({
-                                    lote: '',
-                                    aplicadoPor: '',
-                                    institucion: '',
+              {/* PESTAÑA A: BLOQUES DINÁMICOS DE VACUNAS CON FORMATO DE COLORES POR ESTADO */}
+              {modalSubTab === 'dosis' && (() => {
+                const todayLocal = getTodayLocal();
+                const getDoseStatus = (raw?: string): 'applied' | 'scheduled' | 'missing' => {
+                  const d = parseSmartDate(raw);
+                  if (!d) return 'missing';
+                  return d > todayLocal ? 'scheduled' : 'applied';
+                };
+
+                const schemeBreakdowns = activeScheme.map((vac) => {
+                  const arr = formState.dosesByVac[vac.key] || vac.doses.map(() => '');
+                  let appliedCount = 0;
+                  let scheduledCount = 0;
+                  let missingCount = 0;
+                  const statuses = vac.doses.map((_, dIdx) => {
+                    const st = getDoseStatus(arr[dIdx]);
+                    if (st === 'applied') appliedCount += 1;
+                    else if (st === 'scheduled') scheduledCount += 1;
+                    else missingCount += 1;
+                    return st;
+                  });
+                  return { vac, arr, statuses, appliedCount, scheduledCount, missingCount };
+                });
+
+                const totals = schemeBreakdowns.reduce(
+                  (acc, item) => ({
+                    applied: acc.applied + item.appliedCount,
+                    scheduled: acc.scheduled + item.scheduledCount,
+                    missing: acc.missing + item.missingCount,
+                  }),
+                  { applied: 0, scheduled: 0, missing: 0 }
+                );
+
+                const modalEstadoLabel =
+                  formState.empresa === 'RETIRADOS' ? 'RETIRADO' : 'EN ESQUEMA';
+
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-3 font-semibold">
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Aplicada ({totals.applied})
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                          <CalendarClock className="w-3.5 h-3.5" />
+                          Programada ({totals.scheduled})
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
+                          <CircleDashed className="w-3.5 h-3.5" />
+                          Faltante ({totals.missing})
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200">
+                        Estado: {modalEstadoLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      {schemeBreakdowns.map(({ vac, arr, statuses, appliedCount, scheduledCount, missingCount }) => {
+                        const detArr = formState.doseDetailsByVac[vac.key] || [];
+                        const isComplete = missingCount === 0 && appliedCount > 0;
+                        const noneStarted = appliedCount === 0 && scheduledCount === 0;
+                        return (
+                          <div
+                            key={vac.key}
+                            className={`p-3 rounded-xl border space-y-2 ${
+                              isComplete
+                                ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                                : noneStarted
+                                  ? 'bg-rose-50/35 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
+                                  : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/70">
+                              <span className="font-extrabold text-slate-900 dark:text-white">
+                                {vac.name}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold tabular-nums">
+                                {appliedCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                                    {appliedCount} aplicada{appliedCount !== 1 ? 's' : ''}
+                                  </span>
+                                )}
+                                {scheduledCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
+                                    {scheduledCount} próx.
+                                  </span>
+                                )}
+                                {missingCount > 0 ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300">
+                                    {missingCount} falta{missingCount !== 1 ? 'n' : ''}
+                                  </span>
+                                ) : isComplete ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                                    Esquema completo
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              {vac.doses.map((doseCfg, dIdx) => {
+                                const doseKey = `${vac.key}__${dIdx}`;
+                                const status = statuses[dIdx];
+                                const det = detArr[dIdx] || {};
+                                const hasDet = Boolean(
+                                  det.lote || det.aplicadoPor || det.institucion
+                                );
+                                const isOpen = Boolean(expandedDoseKeys[doseKey]);
+                                const updateDetail = (
+                                  field: keyof VaccineDoseDetail,
+                                  value: string
+                                ) => {
+                                  setFormState((p) => {
+                                    const currDets = [
+                                      ...(p.doseDetailsByVac[vac.key] || []),
+                                    ];
+                                    while (currDets.length <= dIdx) {
+                                      currDets.push({
+                                        lote: '',
+                                        aplicadoPor: '',
+                                        institucion: '',
+                                      });
+                                    }
+                                    currDets[dIdx] = {
+                                      ...currDets[dIdx],
+                                      [field]: value,
+                                    };
+                                    return {
+                                      ...p,
+                                      doseDetailsByVac: {
+                                        ...p.doseDetailsByVac,
+                                        [vac.key]: currDets,
+                                      },
+                                    };
                                   });
-                                }
-                                currDets[dIdx] = {
-                                  ...currDets[dIdx],
-                                  [field]: value,
                                 };
-                                return {
-                                  ...p,
-                                  doseDetailsByVac: {
-                                    ...p.doseDetailsByVac,
-                                    [vac.key]: currDets,
-                                  },
-                                };
-                              });
-                            };
 
-                            return (
-                              <div
-                                key={`${vac.key}-${dIdx}`}
-                                className="rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 p-2 space-y-1.5"
-                              >
-                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block truncate">
-                                  {doseCfg.label}
-                                  {doseCfg.fixedDate ? ` · Esq: ${doseCfg.fixedDate}` : ''}
-                                </label>
-                                <input
-                                  type="text"
-                                  value={arr[dIdx] || ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setFormState((p) => {
-                                      const curr = [
-                                        ...(p.dosesByVac[vac.key] || vac.doses.map(() => '')),
-                                      ];
-                                      while (curr.length <= dIdx) curr.push('');
-                                      curr[dIdx] = val;
-                                      return {
-                                        ...p,
-                                        dosesByVac: { ...p.dosesByVac, [vac.key]: curr },
-                                      };
-                                    });
-                                  }}
-                                  placeholder={doseCfg.fixedDate || 'YYYY-MM-DD'}
-                                  className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono tabular-nums text-xs"
-                                />
+                                const rowClasses =
+                                  status === 'applied'
+                                    ? 'bg-emerald-100/70 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60'
+                                    : status === 'scheduled'
+                                      ? 'bg-amber-100/75 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60'
+                                      : 'bg-white/75 dark:bg-slate-900/60 text-rose-700 dark:text-rose-300 border border-dashed border-rose-300/80 dark:border-rose-800/70';
 
-                                {/* Pestaña desplegable debajo de la fecha de la dosis */}
-                                <button
-                                  type="button"
-                                  data-collapsible-tab="true"
-                                  onClick={() =>
-                                    setExpandedDoseKeys((prev) => ({
-                                      ...prev,
-                                      [doseKey]: !prev[doseKey],
-                                    }))
-                                  }
-                                  className={`collapsible-tab-trigger cursor-pointer w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-[11px] font-semibold border transition ${
-                                    isOpen
-                                      ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-400 text-sky-700 dark:text-sky-300'
-                                      : hasDet
-                                        ? 'collapsible-tab-collapsed bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
-                                        : 'collapsible-tab-collapsed bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
-                                  }`}
-                                >
-                                  <span className="truncate">
-                                    {hasDet
-                                      ? `Lote: ${det.lote || 'S/N'}${det.institucion ? ` · ${det.institucion}` : ''}`
-                                      : 'Lote · Aplicador · Institución'}
-                                  </span>
-                                  <span className="shrink-0 text-[10px]">
-                                    {isOpen ? '▲ Ocultar' : '▼ Abrir'}
-                                  </span>
-                                </button>
+                                const inputClasses =
+                                  status === 'applied'
+                                    ? 'bg-white/85 dark:bg-slate-900/70 border-emerald-300/80 dark:border-emerald-700/70 text-emerald-900 dark:text-emerald-100 placeholder:text-emerald-500/70'
+                                    : status === 'scheduled'
+                                      ? 'bg-white/85 dark:bg-slate-900/70 border-amber-300/80 dark:border-amber-700/70 text-amber-900 dark:text-amber-100 placeholder:text-amber-500/70'
+                                      : 'bg-rose-50/40 dark:bg-slate-900/80 border-rose-300/70 dark:border-rose-800/60 text-rose-800 dark:text-rose-200 placeholder:text-rose-400/90';
 
-                                <div
-                                  className="collapsible-panel-shell"
-                                  data-open={isOpen}
-                                  aria-hidden={!isOpen}
-                                >
-                                  <div className="collapsible-panel-inner">
-                                    <div className="pt-1.5 space-y-1.5 border-t border-slate-200 dark:border-slate-700/80">
-                                      <div>
-                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                          N° de Lote colocado
-                                        </label>
-                                        <AutocompleteInput
-                                          value={det.lote || ''}
-                                          onValueChange={(v) => updateDetail('lote', v)}
-                                          suggestions={loteSuggestions}
-                                          onRemoveSuggestion={(phrase) =>
-                                            setFieldHistory(removeFieldPhrase('imm.lote', phrase))
+                                return (
+                                  <div
+                                    key={`${vac.key}-${dIdx}`}
+                                    className={`rounded-lg p-2 space-y-1.5 transition-colors ${rowClasses}`}
+                                  >
+                                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold min-w-0 truncate">
+                                        {status === 'applied' ? (
+                                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        ) : status === 'scheduled' ? (
+                                          <CalendarClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                        ) : (
+                                          <CircleDashed className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+                                        )}
+                                        <span className="truncate">
+                                          {doseCfg.label}
+                                          {doseCfg.fixedDate ? ` · Esq: ${doseCfg.fixedDate}` : ''}
+                                        </span>
+                                      </label>
+
+                                      <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
+                                        {status === 'scheduled' && (
+                                          <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                                            Próx:
+                                          </span>
+                                        )}
+                                        <input
+                                          type="text"
+                                          value={arr[dIdx] || ''}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setFormState((p) => {
+                                              const curr = [
+                                                ...(p.dosesByVac[vac.key] || vac.doses.map(() => '')),
+                                              ];
+                                              while (curr.length <= dIdx) curr.push('');
+                                              curr[dIdx] = val;
+                                              return {
+                                                ...p,
+                                                dosesByVac: { ...p.dosesByVac, [vac.key]: curr },
+                                              };
+                                            });
+                                          }}
+                                          placeholder={
+                                            status === 'missing'
+                                              ? doseCfg.fixedDate || 'Falta (YYYY-MM-DD)'
+                                              : doseCfg.fixedDate || 'YYYY-MM-DD'
                                           }
-                                          placeholder="Ej. LOT-2026-A1"
-                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-mono uppercase"
-                                        />
-                                      </div>
-                                      <div>
-                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                          Persona que lo colocó
-                                        </label>
-                                        <AutocompleteInput
-                                          value={det.aplicadoPor || ''}
-                                          onValueChange={(v) => updateDetail('aplicadoPor', v)}
-                                          suggestions={aplicadorSuggestions}
-                                          onRemoveSuggestion={(phrase) =>
-                                            setFieldHistory(
-                                              removeFieldPhrase('imm.aplicadoPor', phrase)
-                                            )
-                                          }
-                                          placeholder="Nombre del vacunador / médico"
-                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
-                                        />
-                                      </div>
-                                      <div>
-                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
-                                          Institución encargada
-                                        </label>
-                                        <AutocompleteInput
-                                          value={det.institucion || ''}
-                                          onValueChange={(v) => updateDetail('institucion', v)}
-                                          suggestions={institucionSuggestions}
-                                          onRemoveSuggestion={(phrase) =>
-                                            setFieldHistory(
-                                              removeFieldPhrase('imm.institucion', phrase)
-                                            )
-                                          }
-                                          placeholder="Ej. MSP / IESS / Dispensario"
-                                          className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px]"
+                                          className={`w-full sm:w-36 px-2 py-1 rounded border font-mono font-bold tabular-nums text-[11px] sm:text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${inputClasses}`}
                                         />
                                       </div>
                                     </div>
+
+                                    {/* Pestaña desplegable debajo de la fecha de la dosis */}
+                                    <button
+                                      type="button"
+                                      data-collapsible-tab="true"
+                                      onClick={() =>
+                                        setExpandedDoseKeys((prev) => ({
+                                          ...prev,
+                                          [doseKey]: !prev[doseKey],
+                                        }))
+                                      }
+                                      className={`collapsible-tab-trigger cursor-pointer w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-[10px] font-semibold border transition ${
+                                        isOpen
+                                          ? 'bg-white/90 dark:bg-slate-900 border-sky-400 text-sky-700 dark:text-sky-300'
+                                          : hasDet
+                                            ? 'collapsible-tab-collapsed bg-white/80 dark:bg-slate-900/70 border-emerald-300/90 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                                            : status === 'missing'
+                                              ? 'collapsible-tab-collapsed bg-white/70 dark:bg-slate-900/60 border-rose-200/80 dark:border-rose-900/60 text-rose-600 dark:text-rose-300 hover:border-rose-400'
+                                              : status === 'scheduled'
+                                                ? 'collapsible-tab-collapsed bg-white/70 dark:bg-slate-900/60 border-amber-200/90 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 hover:border-amber-400'
+                                                : 'collapsible-tab-collapsed bg-white/70 dark:bg-slate-900/60 border-emerald-200/90 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 hover:border-emerald-400'
+                                      }`}
+                                    >
+                                      <span className="truncate">
+                                        {hasDet
+                                          ? `Lote: ${det.lote || 'S/N'}${det.institucion ? ` · ${det.institucion}` : ''}`
+                                          : 'Lote · Aplicador · Institución'}
+                                      </span>
+                                      <span className="shrink-0 text-[10px]">
+                                        {isOpen ? '▲ Ocultar' : '▼ Abrir'}
+                                      </span>
+                                    </button>
+
+                                    <div
+                                      className="collapsible-panel-shell"
+                                      data-open={isOpen}
+                                      aria-hidden={!isOpen}
+                                    >
+                                      <div className="collapsible-panel-inner">
+                                        <div
+                                          className={`pt-1.5 space-y-1.5 border-t ${
+                                            status === 'applied'
+                                              ? 'border-emerald-200/80 dark:border-emerald-800/60'
+                                              : status === 'scheduled'
+                                                ? 'border-amber-200/80 dark:border-amber-800/60'
+                                                : 'border-rose-200/70 dark:border-rose-900/60'
+                                          }`}
+                                        >
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                                              N° de Lote colocado
+                                            </label>
+                                            <AutocompleteInput
+                                              value={det.lote || ''}
+                                              onValueChange={(v) => updateDetail('lote', v)}
+                                              suggestions={loteSuggestions}
+                                              onRemoveSuggestion={(phrase) =>
+                                                setFieldHistory(removeFieldPhrase('imm.lote', phrase))
+                                              }
+                                              placeholder="Ej. LOT-2026-A1"
+                                              className="w-full px-2 py-1 rounded bg-white/90 dark:bg-slate-900/75 border border-slate-300/90 dark:border-slate-700 text-[11px] font-mono uppercase text-slate-900 dark:text-slate-100"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                                              Persona que lo colocó
+                                            </label>
+                                            <AutocompleteInput
+                                              value={det.aplicadoPor || ''}
+                                              onValueChange={(v) => updateDetail('aplicadoPor', v)}
+                                              suggestions={aplicadorSuggestions}
+                                              onRemoveSuggestion={(phrase) =>
+                                                setFieldHistory(
+                                                  removeFieldPhrase('imm.aplicadoPor', phrase)
+                                                )
+                                              }
+                                              placeholder="Nombre del vacunador / médico"
+                                              className="w-full px-2 py-1 rounded bg-white/90 dark:bg-slate-900/75 border border-slate-300/90 dark:border-slate-700 text-[11px] text-slate-900 dark:text-slate-100"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                                              Institución encargada
+                                            </label>
+                                            <AutocompleteInput
+                                              value={det.institucion || ''}
+                                              onValueChange={(v) => updateDetail('institucion', v)}
+                                              suggestions={institucionSuggestions}
+                                              onRemoveSuggestion={(phrase) =>
+                                                setFieldHistory(
+                                                  removeFieldPhrase('imm.institucion', phrase)
+                                                )
+                                              }
+                                              placeholder="Ej. MSP / IESS / Dispensario"
+                                              className="w-full px-2 py-1 rounded bg-white/90 dark:bg-slate-900/75 border border-slate-300/90 dark:border-slate-700 text-[11px] text-slate-900 dark:text-slate-100"
+                                            />
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
                                   </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* PESTAÑA B: TABLA CONSOLIDADA DE LOTES, RESPONSABLES E INSTITUCIONES DEL PACIENTE */}
               {modalSubTab === 'lotes' && (

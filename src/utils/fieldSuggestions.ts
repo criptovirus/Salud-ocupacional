@@ -29,12 +29,30 @@ export function loadFieldHistory(): Record<string, string[]> {
   }
 }
 
-function writeFieldHistory(history: Record<string, string[]>): void {
+export function saveFieldHistory(history: Record<string, string[]>): Record<string, string[]> {
+  const sanitized: Record<string, string[]> = {};
+  if (history && typeof history === 'object') {
+    Object.entries(history).forEach(([k, v]) => {
+      if (!k || !Array.isArray(v)) return;
+      const cleaned = v
+        .map((item) => String(item || '').trim())
+        .filter((item) => item.length >= 2)
+        .slice(0, MAX_PHRASES_PER_FIELD);
+      if (cleaned.length > 0) {
+        sanitized[k] = cleaned;
+      }
+    });
+  }
   try {
-    localStorage.setItem(FIELD_HISTORY_STORAGE_KEY, JSON.stringify(history));
+    localStorage.setItem(FIELD_HISTORY_STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // ignore quota errors
   }
+  return sanitized;
+}
+
+function writeFieldHistory(history: Record<string, string[]>): void {
+  saveFieldHistory(history);
 }
 
 export function recordFieldPhrases(

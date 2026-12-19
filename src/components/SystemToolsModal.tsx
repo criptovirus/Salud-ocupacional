@@ -1,17 +1,22 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   DatabaseBackup,
   Download,
   FileCheck2,
+  FileSpreadsheet,
   History,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { type AuditLogEntry } from '../types/sso';
+import { ROLE_LABELS, type AuditLogEntry } from '../types/sso';
 import {
+  BACKUP_SCHEMA_VERSION,
   buildFullBackupPayload,
+  downloadAuditLogCsv,
   downloadFullBackupJson,
   parseFullBackupJson,
   type FullSystemBackupPayload,
@@ -27,7 +32,8 @@ interface SystemToolsModalProps {
   currentUserLabel: string;
   onClearAuditLog: () => void;
   onRestoreBackup: (payload: FullSystemBackupPayload) => Promise<void> | void;
-  onLogBackupExport?: () => void;
+  onClearDirectoryAndImmunizations?: () => void;
+  onLogBackupExport?: (summaryDetail?: string) => void;
   onRequestConfirm: (
     title: string,
     message: string,
@@ -63,6 +69,7 @@ export function SystemToolsModal({
   currentUserLabel,
   onClearAuditLog,
   onRestoreBackup,
+  onClearDirectoryAndImmunizations,
   onLogBackupExport,
   onRequestConfirm,
   onNotify,
@@ -70,8 +77,57 @@ export function SystemToolsModal({
   const [activeTab, setActiveTab] = useState<'backup' | 'audit'>('backup');
   const [auditSearch, setAuditSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('all');
+  const [actionFilter, setActionFilter] = useState<'all' | AuditLogEntry['action']>('all');
   const [restoring, setRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const metrics = useMemo(() => {
+    const linkedEmoCount = (backupSource.workers || []).reduce(
+      (sum, w) => sum + (Array.isArray(w.emoRecords) ? w.emoRecords.length : 0),
+      0
+    );
+    const standaloneEmoCount =
+      (backupSource.dm18StandaloneRows?.activos?.length || 0) +
+      (backupSource.dm18StandaloneRows?.retirados?.length || 0);
+    const totalAreas = (backupSource.companyAreas || []).reduce(
+      (sum, c) => sum + (Array.isArray(c.areas) ? c.areas.length : 0),
+      0
+    );
+    const phraseCount = Object.values(backupSource.fieldPhraseHistory || {}).reduce(
+      (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+      0
+    );
+    const titlesCount = Object.keys(backupSource.projectTitles || {}).length;
+    const pendActivities = (backupSource.pendSections || []).reduce(
+      (sum, sec) =>
+        sum +
+        sec.subsections.reduce((s2, sub) => s2 + (sub.activities?.length || 0), 0),
+      0
+    );
+
+    return {
+      workers: backupSource.workers.length,
+      linkedEmoCount,
+      standaloneEmoCount,
+      totalEmo: linkedEmoCount + standaloneEmoCount,
+      records: backupSource.records.length,
+      morbidity: backupSource.morbidityRecords.length,
+      immunizations: backupSource.immunizationWorkers.length,
+      priority: backupSource.priorityWorkers.length,
+      botiquinInspections: backupSource.botiquinInspections.length,
+      botiquinCatalog: backupSource.botiquinCatalog.length,
+      inventoryItems: backupSource.inventoryItems.length,
+      inventoryMovements: backupSource.inventoryMovements.length,
+      companies: backupSource.companyAreas.length,
+      totalAreas,
+      pendActivities,
+      pendNotes: backupSource.pendQuickNotes.length,
+      teamUsers: backupSource.teamUsers?.length || 0,
+      titlesCount,
+      phraseCount,
+      auditCount: auditEntries.length,
+    };
+  }, [backupSource, auditEntries.length]);
 
   const modules = useMemo(() => {
     const set = new Set<string>();
@@ -85,22 +141,68 @@ export function SystemToolsModal({
     const q = auditSearch.trim().toLowerCase();
     return auditEntries.filter((entry) => {
       if (moduleFilter !== 'all' && entry.module !== moduleFilter) return false;
+      if (actionFilter !== 'all' && entry.action !== actionFilter) return false;
       if (q) {
-        const hay = `${entry.module} ${entry.detail} ${entry.userName} ${entry.userEmail} ${entry.action}`.toLowerCase();
+        const roleLabel = ROLE_LABELS[entry.userRole] || entry.userRole || '';
+        const actionLabel = ACTION_LABELS[entry.action] || entry.action;
+        const hay = `${entry.module} ${entry.detail} ${entry.userName} ${entry.userEmail} ${roleLabel} ${actionLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [auditEntries, auditSearch, moduleFilter]);
+  }, [auditEntries, auditSearch, moduleFilter, actionFilter]);
 
   if (!open) return null;
+
+  const includedModules = [
+    { label: 'Directorio e Historias Clínicas', detail: `${metrics.workers} trab.` },
+    {
+      label: 'Exámenes Ocupacionales DM-18',
+      detail: `${metrics.totalEmo} EMO (${metrics.standaloneEmoCount} indep.)`,
+    },
+    { label: 'Certificados de Alto Riesgo', detail: `${metrics.records} reg.` },
+    { label: 'Morbilidad MD-19', detail: `${metrics.morbidity} atenc.` },
+    {
+      label: 'Inmunizaciones y Esquema',
+      detail: `${metrics.immunizations} trab. / ${backupSource.vaccineScheme.length} vac.`,
+    },
+    {
+      label: 'Grupos Prioritarios y Catálogos',
+      detail: `${metrics.priority} trab. / ${backupSource.diagnosisCatalog.length} diag.`,
+    },
+    {
+      label: 'Botiquines (Inspecciones y Catálogo)',
+      detail: `${metrics.botiquinInspections} insp. / ${metrics.botiquinCatalog} bot.`,
+    },
+    {
+      label: 'Inventario (Insumos y Movimientos)',
+      detail: `${metrics.inventoryItems} ins. / ${metrics.inventoryMovements} mov.`,
+    },
+    {
+      label: 'Empresas y Áreas Operativas',
+      detail: `${metrics.companies} emp. / ${metrics.totalAreas} áreas`,
+    },
+    {
+      label: 'Pendientes y Notas Rápidas',
+      detail: `${metrics.pendActivities} act. / ${metrics.pendNotes} notas`,
+    },
+    {
+      label: 'Títulos, Subtítulos y Menú',
+      detail: `${metrics.titlesCount} títulos`,
+    },
+    {
+      label: 'Equipo, Frases Autocompletado y Bitácora',
+      detail: `${metrics.teamUsers} eq. / ${metrics.phraseCount} frases / ${metrics.auditCount} mov.`,
+    },
+  ];
 
   const handleDownloadFullBackup = () => {
     const payload = buildFullBackupPayload(currentUserLabel, backupSource);
     downloadFullBackupJson(payload);
-    onLogBackupExport?.();
+    const detail = `Respaldo v${BACKUP_SCHEMA_VERSION}: ${metrics.workers} trab., ${metrics.totalEmo} EMO DM-18 (${metrics.standaloneEmoCount} indep.), ${metrics.records} cert., ${metrics.morbidity} MD-19, ${metrics.botiquinInspections} insp. botiquines, ${metrics.botiquinCatalog} cat. botiquines, ${metrics.inventoryItems} insumos, ${metrics.companies} empresas/${metrics.totalAreas} áreas, ${metrics.titlesCount} títulos y ${metrics.phraseCount} frases.`;
+    onLogBackupExport?.(detail);
     onNotify(
-      'Respaldo integral JSON descargado (trabajadores, EMO, certificados, MD-19, vacunas, grupos prioritarios, botiquines, inventario, áreas y pendientes).',
+      `Respaldo integral JSON v${BACKUP_SCHEMA_VERSION} descargado con todos los módulos del sistema (incluyendo EMO DM-18, Empresas/Áreas, Botiquines, Inventario, Títulos y Bitácora).`,
       'success'
     );
   };
@@ -119,14 +221,32 @@ export function SystemToolsModal({
       }
 
       const d = parsed.payload.data;
-      const summary = `${(d.workers || []).length} trabajadores, ${(d.records || []).length} certificados, ${(d.morbidityRecords || []).length} atenciones MD-19, ${(d.inventoryItems || []).length} insumos`;
+      const dm18ExtraCount =
+        (d.dm18StandaloneRows?.activos?.length || 0) +
+        (d.dm18StandaloneRows?.retirados?.length || 0);
+      const summaryParts = [
+        `${(d.workers || []).length} trabajadores`,
+        dm18ExtraCount > 0 ? `${dm18ExtraCount} DM-18 indep.` : null,
+        `${(d.records || []).length} certificados`,
+        `${(d.morbidityRecords || []).length} MD-19`,
+        `${(d.botiquinInspections || []).length} botiquines`,
+        `${(d.inventoryItems || []).length} insumos`,
+        `${(d.companyAreas || []).length} empresas`,
+        d.projectTitles ? `${Object.keys(d.projectTitles).length} títulos` : null,
+        d.navLabels ? 'menú personalizado' : null,
+        d.fieldPhraseHistory ? 'frases de autocompletado' : null,
+        Array.isArray(d.auditLog) && d.auditLog.length > 0
+          ? `${d.auditLog.length} mov. bitácora`
+          : null,
+      ].filter(Boolean);
+
       onRequestConfirm(
-        'Restaurar Respaldo Integral',
+        `Restaurar Respaldo Integral (v${parsed.payload.schemaVersion})`,
         `Se restaurará la copia exportada el ${
           parsed.payload.exportedAt
             ? new Date(parsed.payload.exportedAt).toLocaleString('es-ES')
             : 'fecha desconocida'
-        } por ${parsed.payload.exportedBy || 'Usuario'} (${summary}). Esta acción sobrescribirá los registros locales y sincronizará con la nube.`,
+        } por ${parsed.payload.exportedBy || 'Usuario'} (${summaryParts.join(', ')}). Esta acción actualizará los registros locales y sincronizará con la nube.`,
         async () => {
           setRestoring(true);
           try {
@@ -142,13 +262,22 @@ export function SystemToolsModal({
     }
   };
 
+  const handleExportAuditCsv = () => {
+    if (filteredAudit.length === 0) {
+      onNotify('No hay registros en la bitácora para exportar.', 'info');
+      return;
+    }
+    downloadAuditLogCsv(filteredAudit);
+    onNotify(`Bitácora exportada (${filteredAudit.length} registros CSV).`, 'success');
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-5xl max-h-[90vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 dark:bg-slate-800/50">
@@ -161,7 +290,7 @@ export function SystemToolsModal({
                 Respaldo Integral y Bitácora de Auditoría
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Exportación / restauración completa JSON y trazabilidad de cambios (0 consumo Firebase)
+                Esquema completo v{BACKUP_SCHEMA_VERSION} · Incluye EMO DM-18, Empresas/Áreas, Botiquines, Inventario, Títulos y Menú
               </p>
             </div>
           </div>
@@ -209,35 +338,113 @@ export function SystemToolsModal({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                   <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Trabajadores / EMO
+                    Trabajadores / EMO DM-18
                   </span>
                   <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                    {backupSource.workers.length}
+                    {metrics.workers}{' '}
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                      / {metrics.totalEmo}
+                    </span>
                   </p>
                 </div>
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                   <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Certificados
+                    Certificados / MD-19
                   </span>
                   <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                    {backupSource.records.length}
+                    {metrics.records}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.morbidity}
+                    </span>
                   </p>
                 </div>
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                   <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Atenciones MD-19
+                    Botiquines (Insp. / Cat.)
                   </span>
                   <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                    {backupSource.morbidityRecords.length}
+                    {metrics.botiquinInspections}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.botiquinCatalog}
+                    </span>
                   </p>
                 </div>
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                   <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Botiquines / Insumos
+                    Inventario (Ins. / Mov.)
                   </span>
                   <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                    {backupSource.botiquinInspections.length} / {backupSource.inventoryItems.length}
+                    {metrics.inventoryItems}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.inventoryMovements}
+                    </span>
                   </p>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Empresas / Áreas
+                  </span>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {metrics.companies}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.totalAreas}
+                    </span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Vacunas / Prioritarios
+                  </span>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {metrics.immunizations}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.priority}
+                    </span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Pendientes / Notas
+                  </span>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {metrics.pendActivities}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.pendNotes}
+                    </span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Títulos / Frases Auto.
+                  </span>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {metrics.titlesCount}{' '}
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      / {metrics.phraseCount}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30">
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-2.5">
+                  Módulos y configuraciones incluidos en el respaldo JSON v{BACKUP_SCHEMA_VERSION}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
+                  {includedModules.map((mod) => (
+                    <div
+                      key={mod.label}
+                      className="flex items-center justify-between gap-2 py-0.5 text-slate-700 dark:text-slate-200"
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate font-medium">{mod.label}</span>
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                        {mod.detail}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -248,7 +455,7 @@ export function SystemToolsModal({
                     <span>Exportar Copia de Seguridad Completa</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Descarga un único archivo JSON con todos los módulos del sistema: Directorio e Historias Clínicas (incluidos EMO), Certificados, Matriz MD-19, Inmunizaciones, Grupos Prioritarios, Botiquines, Inventario, Áreas y Pendientes.
+                    Descarga un único archivo JSON v{BACKUP_SCHEMA_VERSION} con todos los datos clínicos, ocupacionales (PECS-SSA-DM-18), botiquines, inventario, empresas y áreas, títulos/subtítulos personalizados, menú lateral, frases de autocompletado y bitácora de auditoría.
                   </p>
                   <button
                     type="button"
@@ -266,7 +473,7 @@ export function SystemToolsModal({
                     <span>Restaurar Copia desde Archivo JSON</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Recupera todos los datos del sistema a partir de un archivo de respaldo previamente descargado. Requiere confirmación explícita antes de aplicar los cambios.
+                    Compatible con respaldos v1 y v{BACKUP_SCHEMA_VERSION}. Recupera todos los módulos, configuraciones de interfaz y fusiona el historial de auditoría sin duplicados. Requiere confirmación explícita antes de aplicar cambios.
                   </p>
                   <input
                     ref={fileInputRef}
@@ -294,10 +501,32 @@ export function SystemToolsModal({
                   )}
                 </div>
               </div>
+
+              {isAdmin && onClearDirectoryAndImmunizations && (
+                <div className="p-4 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/50 dark:bg-rose-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-extrabold text-sm">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>Vaciar Directorio de Trabajadores e Inmunizaciones</span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Elimina todos los registros de <strong>Directorio de Trabajadores</strong> ({metrics.workers} trab. y {metrics.linkedEmoCount} EMO DM-18 vinculados) e <strong>Inmunizaciones</strong> ({metrics.immunizations} trab.) tanto en este navegador como en Firebase. Mantiene intacto el catálogo de vacunas y los demás módulos. Recomendamos descargar primero el respaldo JSON.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClearDirectoryAndImmunizations}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Vaciar ambos módulos</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[200px]">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -305,7 +534,7 @@ export function SystemToolsModal({
                       type="text"
                       value={auditSearch}
                       onChange={(e) => setAuditSearch(e.target.value)}
-                      placeholder="Filtrar por usuario, acción o detalle..."
+                      placeholder="Filtrar por usuario, correo, rol, módulo o detalle..."
                       className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
@@ -321,25 +550,54 @@ export function SystemToolsModal({
                       </option>
                     ))}
                   </select>
+                  <select
+                    value={actionFilter}
+                    onChange={(e) =>
+                      setActionFilter(e.target.value as 'all' | AuditLogEntry['action'])
+                    }
+                    className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold"
+                  >
+                    <option value="all">Todas las acciones</option>
+                    <option value="create">Creación</option>
+                    <option value="update">Edición</option>
+                    <option value="delete">Eliminación</option>
+                    <option value="backup">Respaldo</option>
+                    <option value="restore">Restauración</option>
+                  </select>
                 </div>
 
-                {isAdmin && auditEntries.length > 0 && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
-                      onRequestConfirm(
-                        'Limpiar Bitácora Local',
-                        '¿Deseas vaciar el historial local de movimientos registrados en este navegador?',
-                        onClearAuditLog,
-                        'Sí, limpiar'
-                      )
-                    }
-                    className="px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={handleExportAuditCsv}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Limpiar bitácora</span>
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Exportar CSV</span>
                   </button>
-                )}
+
+                  {isAdmin && auditEntries.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRequestConfirm(
+                          'Limpiar Bitácora Local',
+                          '¿Deseas vaciar el historial local de movimientos registrados en este navegador?',
+                          onClearAuditLog,
+                          'Sí, limpiar'
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Limpiar bitácora</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Mostrando {filteredAudit.length} de {auditEntries.length} movimientos registrados (capacidad máxima: 500 eventos).
               </div>
 
               {filteredAudit.length === 0 ? (
@@ -352,7 +610,7 @@ export function SystemToolsModal({
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <th className="py-2 px-3 font-bold">Fecha / Hora</th>
-                        <th className="py-2 px-3 font-bold">Usuario</th>
+                        <th className="py-2 px-3 font-bold">Usuario / Rol</th>
                         <th className="py-2 px-3 font-bold">Módulo</th>
                         <th className="py-2 px-3 font-bold">Acción</th>
                         <th className="py-2 px-3 font-bold">Detalle</th>
@@ -370,10 +628,16 @@ export function SystemToolsModal({
                               minute: '2-digit',
                             })}
                           </td>
-                          <td className="py-2 px-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                            {entry.userName}
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">
+                              {entry.userName}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {ROLE_LABELS[entry.userRole] || entry.userRole}
+                              {entry.userEmail ? ` · ${entry.userEmail}` : ''}
+                            </div>
                           </td>
-                          <td className="py-2 px-3 font-bold whitespace-nowrap">
+                          <td className="py-2 px-3 font-bold whitespace-nowrap text-slate-700 dark:text-slate-200">
                             {entry.module}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">

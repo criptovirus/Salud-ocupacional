@@ -40,7 +40,9 @@ import {
 import {
   calculateAgeFromBirthDate,
   getWorkAreaLabel,
+  isValidCedula10,
   normalizeCedulaInput,
+  sanitizeCedulaDigits,
   type AnthropometrySource,
   type AuditLogEntry,
   type CompanyAreasItem,
@@ -832,6 +834,7 @@ export function Dm18CrudModal({
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestSource, setSuggestSource] = useState<'name' | 'cedula'>('name');
   const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [cedulaError, setCedulaError] = useState<string>('');
   const [modalOriginOffset, setModalOriginOffset] = useState<{ x: number; y: number }>({
     x: 0,
     y: 18,
@@ -1320,12 +1323,14 @@ export function Dm18CrudModal({
   };
 
   const handleCedulaChange = (val: string) => {
+    const clean = sanitizeCedulaDigits(val);
+    setCedulaError('');
     setDraft((prev) => ({
       ...prev,
-      _workerId: val,
+      _workerId: clean,
     }));
     setSuggestSource('cedula');
-    setSuggestOpen(val.trim().length > 0);
+    setSuggestOpen(clean.length > 0);
     setHighlightedIdx(0);
   };
 
@@ -1345,7 +1350,22 @@ export function Dm18CrudModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave(autoCalcDm18Record(draft));
+    const cleanedCed = normalizeCedulaInput(draft._workerId || '');
+    if (cleanedCed && !isValidCedula10(cleanedCed)) {
+      setActiveGroup('gen');
+      setCedulaError(
+        'La cédula debe tener exactamente 10 dígitos numéricos sin guiones (-).'
+      );
+      return;
+    }
+    setCedulaError('');
+    const nextDraft: Dm18Row = { ...draft };
+    if (cleanedCed) {
+      nextDraft._workerId = cleanedCed;
+    } else {
+      delete nextDraft._workerId;
+    }
+    await onSave(autoCalcDm18Record(nextDraft));
   };
 
   const inputClass =
@@ -1599,6 +1619,9 @@ export function Dm18CrudModal({
                       </label>
                       <input
                         type="text"
+                        inputMode="numeric"
+                        maxLength={10}
+                        pattern="\d{10}"
                         value={draft._workerId || ''}
                         onChange={(e) => handleCedulaChange(e.target.value)}
                         onFocus={() => {
@@ -1625,9 +1648,17 @@ export function Dm18CrudModal({
                             setSuggestOpen(false);
                           }
                         }}
-                        placeholder="Ej. 1723456789 (Cédula)"
-                        className={`${inputClass} font-mono font-bold`}
+                        placeholder="Ej. 1723456789 (10 dígitos sin -)"
+                        title="10 dígitos numéricos sin guiones (-)"
+                        className={`${inputClass} font-mono font-bold ${
+                          cedulaError ? 'border-rose-500 ring-1 ring-rose-500/30' : ''
+                        }`}
                       />
+                      {cedulaError && (
+                        <p className="mt-1 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                          {cedulaError}
+                        </p>
+                      )}
                       {suggestSource === 'cedula' && renderSuggestionsDropdown()}
                     </div>
 
@@ -2680,6 +2711,16 @@ export function Dm18OccupationalExamsPanel({
     []
   );
 
+  useEffect(() => {
+    const onRestored = () => {
+      setStandaloneRows(loadStandaloneDm18Rows());
+    };
+    window.addEventListener('pecs:dm18-standalone-restored', onRestored);
+    return () => {
+      window.removeEventListener('pecs:dm18-standalone-restored', onRestored);
+    };
+  }, []);
+
   // Render Chart.js visualizations when Statistics tab is visible
   useEffect(() => {
     if (subTab !== 'stats' || statsViewMode !== 'general') return;
@@ -3015,6 +3056,11 @@ export function Dm18OccupationalExamsPanel({
           nextStandalone.activos = [...nextStandalone.activos, cleanRow];
         }
         persistStandalone(nextStandalone.activos, nextStandalone.retirados);
+        onAuditLog?.(
+          'Historia Clínica (PECS-SSA-DM-18)',
+          crudEditingRowUid ? 'update' : 'create',
+          `${crudEditingRowUid ? 'Actualizó' : 'Registró'} examen DM-18 independiente de ${cleanRow['NOMBRES Y APELLIDOS'] || 'Paciente'}`
+        );
         onNotify?.('Registro guardado en la matriz PECS-SSA-DM-18.', 'success');
       }
       setCrudModalOpen(false);
@@ -3055,6 +3101,11 @@ export function Dm18OccupationalExamsPanel({
         standaloneRows.activos.filter((r) => r._rowUid !== retireRow._rowUid),
         [...standaloneRows.retirados, retiredCopy]
       );
+      onAuditLog?.(
+        'Historia Clínica (PECS-SSA-DM-18)',
+        'update',
+        `Movió a Retirados (${retiredCopy._fechaRetiro}) registro DM-18 de ${retireRow['NOMBRES Y APELLIDOS'] || 'Paciente'}`
+      );
     }
     setRetireRow(null);
     onNotify?.('Trabajador movido a Retirados.', 'info');
@@ -3081,6 +3132,11 @@ export function Dm18OccupationalExamsPanel({
       persistStandalone(
         [...standaloneRows.activos, cleanCopy],
         standaloneRows.retirados.filter((r) => r._rowUid !== row._rowUid)
+      );
+      onAuditLog?.(
+        'Historia Clínica (PECS-SSA-DM-18)',
+        'update',
+        `Reactivó registro DM-18 de ${row['NOMBRES Y APELLIDOS'] || 'Paciente'}`
       );
     }
     onNotify?.('Trabajador reactivado en nómina.', 'success');
@@ -3123,6 +3179,11 @@ export function Dm18OccupationalExamsPanel({
             standaloneRows.retirados
           );
         }
+        onAuditLog?.(
+          'Historia Clínica (PECS-SSA-DM-18)',
+          'delete',
+          `Eliminó registro DM-18 independiente de ${row['NOMBRES Y APELLIDOS'] || 'Paciente'}`
+        );
       }
       onNotify?.('Registro de examen eliminado.', 'info');
     };

@@ -29,6 +29,91 @@ export interface ClinicalReminderItem {
   title: string;
   subtitle: string;
   timeLabel: string;
+  vaccineName?: string;
+  vaccineDose?: string;
+  isYellowFeverBooster?: boolean;
+  dismissKey?: string;
+}
+
+export interface UnstartedVaccineItem {
+  id: string;
+  workerId: string;
+  workerName: string;
+  cedula: string;
+  cargo: string;
+  area: string;
+  vaccineKey: 'hep' | 'tet' | 'tif' | 'fa';
+  vaccineName: string;
+  doseLabel: string;
+}
+
+export const DISMISSED_REMINDERS_STORAGE_KEY =
+  'pecs_ssa_dismissed_clinical_reminders_v1';
+export const DISMISSED_REMINDERS_EVENT = 'pecs:dismissed-reminders-changed';
+
+export function getYellowFeverBoosterDismissKey(
+  cedula?: string,
+  workerId?: string,
+  workerName?: string
+): string {
+  const token = normalizeRetiredPersonKey(cedula || workerId || workerName);
+  return `fa-booster:${token || 'unknown'}`;
+}
+
+export function loadDismissedReminderKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_REMINDERS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((k): k is string => typeof k === 'string' && k.trim() !== '')
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedReminderKeys(keys: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      DISMISSED_REMINDERS_STORAGE_KEY,
+      JSON.stringify(Array.from(keys))
+    );
+    window.dispatchEvent(new CustomEvent(DISMISSED_REMINDERS_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function dismissReminderKey(key: string): void {
+  const clean = key.trim();
+  if (!clean) return;
+  const next = loadDismissedReminderKeys();
+  next.add(clean);
+  saveDismissedReminderKeys(next);
+}
+
+export function dismissReminderKeys(keys: string[]): void {
+  const cleaned = keys.map((k) => String(k || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return;
+  const next = loadDismissedReminderKeys();
+  cleaned.forEach((k) => next.add(k));
+  saveDismissedReminderKeys(next);
+}
+
+export function restoreReminderKey(key: string): void {
+  const clean = key.trim();
+  if (!clean) return;
+  const next = loadDismissedReminderKeys();
+  if (!next.delete(clean)) return;
+  saveDismissedReminderKeys(next);
+}
+
+export function restoreAllDismissedReminders(): void {
+  saveDismissedReminderKeys(new Set());
 }
 
 export function normalizeRetiredPersonKey(raw?: string): string {
@@ -55,6 +140,39 @@ export interface RetiredPersonnelLookup {
   isQuickNoteForRetiredPersonnel: (note: PendQuickNote) => boolean;
 }
 
+function normalizeCedulaMatch(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const digits = s.replace(/\D+/g, '');
+  return digits.length >= 6 ? digits : s.toLowerCase();
+}
+
+function hasRealRetirementDate(raw?: string): boolean {
+  if (!raw || !String(raw).trim()) return false;
+  return parseSmartDate(raw) !== null;
+}
+
+function isWorkerProfileRetired(w: WorkerProfile | null | undefined): boolean {
+  if (!w) return true;
+  if (String(w.estado || '').trim().toUpperCase() === 'RETIRADO') return true;
+  if (hasRealRetirementDate(w.fechaRetiro)) return true;
+  return false;
+}
+
+function isPriorityWorkerRetired(w: PriorityWorkerRecord | null | undefined): boolean {
+  if (!w) return true;
+  return String(w.estado || '').trim().toUpperCase() === 'RETIRADO';
+}
+
+function isImmunizationWorkerRetired(w: VaccineWorkerRecord | null | undefined): boolean {
+  if (!w) return true;
+  if (w.activo === false) return true;
+  if (String(w.empresa || '').trim().toUpperCase() === 'RETIRADOS') return true;
+  if (String(w.estadoDoc || '').trim().toUpperCase().includes('RETIRAD')) return true;
+  if (hasRealRetirementDate(w.fechaRetiro)) return true;
+  return false;
+}
+
 export function buildRetiredPersonnelLookup(
   sharedWorkers: WorkerProfile[] = [],
   priorityWorkers: PriorityWorkerRecord[] = [],
@@ -64,26 +182,26 @@ export function buildRetiredPersonnelLookup(
   const retiredNames = new Set<string>();
 
   const registerRetired = (name?: string, cedula?: string) => {
-    const cleanCed = String(cedula || '').trim().toLowerCase();
+    const cleanCed = normalizeCedulaMatch(cedula);
     if (cleanCed) retiredCedulas.add(cleanCed);
     const normName = normalizeRetiredPersonKey(name);
     if (normName) retiredNames.add(normName);
   };
 
   sharedWorkers.forEach((w) => {
-    if (w && w.estado === 'Retirado') {
+    if (w && isWorkerProfileRetired(w)) {
       registerRetired(w.workerName, w.workerId);
     }
   });
 
   priorityWorkers.forEach((w) => {
-    if (w && w.estado === 'Retirado') {
+    if (w && isPriorityWorkerRetired(w)) {
       registerRetired(w.nombre, w.cedula);
     }
   });
 
   immunizationWorkers.forEach((w) => {
-    if (w && (w.activo === false || w.empresa === 'RETIRADOS')) {
+    if (w && isImmunizationWorkerRetired(w)) {
       registerRetired(w.nombre, w.cedula);
     }
   });
@@ -104,7 +222,7 @@ export function buildRetiredPersonnelLookup(
   });
 
   const isPersonRetired = (name?: string, cedula?: string): boolean => {
-    const cleanCed = String(cedula || '').trim().toLowerCase();
+    const cleanCed = normalizeCedulaMatch(cedula);
     if (cleanCed && retiredCedulas.has(cleanCed)) return true;
     const normName = normalizeRetiredPersonKey(name);
     if (normName && retiredNames.has(normName)) return true;
@@ -235,8 +353,12 @@ export function buildClinicalReminders(
   botiquinesCount: number;
   inventoryCount: number;
   unstartedVaccinesCount: number;
+  unstartedVaccines: UnstartedVaccineItem[];
+  dismissedReminders: ClinicalReminderItem[];
+  dismissedCount: number;
 } {
   const today = getTodayLocal();
+  const dismissedKeys = loadDismissedReminderKeys();
   const todayIso = formatDateISO(today);
   const vacWindowEnd = new Date(
     today.getFullYear(),
@@ -255,7 +377,7 @@ export function buildClinicalReminders(
 
   // 1. Próximas citas médicas desde Grupos Prioritarios (solo personal activo)
   priorityWorkers.forEach((w) => {
-    if (!w || w.estado === 'Retirado') return;
+    if (!w || isPriorityWorkerRetired(w)) return;
     if (retiredLookup.isPersonRetired(w.nombre, w.cedula)) return;
 
     let appointmentDateStr = (w.proximaCita || '').trim();
@@ -315,6 +437,8 @@ export function buildClinicalReminders(
 
   // 2. Próximas vacunas y dosis vencidas desde Inmunizaciones (solo personal activo)
   let unstartedVaccinesCount = 0;
+  const unstartedVaccines: UnstartedVaccineItem[] = [];
+  const seenUnstartedKeys = new Set<string>();
   const vacTypes: Array<{
     key: 'hep' | 'tet' | 'tif' | 'fa';
     name: string;
@@ -326,14 +450,32 @@ export function buildClinicalReminders(
     { key: 'fa', name: 'Fiebre Amarilla', labels: LABELS.fa },
   ];
 
+  const seenVacAlertKeys = new Set<string>();
+
   immunizationWorkers.forEach((w) => {
-    if (!w || w.activo === false || w.empresa === 'RETIRADOS') return;
+    if (!w || isImmunizationWorkerRetired(w)) return;
     if (retiredLookup.isPersonRetired(w.nombre, w.cedula)) return;
+    const workerToken = normalizeRetiredPersonKey(w.cedula || w.id || w.nombre) || 'unknown';
     vacTypes.forEach((vt) => {
       const arr = w[vt.key] || [];
       const hasAnyEntry = arr.some((v) => v && String(v).trim() !== '');
       if (!hasAnyEntry) {
-        unstartedVaccinesCount += 1;
+        const unstartedKey = `${workerToken}:${vt.key}`;
+        if (!seenUnstartedKeys.has(unstartedKey)) {
+          seenUnstartedKeys.add(unstartedKey);
+          unstartedVaccinesCount += 1;
+          unstartedVaccines.push({
+            id: `vac_unstarted_${w.id}_${vt.key}`,
+            workerId: w.id,
+            workerName: w.nombre,
+            cedula: w.cedula,
+            cargo: w.cargo,
+            area: w.area || w.empresa || '',
+            vaccineKey: vt.key,
+            vaccineName: vt.name,
+            doseLabel: vt.labels[0] || '1ra Dosis',
+          });
+        }
         return;
       }
 
@@ -345,8 +487,15 @@ export function buildClinicalReminders(
           (d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
         );
         const doseLabel = vt.labels[i] || `Dosis ${i + 1}`;
+        const isYellowFeverBooster = vt.key === 'fa' && i === 1;
+        const dismissKey = isYellowFeverBooster
+          ? getYellowFeverBoosterDismissKey(w.cedula, w.id, w.nombre)
+          : `vac-dose:${vt.key}:${i}:${workerToken}`;
 
         if (d >= today && d <= vacWindowEnd) {
+          const dedupKey = `up:${workerToken}:${vt.key}:${i}:${iso}`;
+          if (seenVacAlertKeys.has(dedupKey)) continue;
+          seenVacAlertKeys.add(dedupKey);
           reminders.push({
             id: `vac_up_${w.id}_${vt.key}_${i}_${iso}`,
             source: 'vacuna',
@@ -359,12 +508,19 @@ export function buildClinicalReminders(
             cargo: w.cargo,
             area: w.area,
             title: `Vacuna ${vt.name}: ${w.nombre}`,
-            subtitle: `${doseLabel} · ${w.area || w.empresa}`,
+            subtitle: `${vt.name} · ${doseLabel}${w.area || w.empresa ? ` · ${w.area || w.empresa}` : ''}`,
             timeLabel: formatRelativeLabel(diffDays, iso),
+            vaccineName: vt.name,
+            vaccineDose: doseLabel,
+            dismissKey,
+            ...(isYellowFeverBooster ? { isYellowFeverBooster: true } : {}),
           });
         } else if (d < today && i > 0) {
           const hasLater = arr.slice(i + 1).some((v) => v && String(v).trim() !== '');
           if (!hasLater) {
+            const dedupKey = `ov:${workerToken}:${vt.key}:${i}:${iso}`;
+            if (seenVacAlertKeys.has(dedupKey)) continue;
+            seenVacAlertKeys.add(dedupKey);
             reminders.push({
               id: `vac_ov_${w.id}_${vt.key}_${i}_${iso}`,
               source: 'vacuna',
@@ -377,8 +533,12 @@ export function buildClinicalReminders(
               cargo: w.cargo,
               area: w.area,
               title: `Vacuna vencida (${vt.name}): ${w.nombre}`,
-              subtitle: `${doseLabel} · Requiere reprogramación/registro`,
+              subtitle: `${vt.name} · ${doseLabel} · Requiere reprogramación/registro`,
               timeLabel: formatRelativeLabel(diffDays, iso),
+              vaccineName: vt.name,
+              vaccineDose: doseLabel,
+              dismissKey,
+              ...(isYellowFeverBooster ? { isYellowFeverBooster: true } : {}),
             });
           }
         }
@@ -388,7 +548,7 @@ export function buildClinicalReminders(
 
   // 3. Exámenes Médicos Ocupacionales (EMO) próximos o vencidos (solo personal activo)
   sharedWorkers.forEach((w) => {
-    if (!w || w.estado === 'Retirado') return;
+    if (!w || isWorkerProfileRetired(w)) return;
     if (retiredLookup.isPersonRetired(w.workerName, w.workerId)) return;
     const emos = Array.isArray(w.emoRecords) ? w.emoRecords : [];
     if (emos.length === 0) return;
@@ -591,18 +751,34 @@ export function buildClinicalReminders(
 
   reminders.sort((a, b) => a.diffDays - b.diffDays || a.workerName.localeCompare(b.workerName));
 
-  const overdueCount = reminders.filter((r) => r.urgency === 'overdue').length;
-  const upcomingCount = reminders.filter(
+  const activeReminders: ClinicalReminderItem[] = [];
+  const dismissedReminders: ClinicalReminderItem[] = [];
+  reminders.forEach((item) => {
+    if (item.dismissKey && dismissedKeys.has(item.dismissKey)) {
+      dismissedReminders.push(item);
+    } else {
+      activeReminders.push(item);
+    }
+  });
+
+  const overdueCount = activeReminders.filter((r) => r.urgency === 'overdue').length;
+  const upcomingCount = activeReminders.filter(
     (r) => r.urgency === 'today' || r.urgency === 'upcoming'
   ).length;
-  const appointmentsCount = reminders.filter((r) => r.source === 'cita-medica').length;
-  const vaccinesCount = reminders.filter((r) => r.source === 'vacuna').length;
-  const emoCount = reminders.filter((r) => r.source === 'emo').length;
-  const botiquinesCount = reminders.filter((r) => r.source === 'botiquin').length;
-  const inventoryCount = reminders.filter((r) => r.source === 'inventario').length;
+  const appointmentsCount = activeReminders.filter((r) => r.source === 'cita-medica').length;
+  const vaccinesCount = activeReminders.filter((r) => r.source === 'vacuna').length;
+  const emoCount = activeReminders.filter((r) => r.source === 'emo').length;
+  const botiquinesCount = activeReminders.filter((r) => r.source === 'botiquin').length;
+  const inventoryCount = activeReminders.filter((r) => r.source === 'inventario').length;
+
+  unstartedVaccines.sort(
+    (a, b) =>
+      a.vaccineName.localeCompare(b.vaccineName) ||
+      a.workerName.localeCompare(b.workerName)
+  );
 
   return {
-    reminders,
+    reminders: activeReminders,
     overdueCount,
     upcomingCount,
     appointmentsCount,
@@ -611,5 +787,8 @@ export function buildClinicalReminders(
     botiquinesCount,
     inventoryCount,
     unstartedVaccinesCount,
+    unstartedVaccines,
+    dismissedReminders,
+    dismissedCount: dismissedReminders.length,
   };
 }

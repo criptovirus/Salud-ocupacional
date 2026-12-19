@@ -19,8 +19,10 @@ import {
   calculateAgeFromBirthDate,
   findWorkAreaByLabel,
   getWorkAreaLabel,
+  isValidCedula10,
   normalizeBirthDateToISO,
   normalizeCedulaInput,
+  sanitizeCedulaDigits,
   type CompanyAreasItem,
   type WorkerProfile,
 } from '../types/sso';
@@ -38,6 +40,7 @@ interface WorkersDirectoryViewProps {
   companyAreas: CompanyAreasItem[];
   operationalAreas: string[];
   canEdit: boolean;
+  isAdmin?: boolean;
   onUpsertWorker: (
     worker: WorkerProfile,
     silent?: boolean,
@@ -45,6 +48,7 @@ interface WorkersDirectoryViewProps {
   ) => Promise<void>;
   onBatchUpsertWorkers?: (workers: WorkerProfile[]) => Promise<void>;
   onDeleteWorker: (workerId: string) => Promise<void>;
+  onClearAllWorkers?: () => void;
   onEvaluateWorker: (worker: WorkerProfile) => void;
   onViewClinicalHistory?: (worker: WorkerProfile) => void;
   onDownloadWorkerPdf?: (worker: WorkerProfile) => void;
@@ -69,9 +73,11 @@ export function WorkersDirectoryView({
   companyAreas,
   operationalAreas,
   canEdit,
+  isAdmin,
   onUpsertWorker,
   onBatchUpsertWorkers,
   onDeleteWorker,
+  onClearAllWorkers,
   onEvaluateWorker,
   onViewClinicalHistory,
   onDownloadWorkerPdf,
@@ -253,7 +259,7 @@ export function WorkersDirectoryView({
       w.estado === 'Retirado' ? 'Retirado' : 'Activo';
     setEditingOriginalId(w.workerId);
     setName(w.workerName || '');
-    setId(w.workerId || '');
+    setId(normalizeCedulaInput(w.workerId));
     setCompany(normalizeCompanyName(w.company) || defaultCompany);
     setBirthDate(normBirth);
     setAge(dynamicAge);
@@ -370,6 +376,10 @@ export function WorkersDirectoryView({
 
     if (!cleanName || !cleanCedula || !computedAge || !role.trim()) {
       onNotify('Completa los campos obligatorios del trabajador.', 'error');
+      return;
+    }
+    if (!isValidCedula10(cleanCedula)) {
+      onNotify('La cédula debe tener exactamente 10 dígitos numéricos sin guiones (-).', 'error');
       return;
     }
 
@@ -832,6 +842,17 @@ export function WorkersDirectoryView({
               </label>
             </div>
           )}
+          {isAdmin && onClearAllWorkers && workers.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearAllWorkers}
+              className="px-3.5 py-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              title="Eliminar todos los registros del Directorio de Trabajadores (solo Administrador)"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Vaciar Directorio</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -875,12 +896,19 @@ export function WorkersDirectoryView({
               </label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={10}
+                pattern="\d{10}"
                 required
                 value={id}
-                onChange={(e) => setId(e.target.value)}
-                placeholder="Ej. 0914589621"
+                onChange={(e) => setId(sanitizeCedulaDigits(e.target.value))}
+                placeholder="Ej. 0914589621 (10 dígitos)"
+                title="10 dígitos numéricos sin guiones (-)"
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-mono tabular-nums"
               />
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                10 dígitos sin guiones (-) · {id.length}/10
+              </span>
             </div>
 
             <div>

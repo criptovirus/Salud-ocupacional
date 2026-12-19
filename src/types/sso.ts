@@ -112,6 +112,16 @@ export interface CompanyAreasItem {
   areas: string[];
 }
 
+export function sanitizeCedulaDigits(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  let str = String(raw).trim();
+  if (!str) return '';
+  if (/^\d+\.0+$/.test(str)) {
+    str = str.replace(/\.0+$/, '');
+  }
+  return str.replace(/\D+/g, '').slice(0, 10);
+}
+
 export function normalizeCedulaInput(raw: unknown): string {
   if (raw === undefined || raw === null) return '';
   let str = String(raw).trim();
@@ -120,15 +130,18 @@ export function normalizeCedulaInput(raw: unknown): string {
   if (/^\d+\.0+$/.test(str)) {
     str = str.replace(/\.0+$/, '');
   }
-  const compact = str.replace(/[\s-]+/g, '');
+  // Remover guiones, espacios y cualquier carácter no numérico
+  const digitsOnly = str.replace(/\D+/g, '');
+  if (!digitsOnly) return '';
   // Restaurar cero inicial en cédulas ecuatorianas de 10 dígitos leídas como número en Excel
-  if (/^\d{9}$/.test(compact)) {
-    return compact.padStart(10, '0');
+  if (digitsOnly.length === 9) {
+    return digitsOnly.padStart(10, '0');
   }
-  if (/^\d{10}$/.test(compact)) {
-    return compact;
-  }
-  return str;
+  return digitsOnly.slice(0, 10);
+}
+
+export function isValidCedula10(raw: unknown): boolean {
+  return /^\d{10}$/.test(normalizeCedulaInput(raw));
 }
 
 export type AnthropometrySource =
@@ -214,6 +227,7 @@ export interface WorkerProfile {
   cintura?: number | '';
   anthropometryHistory?: AnthropometryEntry[];
   emoRecords?: OccupationalExamRecord[];
+  immunizationData?: WorkerImmunizationData;
   updatedAt: string;
 }
 
@@ -561,6 +575,22 @@ export interface VaccineDoseDetail {
   lote?: string;
   aplicadoPor?: string;
   institucion?: string;
+}
+
+export interface WorkerImmunizationData {
+  recordId?: string;
+  estadoDoc?: string;
+  fa: string[];
+  tif: string[];
+  hep: string[];
+  tet: string[];
+  cov: string[];
+  inf: string;
+  sar: string;
+  customVaccines?: Record<string, string[]>;
+  doseDetails?: Record<string, VaccineDoseDetail[]>;
+  extraCols?: Record<string, unknown>;
+  updatedAt?: string;
 }
 
 export interface VaccineWorkerRecord {
