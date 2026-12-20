@@ -21,6 +21,7 @@ import {
   parseFullBackupJson,
   type FullSystemBackupPayload,
 } from '../utils/auditLog';
+import { SegmentedTabs } from './SegmentedTabs';
 
 interface SystemToolsModalProps {
   open: boolean;
@@ -59,6 +60,19 @@ const ACTION_LABELS: Record<AuditLogEntry['action'], string> = {
   restore: 'Restauración',
 };
 
+function normalizeAuditModuleLabel(rawModule?: string): string {
+  const m = String(rawModule || '').trim();
+  if (!m) return '';
+  if (
+    m === 'Historia Clínica (PECS-SSA-DM-18)' ||
+    m === 'PECS-SSA-DM-18' ||
+    m === 'PECS-SSA-DM-18 (56 Columnas)'
+  ) {
+    return 'Exámenes Ocupacionales';
+  }
+  return m;
+}
+
 export function SystemToolsModal({
   open,
   onClose,
@@ -77,7 +91,10 @@ export function SystemToolsModal({
   const [activeTab, setActiveTab] = useState<'backup' | 'audit'>('backup');
   const [auditSearch, setAuditSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
   const [actionFilter, setActionFilter] = useState<'all' | AuditLogEntry['action']>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [restoring, setRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -129,28 +146,52 @@ export function SystemToolsModal({
     };
   }, [backupSource, auditEntries.length]);
 
-  const modules = useMemo(() => {
+  const moduleCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    auditEntries.forEach((e) => {
+      const label = normalizeAuditModuleLabel(e.module);
+      if (label) {
+        counts.set(label, (counts.get(label) || 0) + 1);
+      }
+    });
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [auditEntries]);
+
+  const modules = useMemo(() => moduleCounts.map(([m]) => m).sort((a, b) => a.localeCompare(b)), [moduleCounts]);
+
+  const roles = useMemo(() => {
     const set = new Set<string>();
     auditEntries.forEach((e) => {
-      if (e.module) set.add(e.module);
+      if (e.userRole) set.add(e.userRole);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [auditEntries]);
 
   const filteredAudit = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
+    const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
+    const toMs = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
     return auditEntries.filter((entry) => {
-      if (moduleFilter !== 'all' && entry.module !== moduleFilter) return false;
+      const modLabel = normalizeAuditModuleLabel(entry.module);
+      if (moduleFilter !== 'all' && modLabel !== moduleFilter) return false;
+      if (roleFilter !== 'all' && entry.userRole !== roleFilter) return false;
       if (actionFilter !== 'all' && entry.action !== actionFilter) return false;
+      if (fromMs !== null || toMs !== null) {
+        const entryMs = new Date(entry.timestamp).getTime();
+        if (Number.isFinite(entryMs)) {
+          if (fromMs !== null && entryMs < fromMs) return false;
+          if (toMs !== null && entryMs > toMs) return false;
+        }
+      }
       if (q) {
         const roleLabel = ROLE_LABELS[entry.userRole] || entry.userRole || '';
         const actionLabel = ACTION_LABELS[entry.action] || entry.action;
-        const hay = `${entry.module} ${entry.detail} ${entry.userName} ${entry.userEmail} ${roleLabel} ${actionLabel}`.toLowerCase();
+        const hay = `${modLabel} ${entry.detail} ${entry.userName} ${entry.userEmail} ${roleLabel} ${actionLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [auditEntries, auditSearch, moduleFilter, actionFilter]);
+  }, [auditEntries, auditSearch, moduleFilter, roleFilter, actionFilter, dateFrom, dateTo]);
 
   if (!open) return null;
 
@@ -305,31 +346,26 @@ export function SystemToolsModal({
           </button>
         </div>
 
-        <div className="px-5 pt-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('backup')}
-            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'backup'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <DatabaseBackup className="w-4 h-4" />
-            <span>Respaldo Integral JSON</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit')}
-            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'audit'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>Bitácora de Auditoría ({auditEntries.length})</span>
-          </button>
+        <div className="px-5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+          <SegmentedTabs
+            ariaLabel="Secciones de herramientas del sistema"
+            value={activeTab}
+            onChange={setActiveTab}
+            gridClassName="grid-cols-1 sm:grid-cols-2"
+            items={[
+              {
+                id: 'backup',
+                label: 'Respaldo Integral JSON',
+                icon: <DatabaseBackup className="w-4 h-4" />,
+              },
+              {
+                id: 'audit',
+                label: 'Bitácora de Auditoría',
+                count: auditEntries.length,
+                icon: <History className="w-4 h-4" />,
+              },
+            ]}
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto custom-scroll p-5">
@@ -455,7 +491,7 @@ export function SystemToolsModal({
                     <span>Exportar Copia de Seguridad Completa</span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Descarga un único archivo JSON v{BACKUP_SCHEMA_VERSION} con todos los datos clínicos, ocupacionales (PECS-SSA-DM-18), botiquines, inventario, empresas y áreas, títulos/subtítulos personalizados, menú lateral, frases de autocompletado y bitácora de auditoría.
+                    Descarga un único archivo JSON v{BACKUP_SCHEMA_VERSION} con todos los datos clínicos, Exámenes Ocupacionales, botiquines, inventario, empresas y áreas, títulos/subtítulos personalizados, menú lateral, frases de autocompletado y bitácora de auditoría.
                   </p>
                   <button
                     type="button"
@@ -551,6 +587,18 @@ export function SystemToolsModal({
                     ))}
                   </select>
                   <select
+                    value={roleFilter}
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold"
+                  >
+                    <option value="all">Todos los roles</option>
+                    {roles.map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r as keyof typeof ROLE_LABELS] || r}
+                      </option>
+                    ))}
+                  </select>
+                  <select
                     value={actionFilter}
                     onChange={(e) =>
                       setActionFilter(e.target.value as 'all' | AuditLogEntry['action'])
@@ -564,6 +612,24 @@ export function SystemToolsModal({
                     <option value="backup">Respaldo</option>
                     <option value="restore">Restauración</option>
                   </select>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500">Desde:</span>
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                      className="px-2 py-1 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500">Hasta:</span>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                      className="px-2 py-1 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -596,8 +662,27 @@ export function SystemToolsModal({
                 </div>
               </div>
 
+              {moduleCounts.length > 0 && (
+                <SegmentedTabs
+                  ariaLabel="Filtrar auditoría por módulo"
+                  compact
+                  align="between"
+                  gridClassName="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+                  value={moduleFilter}
+                  onChange={setModuleFilter}
+                  items={[
+                    { id: 'all', label: 'Todos', count: auditEntries.length },
+                    ...moduleCounts.map(([modName, count]) => ({
+                      id: modName,
+                      label: modName,
+                      count,
+                    })),
+                  ]}
+                />
+              )}
+
               <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                Mostrando {filteredAudit.length} de {auditEntries.length} movimientos registrados (capacidad máxima: 500 eventos).
+                Mostrando {filteredAudit.length} de {auditEntries.length} movimientos registrados (sincronizados en la nube y local).
               </div>
 
               {filteredAudit.length === 0 ? (
@@ -638,7 +723,7 @@ export function SystemToolsModal({
                             </div>
                           </td>
                           <td className="py-2 px-3 font-bold whitespace-nowrap text-slate-700 dark:text-slate-200">
-                            {entry.module}
+                            {normalizeAuditModuleLabel(entry.module)}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <span

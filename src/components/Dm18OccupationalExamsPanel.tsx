@@ -86,6 +86,7 @@ import {
 } from './Dm18BreakdownPanels';
 import { ScopedWorkersMiniList } from './ScopedWorkersMiniList';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import { useProjectTitles } from '../context/ProjectTitlesContext';
 
 Chart.register(...registerables);
@@ -2976,7 +2977,7 @@ export function Dm18OccupationalExamsPanel({
     setCrudModalTitle(
       getTitle(
         'dm18.modalCreateTitle',
-        'Registrar Nuevo Examen Ocupacional (PECS-SSA-DM-18)'
+        'Registrar Nuevo Examen Ocupacional'
       )
     );
     setCrudInitialRow(
@@ -3031,12 +3032,12 @@ export function Dm18OccupationalExamsPanel({
         );
         await onUpdateWorker(updatedWorker, { replaceHistoryOnly: true });
         onAuditLog?.(
-          'Historia Clínica (PECS-SSA-DM-18)',
+          'Exámenes Ocupacionales',
           crudEditingRowUid ? 'update' : 'create',
-          `${crudEditingRowUid ? 'Actualizó' : 'Registró'} examen PECS-SSA-DM-18 de ${matchedWorker.workerName}`
+          `${crudEditingRowUid ? 'Actualizó' : 'Registró'} examen ocupacional de ${matchedWorker.workerName}`
         );
         onNotify?.(
-          `Examen PECS-SSA-DM-18 guardado y sincronizado en la Historia Clínica de ${matchedWorker.workerName}.`,
+          `Examen ocupacional guardado y sincronizado en la Historia Clínica de ${matchedWorker.workerName}.`,
           'success'
         );
       } else {
@@ -3057,11 +3058,11 @@ export function Dm18OccupationalExamsPanel({
         }
         persistStandalone(nextStandalone.activos, nextStandalone.retirados);
         onAuditLog?.(
-          'Historia Clínica (PECS-SSA-DM-18)',
+          'Exámenes Ocupacionales',
           crudEditingRowUid ? 'update' : 'create',
-          `${crudEditingRowUid ? 'Actualizó' : 'Registró'} examen DM-18 independiente de ${cleanRow['NOMBRES Y APELLIDOS'] || 'Paciente'}`
+          `${crudEditingRowUid ? 'Actualizó' : 'Registró'} examen ocupacional independiente de ${cleanRow['NOMBRES Y APELLIDOS'] || 'Paciente'}`
         );
-        onNotify?.('Registro guardado en la matriz PECS-SSA-DM-18.', 'success');
+        onNotify?.('Registro guardado en Exámenes Ocupacionales.', 'success');
       }
       setCrudModalOpen(false);
     } finally {
@@ -3092,7 +3093,7 @@ export function Dm18OccupationalExamsPanel({
       );
       await onUpdateWorker(updated, { replaceHistoryOnly: true });
       onAuditLog?.(
-        'Historia Clínica (PECS-SSA-DM-18)',
+        'Exámenes Ocupacionales',
         'update',
         `Movió a Retirados (${retiredCopy._fechaRetiro}) a ${matchedWorker.workerName}`
       );
@@ -3102,7 +3103,7 @@ export function Dm18OccupationalExamsPanel({
         [...standaloneRows.retirados, retiredCopy]
       );
       onAuditLog?.(
-        'Historia Clínica (PECS-SSA-DM-18)',
+        'Exámenes Ocupacionales',
         'update',
         `Movió a Retirados (${retiredCopy._fechaRetiro}) registro DM-18 de ${retireRow['NOMBRES Y APELLIDOS'] || 'Paciente'}`
       );
@@ -3122,7 +3123,7 @@ export function Dm18OccupationalExamsPanel({
       const updated = buildWorkerUpdateFromDm18Row(row, matchedWorker, 'Activo');
       await onUpdateWorker(updated, { replaceHistoryOnly: true });
       onAuditLog?.(
-        'Historia Clínica (PECS-SSA-DM-18)',
+        'Exámenes Ocupacionales',
         'update',
         `Reactivó trabajador en nómina: ${matchedWorker.workerName}`
       );
@@ -3134,7 +3135,7 @@ export function Dm18OccupationalExamsPanel({
         standaloneRows.retirados.filter((r) => r._rowUid !== row._rowUid)
       );
       onAuditLog?.(
-        'Historia Clínica (PECS-SSA-DM-18)',
+        'Exámenes Ocupacionales',
         'update',
         `Reactivó registro DM-18 de ${row['NOMBRES Y APELLIDOS'] || 'Paciente'}`
       );
@@ -3163,7 +3164,7 @@ export function Dm18OccupationalExamsPanel({
           { replaceHistoryOnly: true }
         );
         onAuditLog?.(
-          'Historia Clínica (PECS-SSA-DM-18)',
+          'Exámenes Ocupacionales',
           'delete',
           `Eliminó registro EMO de ${matchedWorker.workerName}`
         );
@@ -3180,7 +3181,7 @@ export function Dm18OccupationalExamsPanel({
           );
         }
         onAuditLog?.(
-          'Historia Clínica (PECS-SSA-DM-18)',
+          'Exámenes Ocupacionales',
           'delete',
           `Eliminó registro DM-18 independiente de ${row['NOMBRES Y APELLIDOS'] || 'Paciente'}`
         );
@@ -3190,7 +3191,7 @@ export function Dm18OccupationalExamsPanel({
 
     if (onRequestConfirm) {
       onRequestConfirm(
-        'Eliminar registro PECS-SSA-DM-18',
+        'Eliminar Examen Ocupacional',
         `¿Deseas eliminar el registro de examen ocupacional de ${row['NOMBRES Y APELLIDOS']}?`,
         () => {
           void runDelete();
@@ -3256,7 +3257,7 @@ export function Dm18OccupationalExamsPanel({
 
       persistStandalone(unmatchedActivos, unmatchedRetirados);
       onAuditLog?.(
-        'Historia Clínica (PECS-SSA-DM-18)',
+        'Exámenes Ocupacionales',
         'create',
         `Importó plantilla ${parsed.fileName}: ${parsed.activos.length} activos, ${parsed.retirados.length} retirados (${syncedCount} vinculados a Historia Clínica)`
       );
@@ -3304,7 +3305,7 @@ export function Dm18OccupationalExamsPanel({
     setExportingExcel(true);
     try {
       await exportDm18ToExcel(activos, retirados, templateBase64);
-      onNotify?.('Archivo .xlsx PECS-SSA-DM-18 exportado correctamente.', 'success');
+      onNotify?.('Archivo .xlsx de Exámenes Ocupacionales exportado correctamente.', 'success');
     } catch (err) {
       console.error(err);
       onNotify?.('Error al exportar el archivo Excel.', 'error');
@@ -3410,10 +3411,10 @@ export function Dm18OccupationalExamsPanel({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                <EditableText id="dm18.title" defaultText="PECS-SSA-DM-18" />{' '}
+                <EditableText id="dm18.title" defaultText="Exámenes Ocupacionales" />{' '}
                 <EditableText
                   id="dm18.subtitle"
-                  defaultText="| Exámenes Ocupacionales (56 Columnas)"
+                  defaultText="| Registro, matriz y estadísticas"
                   className="text-emerald-600 dark:text-emerald-400 font-semibold"
                 />
               </h2>
@@ -3446,34 +3447,36 @@ export function Dm18OccupationalExamsPanel({
           )}
         </div>
 
-        {/* Sub-navegación de pestañas PECS-SSA-DM-18 */}
-        <div className="px-4 sm:px-5 flex items-center gap-1 overflow-x-auto border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70">
-          {(
-            [
-              { id: 'dashboard', label: 'Dashboard / KPIs', icon: LayoutDashboard },
-              { id: 'matrix', label: 'Matriz Excel (56 Columnas)', icon: Table2 },
-              { id: 'stats', label: 'Estadísticas (Gráficos)', icon: BarChart3 },
-              { id: 'data', label: 'Datos / Plantilla & Exportar', icon: FolderOpen },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSubTab(tab.id)}
-                className={`px-3 py-2.5 text-xs font-bold border-b-2 whitespace-nowrap inline-flex items-center gap-1.5 transition cursor-pointer ${
-                  active
-                    ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Sub-navegación de pestañas Exámenes Ocupacionales */}
+        <div className="px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70">
+          <SegmentedTabs
+            ariaLabel="Secciones de Exámenes Ocupacionales"
+            value={subTab}
+            onChange={setSubTab}
+            gridClassName="grid-cols-2 lg:grid-cols-4"
+            items={[
+              {
+                id: 'dashboard',
+                label: 'Dashboard / KPIs',
+                icon: <LayoutDashboard className="w-3.5 h-3.5" />,
+              },
+              {
+                id: 'matrix',
+                label: 'Matriz Excel',
+                icon: <Table2 className="w-3.5 h-3.5" />,
+              },
+              {
+                id: 'stats',
+                label: 'Estadísticas (Gráficos)',
+                icon: <BarChart3 className="w-3.5 h-3.5" />,
+              },
+              {
+                id: 'data',
+                label: 'Datos / Plantilla & Exportar',
+                icon: <FolderOpen className="w-3.5 h-3.5" />,
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -4189,7 +4192,7 @@ export function Dm18OccupationalExamsPanel({
                 if (statsCompanyFilter) extraParts.push(statsCompanyFilter);
                 if (statsAreaFilter) extraParts.push(statsAreaFilter);
                 void exportDm18FullStatsPdf(fullStats, extraParts.join(' · '));
-                onNotify?.('PDF estadístico completo de PECS-SSA-DM-18 generado.', 'success');
+                onNotify?.('PDF estadístico completo de Exámenes Ocupacionales generado.', 'success');
               }}
               className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer"
             >
@@ -4461,7 +4464,7 @@ export function Dm18OccupationalExamsPanel({
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
-                Química Sanguínea Completa (10 Analitos PECS-SSA-DM-18)
+                Química Sanguínea Completa (10 Analitos · Exámenes Ocupacionales)
               </h3>
               <span className="text-[11px] text-slate-500">
                 Valores promedio, rangos y % de alteración
@@ -4609,7 +4612,7 @@ export function Dm18OccupationalExamsPanel({
             <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800">
                 <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-                  Estadística PECS-SSA-DM-18 por Área de Trabajo ({fullStats.topAreas.length})
+                  Estadística de Exámenes Ocupacionales por Área de Trabajo ({fullStats.topAreas.length})
                 </h3>
               </div>
               <div className="overflow-x-auto max-h-80">
@@ -4723,7 +4726,7 @@ export function Dm18OccupationalExamsPanel({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Sube tu archivo{' '}
                 <strong>
-                  PECS-SSA-DM-18. Matriz de Resultados de Exámenes Ocupacionales
+                  Matriz de Resultados de Exámenes Ocupacionales
                 </strong>
                 . Sincroniza automáticamente cada trabajador con su Historia Clínica y conserva la plantilla original al exportar.
               </p>
@@ -4818,7 +4821,7 @@ export function Dm18OccupationalExamsPanel({
                 >
                   <div className="text-xs font-bold flex items-center gap-1.5">
                     <ClipboardCopy className="w-3.5 h-3.5" />
-                    <span>Copiar TSV (56 Columnas)</span>
+                    <span>Copiar TSV</span>
                   </div>
                   <div className="text-[10px] opacity-90 mt-0.5">
                     Listo para pegar en Excel fila 9

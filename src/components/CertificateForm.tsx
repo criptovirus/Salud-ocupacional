@@ -19,12 +19,17 @@ import {
   Edit2,
   Eye,
   FileDown,
+  FilePlus2,
+  FileSpreadsheet,
+  PieChart,
   Search,
   Trash2,
   TrendingDown,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import {
   BASE_PROTOCOLS,
   calculateAgeFromBirthDate,
@@ -235,12 +240,15 @@ export function CertificateForm({
   const effectiveCanEdit = canEdit ?? currentUser.role !== 'supervisor';
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const [showAnalyticsTab, setShowAnalyticsTab] = useState(false);
+  const [activeSectionTab, setActiveSectionTab] = useState<
+    'form' | 'stats' | 'workers' | 'charts'
+  >('form');
   const [statsMonthFilter, setStatsMonthFilter] = useState<string>('ALL');
   const [statsAreaFilter, setStatsAreaFilter] = useState<string>('ALL');
   const [workerStatsSort, setWorkerStatsSort] = useState<'desc' | 'asc'>('desc');
   const [workerStatsRiskFilter, setWorkerStatsRiskFilter] = useState<'all' | RiskType>('all');
   const [workerStatsSearch, setWorkerStatsSearch] = useState('');
+  const [exportingReport, setExportingReport] = useState<'pdf' | 'excel' | null>(null);
   const risksCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const aptCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const workerStatsCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -576,7 +584,10 @@ export function CertificateForm({
   }, [filteredStatsRecords, workers, workerStatsSort, workerStatsRiskFilter, workerStatsSearch]);
 
   useEffect(() => {
-    if (!showAnalyticsTab) {
+    const showCharts = activeSectionTab === 'charts';
+    const showWorkers = activeSectionTab === 'workers';
+
+    if (!showCharts) {
       if (risksChartRef.current) {
         risksChartRef.current.destroy();
         risksChartRef.current = null;
@@ -585,10 +596,14 @@ export function CertificateForm({
         aptChartRef.current.destroy();
         aptChartRef.current = null;
       }
+    }
+    if (!showWorkers) {
       if (workerStatsChartRef.current) {
         workerStatsChartRef.current.destroy();
         workerStatsChartRef.current = null;
       }
+    }
+    if (!showCharts && !showWorkers) {
       return;
     }
 
@@ -597,7 +612,7 @@ export function CertificateForm({
       ? 'rgba(148, 163, 184, 0.15)'
       : 'rgba(203, 213, 225, 0.5)';
 
-    if (risksCanvasRef.current) {
+    if (showCharts && risksCanvasRef.current) {
       if (risksChartRef.current) risksChartRef.current.destroy();
       risksChartRef.current = new Chart(risksCanvasRef.current, {
         type: 'bar',
@@ -627,7 +642,7 @@ export function CertificateForm({
       });
     }
 
-    if (aptCanvasRef.current) {
+    if (showCharts && aptCanvasRef.current) {
       if (aptChartRef.current) aptChartRef.current.destroy();
       let aptCount = 0;
       let restCount = 0;
@@ -660,7 +675,7 @@ export function CertificateForm({
       });
     }
 
-    if (workerStatsCanvasRef.current) {
+    if (showWorkers && workerStatsCanvasRef.current) {
       if (workerStatsChartRef.current) workerStatsChartRef.current.destroy();
       const chartRows = workerRiskAnalytics.filteredList.slice(0, 10);
       workerStatsChartRef.current = new Chart(workerStatsCanvasRef.current, {
@@ -720,7 +735,7 @@ export function CertificateForm({
       risksChartRef.current?.resize();
       aptChartRef.current?.resize();
       workerStatsChartRef.current?.resize();
-    }, 580);
+    }, 180);
 
     return () => {
       window.clearTimeout(resizeTimer);
@@ -738,7 +753,7 @@ export function CertificateForm({
       }
     };
   }, [
-    showAnalyticsTab,
+    activeSectionTab,
     filteredStatsRecords,
     isDark,
     kpiStats.el,
@@ -1232,8 +1247,158 @@ export function CertificateForm({
     }
   };
 
+  const recentCertificatesCard = (
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+          Últimos Certificados Registrados
+        </h4>
+        <button
+          type="button"
+          onClick={onViewAllRecords}
+          className="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline cursor-pointer"
+        >
+          Ver todos →
+        </button>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs">
+              <th className="py-2.5 px-4 font-bold">Registro</th>
+              <th className="py-2.5 px-4 font-bold">Trabajador / Actividad</th>
+              <th className="py-2.5 px-4 font-bold">Riesgos</th>
+              <th className="py-2.5 px-4 font-bold">Aptitud</th>
+              <th className="py-2.5 px-4 font-bold">Vigencia</th>
+              <th className="py-2.5 px-4 font-bold text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+            {filteredStatsRecords.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={6}
+                  className="py-6 text-center text-xs text-slate-500 dark:text-slate-400"
+                >
+                  Sin evaluaciones para los filtros seleccionados. Completa el formulario para emitir un certificado.
+                </td>
+              </tr>
+            ) : (
+              filteredStatsRecords.slice(0, 5).map((r) => (
+                <tr
+                  key={r.id}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
+                >
+                  <td className="py-2.5 px-4 font-mono text-xs font-bold text-navy-900 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                    {r.regNumber}
+                  </td>
+                  <td className="py-2.5 px-4">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {r.workerName}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {r.activityToPerform || r.workerRole}
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-4 text-xs font-semibold">
+                    {(r.risks || [])
+                      .map((x) => BASE_PROTOCOLS[x]?.shortLabel || x)
+                      .join(' · ')}
+                  </td>
+                  <td className="py-2.5 px-4 text-xs font-extrabold">{r.aptitude}</td>
+                  <td className="py-2.5 px-4">
+                    <ValidityBadge expiryDate={r.expiryDate} />
+                  </td>
+                  <td className="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPreview(r)}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                      title="Vista previa"
+                    >
+                      <Eye className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDownloadPdf(r)}
+                      className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                      title="Descargar PDF A4"
+                    >
+                      <FileDown className="w-4 h-4" />
+                    </button>
+                    {effectiveCanEdit && onEditCertificate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSectionTab('form');
+                          onEditCertificate(r);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
+                        title="Editar certificado"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    {effectiveCanEdit && onDeleteCertificate && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCertificate(r.id)}
+                        className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
+                        title="Eliminar certificado"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Navegación superior estilo pestañas segmentadas */}
+      <SegmentedTabs
+        ariaLabel="Secciones de Certificados de Alto Riesgo"
+        value={activeSectionTab}
+        onChange={setActiveSectionTab}
+        gridClassName="grid-cols-2 lg:grid-cols-4"
+        className="no-print shadow-sm"
+        items={[
+          {
+            id: 'form',
+            label: 'Certificado',
+            title: 'Emitir o editar certificado de alto riesgo',
+            icon: <FilePlus2 className="w-4 h-4" />,
+          },
+          {
+            id: 'stats',
+            label: 'Estadísticas de Trabajo',
+            title: 'Consolidado mensual, área operativa e indicadores',
+            icon: <BarChart3 className="w-4 h-4" />,
+          },
+          {
+            id: 'workers',
+            label: 'Trabajos por Trabajador',
+            title: 'Comparativa y desglose de trabajos por trabajador',
+            icon: <Users className="w-4 h-4" />,
+          },
+          {
+            id: 'charts',
+            label: 'Gráficos',
+            title: 'Gráficos de distribución por riesgo y aptitud',
+            icon: <PieChart className="w-4 h-4" />,
+          },
+        ]}
+      />
+
+      {activeSectionTab === 'form' && (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6">
         {initialCert && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -2192,9 +2357,14 @@ export function CertificateForm({
           </button>
         </div>
       </div>
+      )}
 
-      {/* ESTADÍSTICAS AL FINAL: FILTRO POR MES Y ÁREA + KPIs + ANALÍTICA */}
-      <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+      {/* Últimos Certificados Registrados siempre por encima de Estadísticas de Alto Riesgo */}
+      {(activeSectionTab === 'form' || activeSectionTab === 'stats') && recentCertificatesCard}
+
+      {/* SECCIONES DE ESTADÍSTICAS, TRABAJOS POR TRABAJADOR Y GRÁFICOS */}
+      {activeSectionTab !== 'form' && (
+      <div className="space-y-4">
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h3 className="text-sm font-extrabold text-navy-900 dark:text-white">
@@ -2243,9 +2413,86 @@ export function CertificateForm({
                 Limpiar filtros
               </button>
             )}
+            <button
+              type="button"
+              disabled={exportingReport !== null}
+              onClick={async () => {
+                if (filteredStatsRecords.length === 0) {
+                  onNotify('No hay certificados bajo el filtro actual para generar el informe.', 'info');
+                  return;
+                }
+                setExportingReport('pdf');
+                try {
+                  const { generateHighRiskReportPdf } = await import('../utils/highRiskReportExport');
+                  await generateHighRiskReportPdf({
+                    records: filteredStatsRecords,
+                    workers,
+                    monthLabel:
+                      statsMonthFilter === 'ALL'
+                        ? 'Todos los meses'
+                        : formatYearMonthLabel(statsMonthFilter),
+                    areaLabel:
+                      statsAreaFilter === 'ALL'
+                        ? 'Todas las áreas'
+                        : statsAreaFilter,
+                    generatedBy: currentUser.fullName,
+                  });
+                  onNotify('Informe PDF de Alto Riesgo descargado.', 'success');
+                } catch (err) {
+                  console.error(err);
+                  onNotify('No se pudo generar el informe PDF de Alto Riesgo.', 'error');
+                } finally {
+                  setExportingReport(null);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+            >
+              <FileDown className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{exportingReport === 'pdf' ? 'Generando...' : 'Informe PDF'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={exportingReport !== null}
+              onClick={async () => {
+                if (filteredStatsRecords.length === 0) {
+                  onNotify('No hay certificados bajo el filtro actual para generar el informe.', 'info');
+                  return;
+                }
+                setExportingReport('excel');
+                try {
+                  const { generateHighRiskReportExcel } = await import('../utils/highRiskReportExport');
+                  await generateHighRiskReportExcel({
+                    records: filteredStatsRecords,
+                    workers,
+                    monthLabel:
+                      statsMonthFilter === 'ALL'
+                        ? 'Todos los meses'
+                        : formatYearMonthLabel(statsMonthFilter),
+                    areaLabel:
+                      statsAreaFilter === 'ALL'
+                        ? 'Todas las áreas'
+                        : statsAreaFilter,
+                    generatedBy: currentUser.fullName,
+                  });
+                  onNotify('Informe Excel de Alto Riesgo descargado.', 'success');
+                } catch (err) {
+                  console.error(err);
+                  onNotify('No se pudo generar el informe Excel de Alto Riesgo.', 'error');
+                } finally {
+                  setExportingReport(null);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{exportingReport === 'excel' ? 'Generando...' : 'Informe Excel'}</span>
+            </button>
           </div>
         </div>
 
+        {/* Pestaña: Estadísticas de Trabajo */}
+        {activeSectionTab === 'stats' && (
+        <>
         {/* KPI Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
@@ -2311,104 +2558,13 @@ export function CertificateForm({
           </div>
         </div>
 
-        {/* Tabla Resumen de Trabajos por Área Operativa y por Mes */}
+        {/* Tabla Resumen de Trabajos por Mes (Primero) y por Área Operativa */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-bold text-navy-900 dark:text-white">
-                  Trabajos Realizados por Área Operativa
-                </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {statsMonthFilter === 'ALL'
-                    ? 'Consolidado total por área'
-                    : `Mes: ${formatYearMonthLabel(statsMonthFilter)}`}
-                </p>
-              </div>
-              <span className="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold tabular-nums">
-                Total: {areaAndMonthAnalytics.grandTotalCerts}
-              </span>
-            </div>
-            <div className="overflow-x-auto max-h-72 overflow-y-auto custom-scroll">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 sticky top-0">
-                  <tr>
-                    <th className="py-2 px-3 font-bold">Área Operativa</th>
-                    <th className="py-2 px-2 font-bold text-center">⚡ Eléc.</th>
-                    <th className="py-2 px-2 font-bold text-center">🪜 Alt.</th>
-                    <th className="py-2 px-2 font-bold text-center">🕳️ Conf.</th>
-                    <th className="py-2 px-2 font-bold text-center">Certificados</th>
-                    <th className="py-2 px-2 font-bold text-center">Riesgos</th>
-                    <th className="py-2 px-3 font-bold text-right">%</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {areaAndMonthAnalytics.areaRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-5 text-center text-slate-500">
-                        Sin certificados para el filtro seleccionado.
-                      </td>
-                    </tr>
-                  ) : (
-                    areaAndMonthAnalytics.areaRows.map((row) => {
-                      const pct =
-                        areaAndMonthAnalytics.grandTotalCerts > 0
-                          ? Math.round((row.totalCerts / areaAndMonthAnalytics.grandTotalCerts) * 100)
-                          : 0;
-                      return (
-                        <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white">
-                            {row.area}
-                          </td>
-                          <td className="py-2 px-2 text-center tabular-nums">{row.electrico}</td>
-                          <td className="py-2 px-2 text-center tabular-nums">{row.alturas}</td>
-                          <td className="py-2 px-2 text-center tabular-nums">{row.confinados}</td>
-                          <td className="py-2 px-2 text-center font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {row.totalCerts}
-                          </td>
-                          <td className="py-2 px-2 text-center font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                            {row.totalRisks}
-                          </td>
-                          <td className="py-2 px-3 text-right tabular-nums text-slate-500">
-                            {pct}%
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-                {areaAndMonthAnalytics.areaRows.length > 0 && (
-                  <tfoot className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700">
-                    <tr>
-                      <td className="py-2 px-3">TOTAL GENERAL</td>
-                      <td className="py-2 px-2 text-center tabular-nums">
-                        {areaAndMonthAnalytics.grandElectrico}
-                      </td>
-                      <td className="py-2 px-2 text-center tabular-nums">
-                        {areaAndMonthAnalytics.grandAlturas}
-                      </td>
-                      <td className="py-2 px-2 text-center tabular-nums">
-                        {areaAndMonthAnalytics.grandConfinados}
-                      </td>
-                      <td className="py-2 px-2 text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {areaAndMonthAnalytics.grandTotalCerts}
-                      </td>
-                      <td className="py-2 px-2 text-center tabular-nums">
-                        {areaAndMonthAnalytics.grandTotalRisks}
-                      </td>
-                      <td className="py-2 px-3 text-right tabular-nums">100%</td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-bold text-navy-900 dark:text-white">
-                  Trabajos por Mes de Cada Área y Total
+                  Consolidado Mensual por Área y Total
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Detalle mensual de trabajos ejecutados por área operativa
@@ -2501,72 +2657,104 @@ export function CertificateForm({
               </table>
             </div>
           </div>
-        </div>
 
-        {/* Collapsible Charts, Worker Risk Stats & Recent Certificates Panel */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <button
-            type="button"
-            data-collapsible-tab="true"
-            onClick={() => setShowAnalyticsTab((prev) => !prev)}
-            className={`collapsible-tab-trigger w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer ${
-              !showAnalyticsTab ? 'collapsible-tab-collapsed rounded-2xl' : ''
-            }`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
-                <BarChart3 className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                  Gráficos, Trabajos por Trabajador y Últimos Certificados Registrados
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  Distribución por riesgo, aptitud médica, comparativa por trabajador y últimos certificados emitidos
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-navy-900 dark:text-white">
+                  Trabajos Realizados por Área Operativa
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {statsMonthFilter === 'ALL'
+                    ? 'Consolidado total por área'
+                    : `Mes: ${formatYearMonthLabel(statsMonthFilter)}`}
                 </p>
               </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold tabular-nums">
-                {filteredStatsRecords.length} registro(s)
+              <span className="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold tabular-nums">
+                Total: {areaAndMonthAnalytics.grandTotalCerts}
               </span>
-              <ChevronRight
-                className={`w-4 h-4 text-slate-500 collapsible-chevron ${
-                  showAnalyticsTab ? 'rotate-90' : ''
-                }`}
-              />
             </div>
-          </button>
+            <div className="overflow-x-auto max-h-72 overflow-y-auto custom-scroll">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3 font-bold">Área Operativa</th>
+                    <th className="py-2 px-2 font-bold text-center">⚡ Eléc.</th>
+                    <th className="py-2 px-2 font-bold text-center">🪜 Alt.</th>
+                    <th className="py-2 px-2 font-bold text-center">🕳️ Conf.</th>
+                    <th className="py-2 px-2 font-bold text-center">Certificados</th>
+                    <th className="py-2 px-2 font-bold text-center">Riesgos</th>
+                    <th className="py-2 px-3 font-bold text-right">%</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {areaAndMonthAnalytics.areaRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-5 text-center text-slate-500">
+                        Sin certificados para el filtro seleccionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    areaAndMonthAnalytics.areaRows.map((row) => {
+                      const pct =
+                        areaAndMonthAnalytics.grandTotalCerts > 0
+                          ? Math.round((row.totalCerts / areaAndMonthAnalytics.grandTotalCerts) * 100)
+                          : 0;
+                      return (
+                        <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white">
+                            {row.area}
+                          </td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.electrico}</td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.alturas}</td>
+                          <td className="py-2 px-2 text-center tabular-nums">{row.confinados}</td>
+                          <td className="py-2 px-2 text-center font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            {row.totalCerts}
+                          </td>
+                          <td className="py-2 px-2 text-center font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                            {row.totalRisks}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums text-slate-500">
+                            {pct}%
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {areaAndMonthAnalytics.areaRows.length > 0 && (
+                  <tfoot className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <td className="py-2 px-3">TOTAL GENERAL</td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandElectrico}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandAlturas}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandConfinados}
+                      </td>
+                      <td className="py-2 px-2 text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalCerts}
+                      </td>
+                      <td className="py-2 px-2 text-center tabular-nums">
+                        {areaAndMonthAnalytics.grandTotalRisks}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums">100%</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        </div>
+        </>
+        )}
 
-          <div
-            className="collapsible-panel-shell"
-            data-open={showAnalyticsTab}
-            aria-hidden={!showAnalyticsTab}
-          >
-            <div className="collapsible-panel-inner">
-            <div className="px-5 pb-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-5">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
-                  <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-                    Distribución por Tipo de Trabajo de Alto Riesgo
-                  </h4>
-                  <div className="h-56">
-                    <canvas ref={risksCanvasRef} />
-                  </div>
-                </div>
-
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
-                  <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
-                    Estado de Aptitud Médica Ocupacional
-                  </h4>
-                  <div className="h-56">
-                    <canvas ref={aptCanvasRef} />
-                  </div>
-                </div>
-              </div>
-
-              {/* Estadística de Trabajos de Alto Riesgo por Trabajador */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 space-y-4">
+        {/* Pestaña: Trabajos por Trabajador */}
+        {activeSectionTab === 'workers' && (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
@@ -2823,122 +3011,34 @@ export function CertificateForm({
                   </>
                 )}
               </div>
+        )}
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-navy-900 dark:text-white">
-                    Últimos Certificados Registrados
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={onViewAllRecords}
-                    className="text-xs font-bold text-navy-900 dark:text-emerald-400 hover:underline cursor-pointer"
-                  >
-                    Ver todos →
-                  </button>
-                </div>
+        {/* Pestaña: Gráficos Estadísticos */}
+        {activeSectionTab === 'charts' && (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
+                    <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
+                      Distribución por Tipo de Trabajo de Alto Riesgo
+                    </h4>
+                    <div className="h-64">
+                      <canvas ref={risksCanvasRef} />
+                    </div>
+                  </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-xs">
-                        <th className="py-2.5 px-4 font-bold">Registro</th>
-                        <th className="py-2.5 px-4 font-bold">Trabajador / Actividad</th>
-                        <th className="py-2.5 px-4 font-bold">Riesgos</th>
-                        <th className="py-2.5 px-4 font-bold">Aptitud</th>
-                        <th className="py-2.5 px-4 font-bold">Vigencia</th>
-                        <th className="py-2.5 px-4 font-bold text-right">Acciones</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {filteredStatsRecords.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={6}
-                            className="py-6 text-center text-xs text-slate-500 dark:text-slate-400"
-                          >
-                            Sin evaluaciones para los filtros seleccionados. Completa el formulario superior para emitir un certificado.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredStatsRecords.slice(0, 5).map((r) => (
-                          <tr
-                            key={r.id}
-                            className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
-                          >
-                            <td className="py-2.5 px-4 font-mono text-xs font-bold text-navy-900 dark:text-emerald-300 tabular-nums whitespace-nowrap">
-                              {r.regNumber}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <div className="font-bold text-slate-900 dark:text-white">
-                                {r.workerName}
-                              </div>
-                              <div className="text-xs text-slate-500 dark:text-slate-400">
-                                {r.activityToPerform || r.workerRole}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4 text-xs font-semibold">
-                              {(r.risks || [])
-                                .map((x) => BASE_PROTOCOLS[x]?.shortLabel || x)
-                                .join(' · ')}
-                            </td>
-                            <td className="py-2.5 px-4 text-xs font-extrabold">{r.aptitude}</td>
-                            <td className="py-2.5 px-4">
-                              <ValidityBadge expiryDate={r.expiryDate} />
-                            </td>
-                            <td className="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => onOpenPreview(r)}
-                                className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                                title="Vista previa"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDownloadPdf(r)}
-                                className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-700 dark:text-emerald-400 cursor-pointer"
-                                title="Descargar PDF A4"
-                              >
-                                <FileDown className="w-4 h-4" />
-                              </button>
-                              {effectiveCanEdit && onEditCertificate && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onEditCertificate(r);
-                                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                                  }}
-                                  className="p-1.5 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-950 text-amber-700 dark:text-amber-400 cursor-pointer"
-                                  title="Editar certificado"
-                                >
-                                  <Edit2 className="w-4 h-4" />
-                                </button>
-                              )}
-                              {effectiveCanEdit && onDeleteCertificate && (
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteCertificate(r.id)}
-                                  className="p-1.5 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950 text-rose-600 dark:text-rose-400 cursor-pointer"
-                                  title="Eliminar certificado"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                  <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80">
+                    <h4 className="text-sm font-bold text-navy-900 dark:text-white mb-3">
+                      Estado de Aptitud Médica Ocupacional
+                    </h4>
+                    <div className="h-64">
+                      <canvas ref={aptCanvasRef} />
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
+      )}
     </div>
   );
 }

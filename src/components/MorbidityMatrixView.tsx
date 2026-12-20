@@ -9,6 +9,7 @@ import {
 import { Chart, registerables } from 'chart.js';
 import { ChevronDown, Database, Trash2, X } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import {
   getBrandConfig,
   sanitizeFilenameToken,
@@ -1993,45 +1994,28 @@ export function MorbidityMatrixView({
 
       {/* PESTAÑAS DE GESTIÓN */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-        <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 px-3 bg-slate-50/60 dark:bg-slate-900">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('registros')}
-            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
-              activeSubTab === 'registros'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <span>📋 Registro Diario de Atenciones</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold">
-              {filteredRecords.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('consolidado')}
-            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
-              activeSubTab === 'consolidado'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <span>📊 Consolidado Mensual (Hoja CONSOLIDADO)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('patologias')}
-            className={`cursor-pointer px-3.5 py-2.5 text-xs flex items-center gap-1.5 transition border-b-2 ${
-              activeSubTab === 'patologias'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <span>🧬 Matriz Anual de Patologías y Áreas</span>
-          </button>
+        <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900">
+          <SegmentedTabs
+            ariaLabel="Secciones de morbilidad"
+            value={activeSubTab}
+            onChange={setActiveSubTab}
+            gridClassName="grid-cols-1 sm:grid-cols-3"
+            items={[
+              {
+                id: 'registros',
+                label: '📋 Registro Diario de Atenciones',
+                count: filteredRecords.length,
+              },
+              {
+                id: 'consolidado',
+                label: '📊 Consolidado Mensual',
+              },
+              {
+                id: 'patologias',
+                label: '🧬 Matriz Anual de Patologías y Áreas',
+              },
+            ]}
+          />
         </div>
 
         {/* TAB 1: REGISTRO DIARIO */}

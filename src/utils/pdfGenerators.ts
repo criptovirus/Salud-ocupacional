@@ -135,7 +135,7 @@ function getAptitudeTheme(aptitude: string) {
   };
 }
 
-export async function generateCertificatePdf(c: CertificateRecord): Promise<void> {
+async function buildCertificatePdfDoc(c: CertificateRecord) {
   const { JsPDF, autoTable } = await loadPdfLibs();
   const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const w = doc.internal.pageSize.getWidth();
@@ -498,8 +498,41 @@ export async function generateCertificatePdf(c: CertificateRecord): Promise<void
       });
     }
   }
+  if (getBrandConfig().qrEnabled !== false) {
+    try {
+      const { buildCertificateQrUrl, generateQrDataUrl } = await import('./qrCodeHelper');
+      const qrDataUrl = await generateQrDataUrl(buildCertificateQrUrl(c), 180);
+      const pageH = doc.internal.pageSize.getHeight();
+      const pageW = doc.internal.pageSize.getWidth();
+      const qrSize = 18;
+      const qrX = pageW - m - qrSize;
+      const qrY = pageH - qrSize - 8;
+      doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Verificación QR', qrX + qrSize / 2, qrY + qrSize + 2.5, {
+        align: 'center',
+      });
+    } catch {
+      // Ignore QR generation issues so certificate download always succeeds
+    }
+  }
 
+  return doc;
+}
+
+export async function generateCertificatePdf(c: CertificateRecord): Promise<void> {
+  const doc = await buildCertificatePdfDoc(c);
   doc.save(`Certificado_${c.regNumber}_${c.workerName.replace(/\s+/g, '_')}.pdf`);
+}
+
+export async function generateCertificatePdfBlobUrl(
+  c: CertificateRecord
+): Promise<string> {
+  const doc = await buildCertificatePdfDoc(c);
+  const blob = doc.output('blob');
+  return URL.createObjectURL(blob);
 }
 
 export async function generateMorbidityStatisticalPdf(

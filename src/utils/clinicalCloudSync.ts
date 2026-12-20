@@ -66,10 +66,12 @@ export const TEAM_USERS_DOC_ID = 'pend_TEAM_USERS';
 export const BOTIQUINES_META_DOC_ID = 'botiquines_META';
 export const INVENTORY_META_DOC_ID = 'inventario_META';
 export const AREAS_DATA_DOC_ID = 'areas_DATA';
+export const SAFETY_DATA_DOC_ID = 'seguridad_INDICADORES';
+export const AUDIT_CLOUD_DOC_ID = 'auditoria_LOG';
 export const CLEANUP_NON_DIR_CLOUD_DOC_ID = 'cleanup_non_dir_v1';
 const DM16_CHUNK_SIZE = 250;
-const PG07_CHUNK_SIZE = 150;
-const BOTIQUINES_CHUNK_SIZE = 50;
+const PG07_CHUNK_SIZE = 250;
+const BOTIQUINES_CHUNK_SIZE = 100;
 const INVENTORY_CHUNK_SIZE = 150;
 
 export const DEFAULT_PRIORITY_GROUPS: string[] = [

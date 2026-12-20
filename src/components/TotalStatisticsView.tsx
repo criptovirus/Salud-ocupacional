@@ -17,12 +17,14 @@ import {
   Package,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Stethoscope,
   Syringe,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import { getBrandConfig } from '../utils/brandingConfig';
 import {
   calculateAgeFromBirthDate,
@@ -59,10 +61,20 @@ import {
   CompanyStatsPanel,
   IndividualPatientAnnualPanel,
 } from './TotalStatisticsBreakdownPanels';
+import { SafetyIndicatorsPanel } from './SafetyIndicatorsPanel';
+import {
+  EMPTY_SAFETY_DATA,
+  type SafetyIndicatorsData,
+} from '../utils/safetyMetrics';
+import {
+  generateExecutiveReportExcel,
+  generateExecutiveReportPdf,
+} from '../utils/executiveReportExport';
+import { getTodayISO } from '../utils/morbidityHelpers';
 
 Chart.register(...registerables);
 
-export type TotalStatsSubTab = 'overview' | 'companies' | 'areas' | 'individual';
+export type TotalStatsSubTab = 'overview' | 'companies' | 'areas' | 'individual' | 'safety';
 
 export interface TotalStatsViewRequest {
   key: number;
@@ -86,6 +98,13 @@ interface TotalStatisticsViewProps {
   isDark: boolean;
   initialViewRequest?: TotalStatsViewRequest | null;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  safetyData?: SafetyIndicatorsData;
+  canEditSafety?: boolean;
+  onSaveSafetyData?: (
+    next: SafetyIndicatorsData,
+    auditDetail?: string
+  ) => Promise<void> | void;
+  currentUserLabel?: string;
 }
 
 function normalizeTextKey(val: string | undefined | null): string {
@@ -113,6 +132,10 @@ export function TotalStatisticsView({
   isDark,
   initialViewRequest,
   onNotify,
+  safetyData,
+  canEditSafety = false,
+  onSaveSafetyData,
+  currentUserLabel = 'Sistema SSO',
 }: TotalStatisticsViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<TotalStatsSubTab>('overview');
   const [areaTabCompany, setAreaTabCompany] = useState<string>('');
@@ -122,6 +145,60 @@ export function TotalStatisticsView({
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Activo' | 'Retirado'>('ALL');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
+  const [execMonth, setExecMonth] = useState<string>(() => getTodayISO().slice(0, 7));
+  const [exportingExecPdf, setExportingExecPdf] = useState(false);
+  const [exportingExecXlsx, setExportingExecXlsx] = useState(false);
+
+  const effectiveSafetyData = useMemo(
+    () => safetyData || EMPTY_SAFETY_DATA,
+    [safetyData]
+  );
+
+  const handleExportExecutivePdf = async () => {
+    setExportingExecPdf(true);
+    try {
+      await generateExecutiveReportPdf({
+        monthKey: execMonth || 'ALL',
+        generatedBy: currentUserLabel,
+        workers,
+        certificates,
+        morbidityRecords,
+        immunizationWorkers,
+        priorityWorkers,
+        botiquinInspections,
+        inventoryItems,
+        safetyData: effectiveSafetyData,
+      });
+      onNotify?.('Informe Ejecutivo Mensual PDF descargado correctamente.', 'success');
+    } catch {
+      onNotify?.('No se pudo generar el Informe Ejecutivo PDF.', 'error');
+    } finally {
+      setExportingExecPdf(false);
+    }
+  };
+
+  const handleExportExecutiveExcel = async () => {
+    setExportingExecXlsx(true);
+    try {
+      await generateExecutiveReportExcel({
+        monthKey: execMonth || 'ALL',
+        generatedBy: currentUserLabel,
+        workers,
+        certificates,
+        morbidityRecords,
+        immunizationWorkers,
+        priorityWorkers,
+        botiquinInspections,
+        inventoryItems,
+        safetyData: effectiveSafetyData,
+      });
+      onNotify?.('Informe Ejecutivo Mensual Excel descargado correctamente.', 'success');
+    } catch {
+      onNotify?.('No se pudo generar el Informe Ejecutivo Excel.', 'error');
+    } finally {
+      setExportingExecXlsx(false);
+    }
+  };
 
   useEffect(() => {
     if (!initialViewRequest) return;
@@ -1309,6 +1386,35 @@ export function TotalStatisticsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 no-print">
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Mes:</span>
+            <input
+              type="month"
+              value={execMonth}
+              onChange={(e) => setExecMonth(e.target.value)}
+              className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={exportingExecPdf}
+            onClick={() => void handleExportExecutivePdf()}
+            className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition shadow-sm"
+            title="Descargar Informe Ejecutivo Mensual en PDF (1 clic)"
+          >
+            <Award className="w-4 h-4" />
+            <span>{exportingExecPdf ? 'Generando...' : 'Informe Ejecutivo PDF'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={exportingExecXlsx}
+            onClick={() => void handleExportExecutiveExcel()}
+            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition shadow-sm"
+            title="Descargar Informe Ejecutivo Mensual en Excel (1 clic)"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>{exportingExecXlsx ? 'Exportando...' : 'Informe Ejecutivo Excel'}</span>
+          </button>
           <button
             type="button"
             disabled={exportingPdf}
@@ -1331,47 +1437,56 @@ export function TotalStatisticsView({
       </div>
 
       {/* Selector de Vistas Estadísticas */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-2 flex flex-wrap gap-1.5 no-print">
-        {[
+      <SegmentedTabs
+        ariaLabel="Vistas de Estadística Total"
+        value={activeSubTab}
+        onChange={setActiveSubTab}
+        gridClassName="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+        className="no-print shadow-sm"
+        items={[
           {
-            id: 'overview' as const,
+            id: 'overview',
             label: 'General Integral',
             icon: <BarChart3 className="w-4 h-4" />,
           },
           {
-            id: 'companies' as const,
+            id: 'companies',
             label: 'Por Empresa',
             icon: <Building2 className="w-4 h-4" />,
           },
           {
-            id: 'areas' as const,
+            id: 'areas',
             label: 'Por Áreas',
             icon: <Layers className="w-4 h-4" />,
           },
           {
-            id: 'individual' as const,
-            label: 'Individual (Anual por Paciente)',
+            id: 'individual',
+            label: 'Individual (Anual)',
+            title: 'Individual (Anual por Paciente)',
             icon: <UserCheck className="w-4 h-4" />,
           },
-        ].map((tab) => {
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveSubTab(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition cursor-pointer ${
-                isActive
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+          {
+            id: 'safety',
+            label: 'Accidentabilidad',
+            title: 'Accidentabilidad y Ausentismo',
+            icon: <ShieldCheck className="w-4 h-4" />,
+          },
+        ]}
+      />
+
+      {activeSubTab === 'safety' && (
+        <SafetyIndicatorsPanel
+          data={effectiveSafetyData}
+          workers={workers}
+          canEdit={canEditSafety && Boolean(onSaveSafetyData)}
+          onSave={async (next, auditDetail) => {
+            if (onSaveSafetyData) {
+              await onSaveSafetyData(next, auditDetail);
+            }
+          }}
+          onNotify={(msg, type) => onNotify?.(msg, type)}
+        />
+      )}
 
       {activeSubTab === 'companies' && (
         <CompanyStatsPanel

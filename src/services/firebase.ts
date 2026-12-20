@@ -16,6 +16,9 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   doc,
   getDoc,
@@ -39,6 +42,7 @@ const firebaseConfig = {
 
 export const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
+  PUBLIC_CERTS: 'certificados_publicos',
   USERS: 'usuarios_autorizados',
   WORKERS: 'trabajadores_pecs',
   CONFIG: 'configuracion_sso',
@@ -68,11 +72,20 @@ export function getDb(): Firestore | null {
   const app = ensureApp();
   if (!app) return null;
   try {
-    dbInstance = getFirestore(app);
+    dbInstance = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
     return dbInstance;
-  } catch (err) {
-    console.error('Firestore init failed:', err);
-    return null;
+  } catch {
+    try {
+      dbInstance = getFirestore(app);
+      return dbInstance;
+    } catch (err) {
+      console.error('Firestore init failed:', err);
+      return null;
+    }
   }
 }
 

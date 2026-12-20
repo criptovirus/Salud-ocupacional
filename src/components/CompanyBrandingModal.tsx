@@ -4,6 +4,7 @@ import {
   Check,
   FileCode2,
   Image as ImageIcon,
+  QrCode,
   RotateCcw,
   Sparkles,
   Stethoscope,
@@ -26,6 +27,7 @@ import {
   type BrandLogoMode,
 } from '../utils/brandingConfig';
 import { useProjectTitles } from '../context/ProjectTitlesContext';
+import { SegmentedTabs } from './SegmentedTabs';
 
 interface CompanyBrandingModalProps {
   open: boolean;
@@ -52,7 +54,7 @@ const CODE_ROWS: CodeRowDef[] = [
   {
     key: 'dm18',
     label: 'Exámenes Ocupacionales / Historia Clínica',
-    moduleHint: 'Matriz EMO de 56 columnas, ficha y estadísticas',
+    moduleHint: 'Exámenes ocupacionales, ficha y estadísticas',
     placeholder: 'Ej. ACME-SSA-DM-18',
   },
   {
@@ -91,6 +93,14 @@ const CODE_ROWS: CodeRowDef[] = [
     label: 'Informe de Inventario de Insumos',
     moduleHint: 'Encabezado de PDF y Excel de inventario',
     placeholder: 'Ej. ACME-SSA-INV-01',
+    revPlaceholder: 'Ej. Rev. 01',
+  },
+  {
+    key: 'certReport',
+    revKey: 'certReportRev',
+    label: 'Informe de Certificados Alto Riesgo',
+    moduleHint: 'Encabezado de PDF y Excel estadístico de alto riesgo',
+    placeholder: 'Ej. ACME-SSA-AR-01',
     revPlaceholder: 'Ej. Rev. 01',
   },
 ];
@@ -189,6 +199,8 @@ export function CompanyBrandingModal({
             botiquinesRev: draft.codes.botiquinesRev.trim(),
             inventario: draft.codes.inventario.trim(),
             inventarioRev: draft.codes.inventarioRev.trim(),
+            certReport: draft.codes.certReport.trim(),
+            certReportRev: draft.codes.certReportRev.trim(),
           },
         },
         syncTitles
@@ -255,31 +267,26 @@ export function CompanyBrandingModal({
         </div>
 
         {/* Tabs */}
-        <div className="px-5 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('company')}
-            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'company'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            <span>Empresa y Logo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('codes')}
-            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'codes'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <FileCode2 className="w-4 h-4" />
-            <span>Códigos Documentales ({CODE_ROWS.length})</span>
-          </button>
+        <div className="px-5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+          <SegmentedTabs
+            ariaLabel="Secciones de configuración de empresa"
+            value={activeTab}
+            onChange={setActiveTab}
+            gridClassName="grid-cols-1 sm:grid-cols-2"
+            items={[
+              {
+                id: 'company',
+                label: 'Empresa y Logo',
+                icon: <Building2 className="w-4 h-4" />,
+              },
+              {
+                id: 'codes',
+                label: 'Códigos Documentales',
+                count: CODE_ROWS.length,
+                icon: <FileCode2 className="w-4 h-4" />,
+              },
+            ]}
+          />
         </div>
 
         {/* Body */}
@@ -446,6 +453,54 @@ export function CompanyBrandingModal({
                     />
                     <span>Incluir logotipo en reportes PDF y formatos Excel</span>
                   </label>
+                </div>
+
+                {/* Sección Código QR */}
+                <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        draft.qrEnabled !== false
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <QrCode className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        Códigos QR y Envío por WhatsApp
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                        {draft.qrEnabled !== false
+                          ? 'Habilitado: se incluyen códigos QR en certificados PDF, etiquetas QR y botón de WhatsApp QR.'
+                          : 'Deshabilitado: oculta códigos QR en certificados PDF, etiquetas QR de botiquines y envío por WhatsApp.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.qrEnabled !== false}
+                    aria-label="Habilitar o deshabilitar códigos QR"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        qrEnabled: prev.qrEnabled === false,
+                      }))
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                      draft.qrEnabled !== false
+                        ? 'bg-emerald-600'
+                        : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                        draft.qrEnabled !== false ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
                 </div>
               </div>
 

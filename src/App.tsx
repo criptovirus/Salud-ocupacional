@@ -185,10 +185,29 @@ import {
 import {
   appendAuditEntry,
   clearAuditLog,
+  extractAuditLogFromMorbidityDocs,
   loadAuditLog,
   mergeAuditLogs,
+  saveAuditLog,
+  syncAuditLogToCloud,
   type FullSystemBackupPayload,
 } from './utils/auditLog';
+import {
+  extractSafetyDataFromMorbidityDocs,
+  loadSafetyDataLocal,
+  saveSafetyDataCloud,
+  saveSafetyDataLocal,
+  type SafetyIndicatorsData,
+} from './utils/safetyMetrics';
+import {
+  clearOfflinePendingByModule,
+  enqueueOfflinePending,
+  getIsBrowserOnline,
+  loadOfflineQueue,
+  OFFLINE_QUEUE_EVENT,
+  type OfflineSyncItem,
+} from './utils/offlineQueue';
+import type { ReplenishLineRequest } from './components/BotiquinReplenishModal';
 import {
   loadStandaloneDm18Rows,
   saveStandaloneDm18Rows,
@@ -229,6 +248,11 @@ const CertificateForm = lazy(() =>
 const CertificatePreviewModal = lazy(() =>
   import('./components/CertificatePreviewModal').then((m) => ({
     default: m.CertificatePreviewModal,
+  }))
+);
+const PublicCertificateView = lazy(() =>
+  import('./components/PublicCertificateView').then((m) => ({
+    default: m.PublicCertificateView,
   }))
 );
 const CertificateRecordsView = lazy(() =>
@@ -327,6 +351,7 @@ const CompanyBrandingModal = lazy(() =>
 
 const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
+  PUBLIC_CERTS: 'certificados_publicos',
   USERS: 'usuarios_autorizados',
   WORKERS: 'trabajadores_pecs',
   CONFIG: 'configuracion_sso',
@@ -1122,9 +1147,18 @@ export default function App() {
     useState<OpenWorkerTarget | null>(null);
   const [totalStatsRequest, setTotalStatsRequest] = useState<{
     key: number;
-    tab?: 'overview' | 'companies' | 'areas' | 'individual';
+    tab?: 'overview' | 'companies' | 'areas' | 'individual' | 'safety';
     workerId?: string;
   } | null>(null);
+  const [botiquinQrFilter, setBotiquinQrFilter] = useState<string>('');
+  const [publicCertToken, setPublicCertToken] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    if (rawHash.startsWith('verify-cert=')) {
+      return decodeURIComponent(rawHash.slice('verify-cert='.length)).trim();
+    }
+    return '';
+  });
   const [clinicalHistoryModeRequest, setClinicalHistoryModeRequest] = useState<{
     key: number;
     mode: 'individual' | 'dm18';
@@ -1135,6 +1169,36 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [systemToolsOpen, setSystemToolsOpen] = useState(false);
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(() => loadAuditLog());
+  const [safetyData, setSafetyData] = useState<SafetyIndicatorsData>(() =>
+    loadSafetyDataLocal()
+  );
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
+    getIsBrowserOnline()
+  );
+  const [offlineQueue, setOfflineQueue] = useState<OfflineSyncItem[]>(() =>
+    loadOfflineQueue()
+  );
+  const auditSyncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncQueue = () => setOfflineQueue(loadOfflineQueue());
+    const onOnline = () => {
+      setIsBrowserOnline(true);
+      syncQueue();
+    };
+    const onOffline = () => {
+      setIsBrowserOnline(false);
+      syncQueue();
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, syncQueue);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, syncQueue);
+    };
+  }, []);
 
   const logAudit = useCallback(
     (module: string, action: AuditLogEntry['action'], detail: string) => {
@@ -1147,9 +1211,65 @@ export default function App() {
         detail,
       });
       setAuditLog(next);
+      if (currentUser && currentUser.role !== 'supervisor') {
+        if (auditSyncTimerRef.current) {
+          window.clearTimeout(auditSyncTimerRef.current);
+        }
+        auditSyncTimerRef.current = window.setTimeout(() => {
+          void syncAuditLogToCloud(next);
+        }, 1200);
+      }
     },
     [currentUser]
   );
+
+  // Public QR route listener (#verify-cert=...) works WITHOUT login
+  useEffect(() => {
+    const syncPublicQrHash = () => {
+      const rawHash = (window.location.hash || '').replace(/^#/, '');
+      if (rawHash.startsWith('verify-cert=')) {
+        const token = decodeURIComponent(rawHash.slice('verify-cert='.length)).trim();
+        setPublicCertToken(token);
+      }
+    };
+    window.addEventListener('hashchange', syncPublicQrHash);
+    return () => window.removeEventListener('hashchange', syncPublicQrHash);
+  }, []);
+
+  // Hash-route handler for scannable QR codes when logged in (#verify-cert=... and #botiquin=...)
+  useEffect(() => {
+    if (!currentUser) return;
+    const handleHashRoute = () => {
+      const rawHash = (window.location.hash || '').replace(/^#/, '');
+      if (!rawHash) return;
+      if (rawHash.startsWith('verify-cert=')) {
+        const target = decodeURIComponent(rawHash.slice('verify-cert='.length)).trim();
+        if (!target) return;
+        const found = recordsRef.current.find(
+          (r) =>
+            r.id === target ||
+            r.regNumber === target ||
+            r.regNumber.replace(/[^a-zA-Z0-9_-]+/g, '_') === target
+        );
+        if (found) {
+          setPreviewCert(found);
+          setPublicCertToken('');
+          notify(`Certificado ${found.regNumber} verificado por QR.`, 'success');
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+      } else if (rawHash.startsWith('botiquin=')) {
+        const target = decodeURIComponent(rawHash.slice('botiquin='.length)).trim();
+        if (!target) return;
+        setActiveTab('botiquines');
+        setBotiquinQrFilter(target);
+        notify(`Mostrando botiquín consultado por QR: ${target}`, 'info');
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    };
+    handleHashRoute();
+    window.addEventListener('hashchange', handleHashRoute);
+    return () => window.removeEventListener('hashchange', handleHashRoute);
+  }, [currentUser, records.length, notify]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -2009,6 +2129,24 @@ export default function App() {
                     void fb.commitCloudBatch(ops);
                   }
                 }
+              }
+
+              // Indicadores de Accidentabilidad y Ausentismo
+              const rawMorbDocs = cloudDocs as unknown as Array<{ id: string } & Record<string, unknown>>;
+              const cloudSafety = extractSafetyDataFromMorbidityDocs(rawMorbDocs);
+              if (cloudSafety) {
+                setSafetyData(cloudSafety);
+                saveSafetyDataLocal(cloudSafety);
+              }
+
+              // Historial de Auditoría en la nube (sin listener adicional)
+              const cloudAudit = extractAuditLogFromMorbidityDocs(rawMorbDocs);
+              if (cloudAudit && cloudAudit.length > 0) {
+                setAuditLog((prev) => {
+                  const merged = mergeAuditLogs(prev, cloudAudit);
+                  saveAuditLog(merged);
+                  return merged;
+                });
               }
             }
           ),
@@ -3170,10 +3308,13 @@ export default function App() {
       if (allOps.length > 0) {
         const res = await fb.commitCloudBatch(allOps);
         if (!res.ok) {
+          enqueueOfflinePending('botiquines', `Botiquines (${nextInspections.length} insp.)`);
           notify(
-            `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+            `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error}`,
             'error'
           );
+        } else {
+          clearOfflinePendingByModule('botiquines');
         }
       }
     },
@@ -3221,14 +3362,144 @@ export default function App() {
       if (ops.length > 0) {
         const res = await fb.commitCloudBatch(ops);
         if (!res.ok) {
+          enqueueOfflinePending('inventario', `Inventario (${normalizedItems.length} insumos)`);
           notify(
-            `Guardado localmente. Error al sincronizar Firebase: ${res.error}`,
+            `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error}`,
             'error'
           );
+        } else {
+          clearOfflinePendingByModule('inventario');
         }
       }
     },
     [currentUser, logAudit, notify]
+  );
+
+  const handleSaveSafetyData = useCallback(
+    async (next: SafetyIndicatorsData, auditDetail?: string) => {
+      setSafetyData(next);
+      saveSafetyDataLocal(next);
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Seguridad / Accidentabilidad',
+        'update',
+        auditDetail ||
+          `Indicadores actualizados (${next.accidents.length} eventos · ${next.absences.length} ausentismos)`
+      );
+      const res = await saveSafetyDataCloud(next);
+      if (!res.ok) {
+        enqueueOfflinePending('seguridad', 'Indicadores de Accidentabilidad y Ausentismo');
+        notify(
+          `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error || 'sin conexión'}`,
+          'error'
+        );
+      } else {
+        clearOfflinePendingByModule('seguridad');
+      }
+    },
+    [currentUser, logAudit, notify]
+  );
+
+  const handleReplenishBotiquinFromInventory = useCallback(
+    async (
+      inspection: BotiquinInspection,
+      requests: ReplenishLineRequest[],
+      markAsOk: boolean
+    ) => {
+      if (requests.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const today = nowIso.slice(0, 10);
+      const hhmm = new Date().toTimeString().slice(0, 5);
+      const kitLabel = (inspection.registroPlaca || inspection.ubicacion || 'Botiquín').trim();
+      const destLabel = `Botiquín ${kitLabel}`;
+
+      const itemsMap = new Map(inventoryItemsRef.current.map((it) => [it.id, { ...it }]));
+      const newMovements: InventoryMovement[] = [];
+
+      requests.forEach((req, idx) => {
+        const inv = itemsMap.get(req.inventoryItemId);
+        if (!inv) return;
+        const stockBefore = Number(inv.stock) || 0;
+        const qty = Math.max(1, Number(req.quantity) || 1);
+        const stockAfter = Math.max(0, stockBefore - qty);
+        inv.stock = stockAfter;
+        inv.updatedAt = nowIso;
+        itemsMap.set(inv.id, inv);
+        newMovements.push({
+          id: `mov_bot_${Date.now()}_${idx}`,
+          itemId: inv.id,
+          itemName: inv.name,
+          unit: inv.unit,
+          type: 'salida',
+          quantity: qty,
+          stockBefore,
+          stockAfter,
+          fecha: today,
+          hora: hhmm,
+          destination: destLabel,
+          responsible: currentUser?.fullName || currentUser?.email || 'SSO',
+          reference: `Reposición automática (${kitLabel})`,
+          notes: `Reposición de "${req.botiquinItemName}" desde inspección ${inspection.fecha}`,
+          createdBy: currentUser?.email || currentUser?.uid || 'sso',
+          createdAt: nowIso,
+        });
+      });
+
+      const nextInventoryItems = Array.from(itemsMap.values());
+      const nextInventoryMovements = [
+        ...newMovements,
+        ...inventoryMovementsRef.current,
+      ];
+      const nextDestinations = Array.from(
+        new Set([...inventoryDestinationsRef.current, destLabel])
+      );
+
+      await handleSaveInventory(
+        nextInventoryItems,
+        nextInventoryMovements,
+        nextDestinations
+      );
+
+      if (markAsOk) {
+        const requestByIndex = new Map(requests.map((r) => [r.itemIndex, r]));
+        const nextInspections = botiquinInspectionsRef.current.map((ins) => {
+          if (ins.id !== inspection.id) return ins;
+          return {
+            ...ins,
+            updatedAt: nowIso,
+            items: ins.items.map((entry, idx) => {
+              const req = requestByIndex.get(idx);
+              if (!req) return entry;
+              return {
+                ...entry,
+                actualQty: Math.max(entry.minQty, (Number(entry.actualQty) || 0) + req.quantity),
+                status: 'OK' as const,
+                observation: entry.observation
+                  ? `${entry.observation} | Repuesto desde Inventario (${today})`
+                  : `Repuesto desde Inventario (${today})`,
+              };
+            }),
+          };
+        });
+        await handleSaveBotiquines(
+          nextInspections,
+          botiquinLocationsRef.current,
+          botiquinResponsablesRef.current,
+          botiquinCatalogRef.current
+        );
+      }
+
+      logAudit(
+        'Botiquines ↔ Inventario',
+        'update',
+        `Reposición de ${requests.length} insumo(s) hacia ${destLabel}${markAsOk ? ' (marcados OK)' : ''}`
+      );
+      notify(
+        `Reposición registrada: ${requests.length} salida(s) descontadas de Inventario hacia ${destLabel}.`,
+        'success'
+      );
+    },
+    [currentUser, handleSaveBotiquines, handleSaveInventory, logAudit, notify]
   );
 
   const handleSyncBotiquinesSection = useCallback(async () => {
@@ -3510,14 +3781,88 @@ export default function App() {
     return `${prefix}${y}-${String(max + 1).padStart(3, '0')}`;
   }, [records, branding.codes.certPrefix]);
 
+  const publishPublicCertMirror = useCallback(async (cert: CertificateRecord) => {
+    try {
+      const [{ buildPublicCertKey }, fb] = await Promise.all([
+        import('./utils/qrCodeHelper'),
+        import('./services/firebase'),
+      ]);
+      const publicKey = buildPublicCertKey(cert);
+      if (!publicKey) return;
+      await fb.saveDocToCloud(
+        COLLECTIONS.PUBLIC_CERTS,
+        publicKey,
+        fb.sanitizeForFirestore(cert as unknown as Record<string, unknown>)
+      );
+    } catch {
+      // Non-blocking mirror sync
+    }
+  }, []);
+
   const downloadPdfAsync = useCallback(
     async (cert: CertificateRecord) => {
+      if (currentUser && currentUser.role !== 'supervisor') {
+        void publishPublicCertMirror(cert);
+      }
       const { generateCertificatePdf } = await import('./utils/pdfGenerators');
       await generateCertificatePdf(cert);
       notify(`PDF ${cert.regNumber} descargado.`, 'success');
     },
-    [notify]
+    [notify, currentUser, publishPublicCertMirror]
   );
+
+  useEffect(() => {
+    if (!previewCert || !currentUser || currentUser.role === 'supervisor') return;
+    void publishPublicCertMirror(previewCert);
+  }, [previewCert, currentUser, publishPublicCertMirror]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'supervisor' || records.length === 0) return;
+    const syncFlagKey = 'sdso_public_certs_synced_v1';
+    try {
+      if (window.localStorage.getItem(syncFlagKey) === 'done') return;
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    const runOneTimeSync = async () => {
+      try {
+        const [{ buildPublicCertKey }, fb] = await Promise.all([
+          import('./utils/qrCodeHelper'),
+          import('./services/firebase'),
+        ]);
+        if (cancelled) return;
+        const ops = records
+          .slice(0, 100)
+          .map((cert) => {
+            const key = buildPublicCertKey(cert);
+            if (!key) return null;
+            return {
+              type: 'set' as const,
+              colName: COLLECTIONS.PUBLIC_CERTS,
+              docId: key,
+              data: cert as unknown as Record<string, unknown>,
+            };
+          })
+          .filter((op): op is NonNullable<typeof op> => Boolean(op));
+        if (ops.length === 0) return;
+        const res = await fb.commitCloudBatch(ops);
+        if (res.ok && !cancelled) {
+          try {
+            window.localStorage.setItem(syncFlagKey, 'done');
+          } catch {
+            // ignore storage errors
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+    void runOneTimeSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, records]);
 
   const handleSaveCertificate = async (
     cert: CertificateRecord,
@@ -3568,6 +3913,7 @@ export default function App() {
     );
     if (cloudRes.ok) {
       setCloudStatus({ online: true, label: 'Conectado: aptos-medicos' });
+      void publishPublicCertMirror(cert);
     }
 
     const isExistingCert = recordsRef.current.some((r) => r.id === cert.id);
@@ -3622,6 +3968,13 @@ export default function App() {
         );
         const fb = await import('./services/firebase');
         await fb.deleteDocFromCloud(COLLECTIONS.CERTIFICATES, id);
+        if (targetCert) {
+          const { buildPublicCertKey } = await import('./utils/qrCodeHelper');
+          const publicKey = buildPublicCertKey(targetCert);
+          if (publicKey) {
+            await fb.deleteDocFromCloud(COLLECTIONS.PUBLIC_CERTS, publicKey);
+          }
+        }
         notify('Certificado eliminado.', 'info');
       },
       'Eliminar'
@@ -3645,8 +3998,13 @@ export default function App() {
           `Vació todos los certificados (${ids.length} registros eliminados)`
         );
         const fb = await import('./services/firebase');
-        for (const id of ids) {
-          await fb.deleteDocFromCloud(COLLECTIONS.CERTIFICATES, id);
+        const { buildPublicCertKey } = await import('./utils/qrCodeHelper');
+        for (const r of records) {
+          await fb.deleteDocFromCloud(COLLECTIONS.CERTIFICATES, r.id);
+          const publicKey = buildPublicCertKey(r);
+          if (publicKey) {
+            await fb.deleteDocFromCloud(COLLECTIONS.PUBLIC_CERTS, publicKey);
+          }
         }
         notify('Base de datos vaciada.', 'success');
       },
@@ -4488,7 +4846,22 @@ export default function App() {
       onSaveBranding={handleSaveBranding}
       onResetBranding={handleResetBranding}
     >
-      {!currentUser ? (
+      {!currentUser && publicCertToken ? (
+        <Suspense fallback={<ViewLoader />}>
+          <PublicCertificateView
+            token={publicCertToken}
+            localRecords={records}
+            onBackToLogin={() => {
+              setPublicCertToken('');
+              window.history.replaceState(
+                null,
+                '',
+                window.location.pathname + window.location.search
+              );
+            }}
+          />
+        </Suspense>
+      ) : !currentUser ? (
         <>
           <LoginScreen
             isLoadingSession={!authReady}
@@ -5362,6 +5735,9 @@ export default function App() {
                 onSaveBotiquines={handleSaveBotiquines}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
+                inventoryItems={inventoryItems}
+                onReplenishFromInventory={handleReplenishBotiquinFromInventory}
+                initialBotiquinFilter={botiquinQrFilter}
               />
             )}
 
@@ -5542,12 +5918,18 @@ export default function App() {
                 isDark={isDark}
                 initialViewRequest={totalStatsRequest}
                 onNotify={notify}
+                safetyData={safetyData}
+                canEditSafety={canEdit}
+                onSaveSafetyData={handleSaveSafetyData}
+                currentUserLabel={currentUser.fullName || currentUser.email || 'Usuario SSO'}
               />
             )}
 
             {activeTab === 'records' && (
               <CertificateRecordsView
                 records={records}
+                workers={workers}
+                currentUserName={currentUser.fullName}
                 canEdit={canEdit}
                 isAdmin={isAdmin}
                 onOpenPreview={(cert) => setPreviewCert(cert)}
@@ -5558,6 +5940,13 @@ export default function App() {
                 onDelete={handleDeleteCertificate}
                 onClearAll={handleClearAllCertificates}
                 onNotify={notify}
+                onEnsurePublished={
+                  canEdit
+                    ? (cert) => {
+                        void publishPublicCertMirror(cert);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -5587,6 +5976,14 @@ export default function App() {
             }}
             onEdit={(cert) => handleEditCertificateFrom(cert, activeTab)}
             onDelete={handleDeleteCertificate}
+            onNotify={notify}
+            onEnsurePublished={
+              canEdit
+                ? (cert) => {
+                    void publishPublicCertMirror(cert);
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -5741,6 +6138,27 @@ export default function App() {
       />
 
       <OfflineIndicator />
+
+      {(!isBrowserOnline || offlineQueue.length > 0) && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-4 z-40 max-w-sm rounded-xl border border-amber-400/50 bg-amber-950/95 text-amber-100 px-3.5 py-2.5 shadow-xl text-xs flex items-center gap-2.5 no-print"
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          <div className="leading-snug">
+            <div className="font-bold">
+              {!isBrowserOnline
+                ? 'Modo sin conexión activo'
+                : `${offlineQueue.length} cambio(s) pendiente(s) de sincronizar`}
+            </div>
+            <div className="text-[11px] text-amber-200/85">
+              {!isBrowserOnline
+                ? 'Tus registros se guardan localmente y se sincronizarán al volver la red.'
+                : 'Se subirán automáticamente cuando se restablezca la conexión con Firebase.'}
+            </div>
+          </div>
+        </div>
+      )}
 
       {welcomeBanner && (
         <div

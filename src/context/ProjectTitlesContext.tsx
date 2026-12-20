@@ -262,24 +262,24 @@ export const PROJECT_TITLE_DEFINITIONS: ProjectTitleDefinition[] = [
   },
   {
     id: 'dm18.title',
-    category: 'Directorio, Historia Clínica y DM-18',
+    category: 'Directorio, Historia Clínica y Exámenes Ocupacionales',
     kind: 'title',
-    label: 'Título de módulo PECS-SSA-DM-18',
-    defaultText: 'PECS-SSA-DM-18',
+    label: 'Título de módulo Exámenes Ocupacionales',
+    defaultText: 'Exámenes Ocupacionales',
   },
   {
     id: 'dm18.subtitle',
-    category: 'Directorio, Historia Clínica y DM-18',
+    category: 'Directorio, Historia Clínica y Exámenes Ocupacionales',
     kind: 'subtitle',
-    label: 'Subtítulo de módulo PECS-SSA-DM-18',
-    defaultText: '| Exámenes Ocupacionales (56 Columnas)',
+    label: 'Subtítulo de módulo Exámenes Ocupacionales',
+    defaultText: '| Registro, matriz y estadísticas',
   },
   {
     id: 'dm18.modalCreateTitle',
-    category: 'Directorio, Historia Clínica y DM-18',
+    category: 'Directorio, Historia Clínica y Exámenes Ocupacionales',
     kind: 'title',
     label: 'Título de ficha Nuevo Examen Ocupacional',
-    defaultText: 'Registrar Nuevo Examen Ocupacional (PECS-SSA-DM-18)',
+    defaultText: 'Registrar Nuevo Examen Ocupacional',
   },
 
   // Áreas, Base de Datos y Usuarios

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import { useProjectTitles } from '../context/ProjectTitlesContext';
 import { getInventarioCodeWithRev } from '../utils/brandingConfig';
@@ -1451,44 +1452,33 @@ export function InventoryView({
 
       {/* Sub-navigation Segmented Control */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/75 dark:bg-slate-800 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setSubTab('stock')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-              subTab === 'stock'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Package className="w-3.5 h-3.5" />
-            <span>Existencias ({items.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('movements')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-              subTab === 'movements'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            <span>Entradas y Salidas ({movements.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('destinations')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-              subTab === 'destinations'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span>Salidas por Lugar ({exitsByDestination.length})</span>
-          </button>
-        </div>
+        <SegmentedTabs
+          ariaLabel="Secciones de inventario"
+          value={subTab}
+          onChange={setSubTab}
+          gridClassName="grid-cols-1 sm:grid-cols-3"
+          className="w-full sm:w-auto sm:min-w-[540px]"
+          items={[
+            {
+              id: 'stock',
+              label: 'Existencias',
+              count: items.length,
+              icon: <Package className="w-3.5 h-3.5" />,
+            },
+            {
+              id: 'movements',
+              label: 'Entradas y Salidas',
+              count: movements.length,
+              icon: <History className="w-3.5 h-3.5" />,
+            },
+            {
+              id: 'destinations',
+              label: 'Salidas por Lugar',
+              count: exitsByDestination.length,
+              icon: <MapPin className="w-3.5 h-3.5" />,
+            },
+          ]}
+        />
 
         {canEdit && items.length === 0 && (
           <button

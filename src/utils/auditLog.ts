@@ -101,6 +101,27 @@ export function clearAuditLog(): AuditLogEntry[] {
   return [];
 }
 
+export function extractAuditLogFromMorbidityDocs(
+  docs: Array<{ id: string } & Record<string, unknown>>
+): AuditLogEntry[] | null {
+  const docItem = docs.find((d) => d.id === 'auditoria_LOG');
+  if (!docItem || !Array.isArray(docItem.entries)) return null;
+  return (docItem.entries as AuditLogEntry[]).filter(
+    (item): item is AuditLogEntry =>
+      Boolean(item && typeof item === 'object' && typeof item.id === 'string')
+  );
+}
+
+export async function syncAuditLogToCloud(
+  entries: AuditLogEntry[]
+): Promise<{ ok: boolean; error?: string }> {
+  const { COLLECTIONS, saveDocToCloud } = await import('../services/firebase');
+  return saveDocToCloud(COLLECTIONS.MORBIDITY, 'auditoria_LOG', {
+    entries: entries.slice(0, 120),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 function escapeCsvCell(value: unknown): string {
   let str = String(value ?? '');
   if (/^[=+\-@\t\r]/.test(str)) {

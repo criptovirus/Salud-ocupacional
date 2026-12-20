@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { Edit2, Eye, FileDown, FileSpreadsheet, Trash2 } from 'lucide-react';
-import type { CertificateRecord } from '../types/sso';
+import { Edit2, Eye, FileDown, FileSpreadsheet, MessageCircle, Trash2 } from 'lucide-react';
+import type { CertificateRecord, WorkerProfile } from '../types/sso';
 import { ValidityBadge } from './SsoDashboard';
 import { EditableText } from './EditableText';
 import { getBrandConfig, sanitizeFilenameToken } from '../utils/brandingConfig';
+import { CertificateQrShareModal } from './CertificateQrShareModal';
+import { useProjectTitles } from '../context/ProjectTitlesContext';
 
 interface CertificateRecordsViewProps {
   records: CertificateRecord[];
+  workers?: WorkerProfile[];
+  currentUserName?: string;
   canEdit: boolean;
   isAdmin: boolean;
   onOpenPreview: (cert: CertificateRecord) => void;
@@ -15,10 +19,13 @@ interface CertificateRecordsViewProps {
   onDelete: (id: string) => void;
   onClearAll: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  onEnsurePublished?: (cert: CertificateRecord) => void;
 }
 
 export function CertificateRecordsView({
   records,
+  workers = [],
+  currentUserName,
   canEdit,
   isAdmin,
   onOpenPreview,
@@ -27,9 +34,14 @@ export function CertificateRecordsView({
   onDelete,
   onClearAll,
   onNotify,
+  onEnsurePublished,
 }: CertificateRecordsViewProps) {
+  const { branding } = useProjectTitles();
+  const qrEnabled = branding.qrEnabled !== false;
   const [searchQuery, setSearchQuery] = useState('');
   const [riskFilter, setRiskFilter] = useState('ALL');
+  const [exportingReport, setExportingReport] = useState<'pdf' | 'excel' | null>(null);
+  const [shareCert, setShareCert] = useState<CertificateRecord | null>(null);
 
   const filtered = records.filter((r) => {
     const q = searchQuery.toLowerCase().trim();
@@ -109,11 +121,95 @@ export function CertificateRecordsView({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={exportingReport !== null}
+            onClick={async () => {
+              if (filtered.length === 0) {
+                onNotify('No hay certificados para generar el informe.', 'info');
+                return;
+              }
+              setExportingReport('pdf');
+              try {
+                const { generateHighRiskReportPdf } = await import(
+                  '../utils/highRiskReportExport'
+                );
+                const riskLabel =
+                  riskFilter === 'ALL'
+                    ? 'Todos los riesgos'
+                    : riskFilter === 'electrico'
+                      ? 'Riesgo Eléctrico'
+                      : riskFilter === 'alturas'
+                        ? 'Trabajo en Alturas'
+                        : 'Espacios Confinados';
+                await generateHighRiskReportPdf({
+                  records: filtered,
+                  workers,
+                  filterLabel: searchQuery.trim()
+                    ? `${riskLabel} · Búsqueda: "${searchQuery.trim()}"`
+                    : riskLabel,
+                  generatedBy: currentUserName,
+                });
+                onNotify('Informe PDF estadístico de Alto Riesgo descargado.', 'success');
+              } catch (err) {
+                console.error(err);
+                onNotify('No se pudo generar el informe PDF.', 'error');
+              } finally {
+                setExportingReport(null);
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <FileDown className="w-4 h-4 text-emerald-400" />
+            <span>{exportingReport === 'pdf' ? 'Generando...' : 'Informe PDF'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={exportingReport !== null}
+            onClick={async () => {
+              if (filtered.length === 0) {
+                onNotify('No hay certificados para generar el informe.', 'info');
+                return;
+              }
+              setExportingReport('excel');
+              try {
+                const { generateHighRiskReportExcel } = await import(
+                  '../utils/highRiskReportExport'
+                );
+                const riskLabel =
+                  riskFilter === 'ALL'
+                    ? 'Todos los riesgos'
+                    : riskFilter === 'electrico'
+                      ? 'Riesgo Eléctrico'
+                      : riskFilter === 'alturas'
+                        ? 'Trabajo en Alturas'
+                        : 'Espacios Confinados';
+                await generateHighRiskReportExcel({
+                  records: filtered,
+                  workers,
+                  filterLabel: searchQuery.trim()
+                    ? `${riskLabel} · Búsqueda: "${searchQuery.trim()}"`
+                    : riskLabel,
+                  generatedBy: currentUserName,
+                });
+                onNotify('Informe Excel estadístico de Alto Riesgo descargado.', 'success');
+              } catch (err) {
+                console.error(err);
+                onNotify('No se pudo generar el informe Excel.', 'error');
+              } finally {
+                setExportingReport(null);
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>{exportingReport === 'excel' ? 'Generando...' : 'Informe Excel'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleExportExcel()}
             className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>Exportar Excel (.xlsx)</span>
+            <span>Lista Excel (.xlsx)</span>
           </button>
           {isAdmin && (
             <button
@@ -206,6 +302,16 @@ export function CertificateRecordsView({
                     >
                       <Eye className="w-4 h-4" />
                     </button>
+                    {qrEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => setShareCert(r)}
+                        className="p-1.5 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950 text-emerald-600 dark:text-emerald-400 cursor-pointer"
+                        title="Enviar QR por WhatsApp"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onDownloadPdf(r)}
@@ -241,6 +347,15 @@ export function CertificateRecordsView({
           </tbody>
         </table>
       </div>
+
+      {qrEnabled && (
+        <CertificateQrShareModal
+          cert={shareCert}
+          onClose={() => setShareCert(null)}
+          onNotify={onNotify}
+          onEnsurePublished={onEnsurePublished}
+        />
+      )}
     </div>
   );
 }

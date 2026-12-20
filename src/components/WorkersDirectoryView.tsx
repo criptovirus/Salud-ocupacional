@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ClipboardList,
   Download,
@@ -7,11 +7,14 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  FolderOpen,
+  FolderPlus,
   RotateCcw,
   Save,
   Search,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
 import {
@@ -34,6 +37,16 @@ import {
   recordFieldPhrase,
   removeFieldPhrase,
 } from '../utils/fieldSuggestions';
+import {
+  WORKER_SUBFOLDERS,
+  clearSavedBaseDirectoryHandle,
+  createWorkerFolderStructure,
+  ensureDirectoryWritePermission,
+  getDirectoryPermissionState,
+  isFileSystemAccessSupported,
+  loadSavedBaseDirectoryHandle,
+  pickBaseDirectory,
+} from '../utils/workerLocalFolders';
 
 interface WorkersDirectoryViewProps {
   workers: WorkerProfile[];
@@ -112,6 +125,91 @@ export function WorkersDirectoryView({
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
     loadFieldHistory()
   );
+
+  // Local PC folder creation (File System Access API — Chrome / Edge)
+  const fsSupported = useMemo(() => isFileSystemAccessSupported(), []);
+  const [baseDirHandle, setBaseDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [dirPermission, setDirPermission] = useState<'granted' | 'prompt' | 'denied'>('prompt');
+  const [autoCreateFolder, setAutoCreateFolder] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('sdso_auto_create_worker_folder_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (!fsSupported) return;
+    let active = true;
+    void loadSavedBaseDirectoryHandle().then(async (handle) => {
+      if (!active || !handle) return;
+      const perm = await getDirectoryPermissionState(handle);
+      if (!active) return;
+      setBaseDirHandle(handle);
+      setDirPermission(perm);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fsSupported]);
+
+  const handleToggleAutoCreateFolder = (checked: boolean) => {
+    setAutoCreateFolder(checked);
+    try {
+      localStorage.setItem('sdso_auto_create_worker_folder_v1', String(checked));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handlePickBaseFolder = async () => {
+    try {
+      const handle = await pickBaseDirectory();
+      const perm = await getDirectoryPermissionState(handle);
+      setBaseDirHandle(handle);
+      setDirPermission(perm);
+      onNotify(
+        `Carpeta destino seleccionada: "${handle.name}". Se creará una carpeta con 3 subcarpetas al registrar nuevos trabajadores.`,
+        'success'
+      );
+    } catch (err) {
+      const domName = (err as { name?: string })?.name;
+      if (domName === 'AbortError') return;
+      if (domName === 'SecurityError') {
+        onNotify(
+          'El navegador bloqueó el selector dentro de esta vista integrada. Abre la app en una pestaña propia de Chrome o Edge.',
+          'info'
+        );
+        return;
+      }
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo seleccionar la carpeta local.',
+        'error'
+      );
+    }
+  };
+
+  const handleActivateFolderPermission = async () => {
+    if (!baseDirHandle) return;
+    const granted = await ensureDirectoryWritePermission(baseDirHandle);
+    setDirPermission(granted ? 'granted' : 'denied');
+    onNotify(
+      granted
+        ? `Permiso activo en "${baseDirHandle.name}".`
+        : 'Permiso no concedido. Vuelve a intentar o elige otra carpeta.',
+      granted ? 'success' : 'info'
+    );
+  };
+
+  const handleClearBaseFolder = async () => {
+    await clearSavedBaseDirectoryHandle();
+    setBaseDirHandle(null);
+    setDirPermission('prompt');
+    onNotify('Carpeta destino desvinculada.', 'info');
+  };
 
   const companyOptions = useMemo(() => {
     const list = companyAreas.map((c) => c.name);
@@ -455,8 +553,32 @@ export function WorkersDirectoryView({
       }
     }
 
+    const isNewWorker = !editingOriginalId && !conflictingById;
     await onUpsertWorker(payload, false, editingOriginalId);
     setFieldHistory(recordFieldPhrase('workers.role', role.trim()));
+
+    if (isNewWorker && autoCreateFolder && baseDirHandle) {
+      const folderRes = await createWorkerFolderStructure(baseDirHandle, cleanName);
+      if (folderRes.ok) {
+        setDirPermission('granted');
+        onNotify(
+          `Carpetas creadas en "${baseDirHandle.name}/${folderRes.folderName}" con las 3 subcarpetas.`,
+          'success'
+        );
+      } else if (folderRes.reason === 'permission') {
+        setDirPermission('prompt');
+        onNotify(
+          `Trabajador guardado, pero falta activar permiso en "${baseDirHandle.name}" para crear sus carpetas.`,
+          'info'
+        );
+      } else {
+        onNotify(
+          `Trabajador guardado. No se pudo crear la carpeta local: ${folderRes.message || 'error desconocido'}.`,
+          'info'
+        );
+      }
+    }
+
     handleResetForm();
   };
 
@@ -874,6 +996,86 @@ export function WorkersDirectoryView({
               Las áreas operativas se filtran automáticamente según la Empresa elegida
             </span>
           </div>
+
+          {/* Configuración de carpeta local automática al registrar nuevo trabajador */}
+          {!editingOriginalId && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                  <FolderPlus className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Crear carpeta del trabajador
+                    </span>
+                    {fsSupported && baseDirHandle && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          dirPermission === 'granted'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {dirPermission === 'granted' ? 'Lista' : 'Requiere permiso'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    {!fsSupported
+                      ? 'Función disponible en Google Chrome o Microsoft Edge (abriendo la app en su propia pestaña).'
+                      : baseDirHandle
+                        ? `Destino: "${baseDirHandle.name}" → Nombre del trabajador (${WORKER_SUBFOLDERS.join(' · ')})`
+                        : `Elige dónde guardar la carpeta del trabajador con: ${WORKER_SUBFOLDERS.join(' · ')}`}
+                  </p>
+                </div>
+              </div>
+
+              {fsSupported && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {baseDirHandle && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer mr-1">
+                      <input
+                        type="checkbox"
+                        checked={autoCreateFolder}
+                        onChange={(e) => handleToggleAutoCreateFolder(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600"
+                      />
+                      <span>Crear al registrar</span>
+                    </label>
+                  )}
+                  {baseDirHandle && dirPermission !== 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleActivateFolderPermission()}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-[11px] font-bold cursor-pointer transition"
+                    >
+                      Activar permiso
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handlePickBaseFolder()}
+                    className="px-3 py-1.5 rounded-lg bg-navy-900 dark:bg-emerald-600 hover:opacity-90 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>{baseDirHandle ? 'Cambiar carpeta' : 'Elegir carpeta'}</span>
+                  </button>
+                  {baseDirHandle && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearBaseFolder()}
+                      title="Quitar carpeta destino"
+                      aria-label="Quitar carpeta destino"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <div className="sm:col-span-2 lg:col-span-2">

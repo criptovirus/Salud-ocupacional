@@ -11,6 +11,7 @@ import {
 import { Chart, registerables } from 'chart.js';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   BarChart3,
   BriefcaseMedical,
   Check,
@@ -25,6 +26,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  QrCode,
   RotateCcw,
   Save,
   Search,
@@ -34,11 +36,13 @@ import {
   X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import {
   getBrandConfig,
   getEffectiveLogoDataUrl,
 } from '../utils/brandingConfig';
+import { useProjectTitles } from '../context/ProjectTitlesContext';
 import {
   BOTIQUIN_CLASSES,
   type BotiquinCatalogItem,
@@ -46,9 +50,19 @@ import {
   type BotiquinInspection,
   type BotiquinItemEntry,
   type BotiquinItemStatus,
+  type InventoryItem,
   type ToastItem,
   type UserAccount,
 } from '../types/sso';
+import {
+  BotiquinReplenishModal,
+  type ReplenishLineRequest,
+} from './BotiquinReplenishModal';
+import {
+  buildBotiquinQrUrl,
+  downloadQrLabelsPdf,
+  generateQrDataUrl,
+} from '../utils/qrCodeHelper';
 import {
   arrayBufferToBase64,
   buildBotiquinTSV,
@@ -95,6 +109,13 @@ interface BotiquinesViewProps {
     confirmLabel?: string
   ) => void;
   onNotify: (message: string, type?: ToastItem['type']) => void;
+  inventoryItems?: InventoryItem[];
+  onReplenishFromInventory?: (
+    inspection: BotiquinInspection,
+    requests: ReplenishLineRequest[],
+    markAsOk: boolean
+  ) => Promise<void> | void;
+  initialBotiquinFilter?: string;
 }
 
 const MONTHS_ES = [
@@ -206,8 +227,16 @@ export function BotiquinesView({
   onSaveBotiquines,
   onRequestConfirm,
   onNotify,
+  inventoryItems = [],
+  onReplenishFromInventory,
+  initialBotiquinFilter,
 }: BotiquinesViewProps) {
+  const { branding } = useProjectTitles();
+  const qrEnabled = branding.qrEnabled !== false;
   const [subTab, setSubTab] = useState<BotiquinSubTab>('dashboard');
+  const [replenishTarget, setReplenishTarget] =
+    useState<BotiquinInspection | null>(null);
+  const [modalQrDataUrl, setModalQrDataUrl] = useState<string>('');
 
   // Dashboard filters
   const [dashClass, setDashClass] = useState<'ALL' | BotiquinClass>('ALL');
@@ -259,6 +288,59 @@ export function BotiquinesView({
   // Official Preview Modal
   const [officialModalRecord, setOfficialModalRecord] =
     useState<BotiquinInspection | null>(null);
+
+  useEffect(() => {
+    if (!initialBotiquinFilter) return;
+    setHistSearch(initialBotiquinFilter);
+    setSubTab('history');
+  }, [initialBotiquinFilter]);
+
+  useEffect(() => {
+    let active = true;
+    if (!officialModalRecord || !qrEnabled) {
+      setModalQrDataUrl('');
+      return;
+    }
+    const qrLabel = (
+      officialModalRecord.registroPlaca ||
+      officialModalRecord.ubicacion ||
+      officialModalRecord.id
+    ).trim();
+    void generateQrDataUrl(buildBotiquinQrUrl(qrLabel), 140)
+      .then((url) => {
+        if (active) setModalQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setModalQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [officialModalRecord, qrEnabled]);
+
+  const handlePrintSingleBotiquinQr = useCallback(
+    async (ins: BotiquinInspection) => {
+      try {
+        const label = (ins.registroPlaca || ins.ubicacion || 'Botiquín').trim();
+        await downloadQrLabelsPdf(
+          [
+            {
+              title: `BOTIQUÍN: ${label}`,
+              subtitle: ins.ubicacion || getEffectiveClass(ins.clasificacion),
+              code: label,
+              footer: `Última rev.: ${formatBotiquinDateDMY(ins.fecha)} · Resp.: ${ins.responsable || 'N/A'}`,
+              qrValue: buildBotiquinQrUrl(label),
+            },
+          ],
+          `Etiqueta_QR_Botiquin_${label.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        );
+        onNotify(`Etiqueta QR generada para ${label}.`, 'success');
+      } catch {
+        onNotify('No se pudo generar la etiqueta QR.', 'error');
+      }
+    },
+    [onNotify]
+  );
 
   // Charts & Signature Canvas Refs
   const locChartCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1689,6 +1771,35 @@ export function BotiquinesView({
     });
   }, [inspections, histClass, histSearch, histMonth]);
 
+  const handlePrintAllBotiquinQrs = useCallback(async () => {
+    const source = filteredHistory.length > 0 ? filteredHistory : inspections;
+    if (source.length === 0) {
+      onNotify('No hay inspecciones de botiquines para generar etiquetas QR.', 'info');
+      return;
+    }
+    const unique = new Map<string, BotiquinInspection>();
+    source.forEach((ins) => {
+      const key = `${getEffectiveClass(ins.clasificacion)}__${(ins.registroPlaca || ins.ubicacion || ins.id).trim().toLowerCase()}`;
+      if (!unique.has(key)) unique.set(key, ins);
+    });
+    const labels = Array.from(unique.values()).map((ins) => {
+      const label = (ins.registroPlaca || ins.ubicacion || 'Botiquín').trim();
+      return {
+        title: `BOTIQUÍN: ${label}`,
+        subtitle: ins.ubicacion || getEffectiveClass(ins.clasificacion),
+        code: label,
+        footer: `Rev.: ${formatBotiquinDateDMY(ins.fecha)} · ${ins.responsable || 'Sin resp.'}`,
+        qrValue: buildBotiquinQrUrl(label),
+      };
+    });
+    try {
+      await downloadQrLabelsPdf(labels, 'Etiquetas_QR_Botiquines_SSO');
+      onNotify(`Hoja PDF generada con ${labels.length} etiquetas QR recortables.`, 'success');
+    } catch {
+      onNotify('No se pudo generar la hoja de etiquetas QR.', 'error');
+    }
+  }, [filteredHistory, inspections, onNotify]);
+
   const filteredCatalog = useMemo(() => {
     if (catalogClassFilter === 'ALL') return kitCatalog;
     return kitCatalog.filter(
@@ -1725,63 +1836,46 @@ export function BotiquinesView({
           </div>
         </div>
 
-        <nav className="flex flex-wrap bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 gap-1">
-          <button
-            type="button"
-            onClick={() => setSubTab('dashboard')}
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-              subTab === 'dashboard'
-                ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>Dashboard</span>
-          </button>
-
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => {
-                if (subTab !== 'form') openNewInspection();
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                subTab === 'form'
-                  ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nueva Inspección</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setSubTab('history')}
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-              subTab === 'history'
-                ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>Historial ({inspections.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('config')}
-            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-              subTab === 'config'
-                ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>Plantilla & Datos</span>
-          </button>
-        </nav>
+        <SegmentedTabs
+          ariaLabel="Vistas de Botiquines"
+          value={subTab}
+          onChange={(next) => {
+            if (next === 'form' && subTab !== 'form') {
+              openNewInspection();
+            } else {
+              setSubTab(next);
+            }
+          }}
+          gridClassName={canEdit ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'}
+          className="w-full xl:w-auto xl:min-w-[560px]"
+          items={[
+            {
+              id: 'dashboard' as BotiquinSubTab,
+              label: 'Dashboard',
+              icon: <BarChart3 className="w-4 h-4" />,
+            },
+            ...(canEdit
+              ? [
+                  {
+                    id: 'form' as BotiquinSubTab,
+                    label: 'Nueva Inspección',
+                    icon: <Plus className="w-4 h-4" />,
+                  },
+                ]
+              : []),
+            {
+              id: 'history' as BotiquinSubTab,
+              label: 'Historial',
+              count: inspections.length,
+              icon: <History className="w-4 h-4" />,
+            },
+            {
+              id: 'config' as BotiquinSubTab,
+              label: 'Plantilla & Datos',
+              icon: <Database className="w-4 h-4" />,
+            },
+          ]}
+        />
       </div>
 
       {/* ==================== VISTA 1: DASHBOARD ANALÍTICO ==================== */}
@@ -2935,6 +3029,16 @@ export function BotiquinesView({
                 onChange={(e) => setHistMonth(e.target.value)}
                 className="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-sm"
               />
+              {qrEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void handlePrintAllBotiquinQrs()}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Etiquetas QR (PDF)</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isExporting}
@@ -3067,6 +3171,28 @@ export function BotiquinesView({
                           >
                             TSV
                           </button>
+                          {qrEnabled && (
+                            <button
+                              type="button"
+                              onClick={() => void handlePrintSingleBotiquinQr(ins)}
+                              title="Descargar etiqueta QR imprimible"
+                              className="px-2 py-1 rounded-lg bg-slate-800/10 dark:bg-slate-200/10 text-slate-700 dark:text-slate-200 hover:bg-slate-800/20 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <QrCode className="w-3 h-3" />
+                              <span>QR</span>
+                            </button>
+                          )}
+                          {canEdit && onReplenishFromInventory && ins.items.some((i) => i.status === 'NO OK' || i.actualQty < i.minQty) && (
+                            <button
+                              type="button"
+                              onClick={() => setReplenishTarget(ins)}
+                              title="Reponer faltantes directamente desde Inventario"
+                              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ArrowRightLeft className="w-3 h-3" />
+                              <span>Reponer</span>
+                            </button>
+                          )}
                           {canEdit && (
                             <>
                               <button
@@ -3299,41 +3425,29 @@ export function BotiquinesView({
             )}
 
             {/* Filtro rápido por clasificación en el catálogo */}
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setCatalogClassFilter('ALL')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                  catalogClassFilter === 'ALL'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                TODAS ({kitCatalog.length})
-              </button>
-              {BOTIQUIN_CLASSES.map((cls) => {
-                const cnt = kitCatalog.filter(
-                  (k) => getEffectiveClass(k.clasificacion) === cls
-                ).length;
-                return (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => {
-                      setCatalogClassFilter(cls);
-                      if (!editingCatalogId) setCatalogClassInput(cls);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                      catalogClassFilter === cls
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    {cls} ({cnt})
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedTabs
+              ariaLabel="Filtrar catálogo de botiquines por clasificación"
+              compact
+              align="between"
+              gridClassName="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+              value={catalogClassFilter}
+              onChange={(cls) => {
+                setCatalogClassFilter(cls);
+                if (cls !== 'ALL' && !editingCatalogId) {
+                  setCatalogClassInput(cls);
+                }
+              }}
+              items={[
+                { id: 'ALL' as const, label: 'TODAS', count: kitCatalog.length },
+                ...BOTIQUIN_CLASSES.map((cls) => ({
+                  id: cls,
+                  label: cls,
+                  count: kitCatalog.filter(
+                    (k) => getEffectiveClass(k.clasificacion) === cls
+                  ).length,
+                })),
+              ]}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {filteredCatalog.length === 0 ? (
@@ -3486,7 +3600,25 @@ export function BotiquinesView({
               <span className="font-bold text-sm">
                 Formato Original Excel · PECS-RE-SSA-09 A (Hoja &quot;Fijo&quot;)
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {qrEnabled && modalQrDataUrl && (
+                  <img
+                    src={modalQrDataUrl}
+                    alt="QR botiquín"
+                    className="w-8 h-8 rounded bg-white p-0.5"
+                    title="Código QR de consulta rápida"
+                  />
+                )}
+                {qrEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePrintSingleBotiquinQr(officialModalRecord)}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Etiqueta QR</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isExporting}
@@ -3814,6 +3946,20 @@ export function BotiquinesView({
             </div>
           </div>
         </div>
+      )}
+
+      {onReplenishFromInventory && (
+        <BotiquinReplenishModal
+          open={Boolean(replenishTarget)}
+          inspection={replenishTarget}
+          inventoryItems={inventoryItems}
+          onClose={() => setReplenishTarget(null)}
+          onConfirm={async (ins, requests, markAsOk) => {
+            await onReplenishFromInventory(ins, requests, markAsOk);
+            setReplenishTarget(null);
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

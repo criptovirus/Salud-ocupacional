@@ -239,7 +239,7 @@ export function Dm18CompanyAreasStatsPanel({
         <div>
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <Building2 className="w-4 h-4 text-emerald-600" />
-            <span>Estadística PECS-SSA-DM-18 por Empresa y sus Áreas ({companyStats.length})</span>
+            <span>Estadística de Exámenes Ocupacionales por Empresa y sus Áreas ({companyStats.length})</span>
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Analiza el cumplimiento, química sanguínea, especiales y antropometría de los exámenes ocupacionales por cada empresa y sus áreas operativas.
@@ -863,7 +863,7 @@ export function Dm18IndividualStatsPanel({
 
           {report.exams.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
-              Este trabajador no tiene exámenes ocupacionales PECS-SSA-DM-18 registrados todavía.
+              Este trabajador no tiene exámenes ocupacionales registrados todavía.
             </div>
           ) : (
             <>
@@ -900,7 +900,7 @@ export function Dm18IndividualStatsPanel({
                 <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                   <h4 className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <Stethoscope className="w-4 h-4 text-emerald-600" />
-                    <span>Historial Comparativo de Exámenes Ocupacionales (PECS-SSA-DM-18)</span>
+                    <span>Historial Comparativo de Exámenes Ocupacionales</span>
                   </h4>
                 </div>
                 <div className="overflow-x-auto">

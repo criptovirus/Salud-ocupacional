@@ -14,6 +14,8 @@ export interface BrandCodes {
   botiquinesRev: string;
   inventario: string;
   inventarioRev: string;
+  certReport: string;
+  certReportRev: string;
 }
 
 export interface BrandConfig {
@@ -25,6 +27,7 @@ export interface BrandConfig {
   logoMode: BrandLogoMode;
   logoDataUrl: string;
   showLogoInExports: boolean;
+  qrEnabled: boolean;
   codes: BrandCodes;
   updatedAt?: string;
 }
@@ -44,6 +47,8 @@ export const DEFAULT_BRAND_CODES: BrandCodes = {
   botiquinesRev: 'Rev. 04',
   inventario: '',
   inventarioRev: '',
+  certReport: '',
+  certReportRev: '',
 };
 
 export const DEFAULT_BRAND_CONFIG: BrandConfig = {
@@ -55,6 +60,7 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   logoMode: 'default',
   logoDataUrl: '',
   showLogoInExports: true,
+  qrEnabled: true,
   codes: { ...DEFAULT_BRAND_CODES },
 };
 
@@ -104,6 +110,8 @@ export function normalizeBrandConfig(raw: unknown): BrandConfig {
     logoDataUrl,
     showLogoInExports:
       typeof obj.showLogoInExports === 'boolean' ? obj.showLogoInExports : true,
+    qrEnabled:
+      typeof obj.qrEnabled === 'boolean' ? obj.qrEnabled : true,
     codes: {
       certPrefix:
         cleanStr(rawCodes.certPrefix, DEFAULT_BRAND_CODES.certPrefix) ||
@@ -126,6 +134,8 @@ export function normalizeBrandConfig(raw: unknown): BrandConfig {
         cleanStr(rawCodes.botiquinesRev, DEFAULT_BRAND_CODES.botiquinesRev),
       inventario: cleanStr(rawCodes.inventario, DEFAULT_BRAND_CODES.inventario),
       inventarioRev: cleanStr(rawCodes.inventarioRev, DEFAULT_BRAND_CODES.inventarioRev),
+      certReport: cleanStr(rawCodes.certReport, DEFAULT_BRAND_CODES.certReport),
+      certReportRev: cleanStr(rawCodes.certReportRev, DEFAULT_BRAND_CODES.certReportRev),
     },
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
   };
@@ -191,6 +201,10 @@ export function getEffectiveLogoDataUrl(
   return DEFAULT_LOGO_DATA_URL;
 }
 
+export function isQrEnabled(cfg: BrandConfig = getBrandConfig()): boolean {
+  return cfg.qrEnabled !== false;
+}
+
 export function getBotiquinesCodeWithRev(cfg: BrandConfig = getBrandConfig()): string {
   return cfg.codes.botiquinesRev
     ? `${cfg.codes.botiquines} (${cfg.codes.botiquinesRev})`
@@ -212,6 +226,13 @@ export function getMorbidityCodeWithRev(cfg: BrandConfig = getBrandConfig()): st
 export function getInventarioCodeWithRev(cfg: BrandConfig = getBrandConfig()): string {
   const code = cfg.codes.inventario.trim();
   const rev = cfg.codes.inventarioRev.trim();
+  if (code && rev) return `${code} · ${rev}`;
+  return code || rev;
+}
+
+export function getCertReportCodeWithRev(cfg: BrandConfig = getBrandConfig()): string {
+  const code = cfg.codes.certReport.trim();
+  const rev = cfg.codes.certReportRev.trim();
   if (code && rev) return `${code} · ${rev}`;
   return code || rev;
 }
@@ -252,6 +273,9 @@ export function applyPrefixToCodes(prefix: string, current: BrandCodes): BrandCo
     botiquines: swapPrefix(current.botiquines, 'RE-SSA-09 A'),
     inventario: current.inventario.trim()
       ? swapPrefix(current.inventario, 'SSA-INV-01')
+      : '',
+    certReport: current.certReport.trim()
+      ? swapPrefix(current.certReport, 'SSA-AR-01')
       : '',
   };
 }

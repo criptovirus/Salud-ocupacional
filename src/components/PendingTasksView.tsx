@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Chart, registerables } from 'chart.js';
 import { EditableText } from './EditableText';
+import { SegmentedTabs } from './SegmentedTabs';
 import {
   AlarmClock,
   AlertCircle,
@@ -48,6 +49,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Square,
@@ -98,6 +100,7 @@ import {
   restoreReminderKey,
   type ClinicalReminderItem,
 } from '../utils/clinicalReminders';
+import { AlertsShareModal } from './AlertsShareModal';
 
 Chart.register(...registerables);
 
@@ -599,6 +602,7 @@ export function PendingTasksView({
 
   // Recordatorios unificados en tiempo real: Citas, Vacunas, EMO, Botiquines e Inventario (sin certificados alto riesgo)
   const [dismissedVersion, setDismissedVersion] = useState(0);
+  const [shareAlertsOpen, setShareAlertsOpen] = useState(false);
 
   useEffect(() => {
     const refresh = () => setDismissedVersion((v) => v + 1);
@@ -2188,6 +2192,20 @@ export function PendingTasksView({
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              setAlertMenuOpen(false);
+              setExportMenuOpen(false);
+              setShareAlertsOpen(true);
+            }}
+            title="Compartir resumen de alertas por WhatsApp o correo"
+            className="px-2.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+          >
+            <Share2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Compartir</span>
+          </button>
+
           {/* Exportar / Importar */}
           <div className="relative" ref={exportBoxRef}>
             <button
@@ -3005,72 +3023,71 @@ export function PendingTasksView({
         >
           <div className="collapsible-panel-inner">
           <div className="p-4 space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 no-print">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    {
-                      id: 'all',
-                      label: `Todos (${clinicalData.reminders.length})`,
-                    },
-                    {
-                      id: 'cita-medica',
-                      label: `Citas (${clinicalData.appointmentsCount})`,
-                    },
-                    {
-                      id: 'vacuna',
-                      label: `Vacunas (${clinicalData.vaccinesCount})`,
-                    },
-                    ...(clinicalData.unstartedVaccinesCount > 0
-                      ? [
-                          {
-                            id: 'unstarted' as ClinicalFilter,
-                            label: `Sin iniciar (${clinicalData.unstartedVaccinesCount})`,
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'emo',
-                      label: `EMO (${clinicalData.emoCount})`,
-                    },
-                    {
-                      id: 'botiquin',
-                      label: `Botiquines (${clinicalData.botiquinesCount})`,
-                    },
-                    {
-                      id: 'inventario',
-                      label: `Inventario (${clinicalData.inventoryCount})`,
-                    },
-                    {
-                      id: 'urgent',
-                      label: `Urgentes (${urgentClinicalReminders.length})`,
-                    },
-                    ...(clinicalData.dismissedCount > 0
-                      ? [
-                          {
-                            id: 'dismissed' as ClinicalFilter,
-                            label: `Omitidas (${clinicalData.dismissedCount})`,
-                          },
-                        ]
-                      : []),
-                  ] as Array<{ id: ClinicalFilter; label: string }>
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setClinicalFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                      clinicalFilter === tab.id
-                        ? tab.id === 'dismissed'
-                          ? 'bg-slate-700 text-white'
-                          : 'bg-sky-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 no-print">
+              <SegmentedTabs
+                ariaLabel="Filtrar recordatorios clínicos"
+                compact
+                align="between"
+                gridClassName="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
+                className="flex-1"
+                value={clinicalFilter}
+                onChange={setClinicalFilter}
+                items={[
+                  {
+                    id: 'all' as ClinicalFilter,
+                    label: 'Todos',
+                    count: clinicalData.reminders.length,
+                  },
+                  {
+                    id: 'cita-medica' as ClinicalFilter,
+                    label: 'Citas',
+                    count: clinicalData.appointmentsCount,
+                  },
+                  {
+                    id: 'vacuna' as ClinicalFilter,
+                    label: 'Vacunas',
+                    count: clinicalData.vaccinesCount,
+                  },
+                  ...(clinicalData.unstartedVaccinesCount > 0
+                    ? [
+                        {
+                          id: 'unstarted' as ClinicalFilter,
+                          label: 'Sin iniciar',
+                          count: clinicalData.unstartedVaccinesCount,
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'emo' as ClinicalFilter,
+                    label: 'EMO',
+                    count: clinicalData.emoCount,
+                  },
+                  {
+                    id: 'botiquin' as ClinicalFilter,
+                    label: 'Botiquines',
+                    count: clinicalData.botiquinesCount,
+                  },
+                  {
+                    id: 'inventario' as ClinicalFilter,
+                    label: 'Inventario',
+                    count: clinicalData.inventoryCount,
+                  },
+                  {
+                    id: 'urgent' as ClinicalFilter,
+                    label: 'Urgentes',
+                    count: urgentClinicalReminders.length,
+                  },
+                  ...(clinicalData.dismissedCount > 0
+                    ? [
+                        {
+                          id: 'dismissed' as ClinicalFilter,
+                          label: 'Omitidas',
+                          count: clinicalData.dismissedCount,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
 
               <div className="relative md:w-64">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -4304,6 +4321,13 @@ export function PendingTasksView({
           </div>
         </div>
       )}
+
+      <AlertsShareModal
+        open={shareAlertsOpen}
+        onClose={() => setShareAlertsOpen(false)}
+        reminders={clinicalData.reminders}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

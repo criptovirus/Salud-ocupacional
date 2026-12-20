@@ -97,6 +97,13 @@ service cloud.firestore {
       allow write: if canEditClinical();
     }
 
+    // Espejo público de solo lectura por token exacto para verificación QR (sin listado masivo)
+    match /certificados_publicos/{certKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update, delete: if canEditClinical();
+    }
+
     match /trabajadores_pecs/{workerId} {
       allow read: if isAuthorized();
       allow write: if canEditClinical();
