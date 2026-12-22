@@ -1,15 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Briefcase,
+  CalendarClock,
   CheckCircle2,
   Download,
-  FileText,
+  FileCheck2,
   Loader2,
   LogIn,
+  MapPin,
+  ShieldAlert,
   ShieldCheck,
+  Stethoscope,
+  UserCheck,
   XCircle,
 } from 'lucide-react';
-import type { CertificateRecord } from '../types/sso';
+import {
+  BASE_PROTOCOLS,
+  type CertificateRecord,
+  type RiskType,
+} from '../types/sso';
 import { buildPublicCertKey } from '../utils/qrCodeHelper';
 import { getBrandConfig, getEffectiveLogoDataUrl } from '../utils/brandingConfig';
 import { formatDateToDDMMYYYY } from '../utils/morbidityHelpers';
@@ -29,6 +40,23 @@ function daysUntilExpiry(expiryDate?: string): number {
   return Math.ceil((exp.getTime() - now.getTime()) / 86400000);
 }
 
+function getRiskLabel(risk: RiskType): string {
+  return BASE_PROTOCOLS[risk]?.shortLabel || risk;
+}
+
+function getRiskTitle(risk: RiskType): string {
+  return BASE_PROTOCOLS[risk]?.title || risk;
+}
+
+function getAptitudeTone(aptitude?: string): 'emerald' | 'amber' | 'rose' {
+  const norm = String(aptitude || '').toUpperCase();
+  if (norm.includes('NO APTO')) return 'rose';
+  if (norm.includes('RESTRIC') || norm.includes('OBSERV') || norm.includes('PEND')) {
+    return 'amber';
+  }
+  return 'emerald';
+}
+
 export function PublicCertificateView({
   token,
   localRecords = [],
@@ -37,8 +65,7 @@ export function PublicCertificateView({
   const [cert, setCert] = useState<CertificateRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
-  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const brand = getBrandConfig();
   const logoUrl = getEffectiveLogoDataUrl(brand, false);
@@ -61,7 +88,7 @@ export function PublicCertificateView({
         return;
       }
 
-      // 1. Check in-memory / local cache (same device fallback)
+      // 1. Respaldo en caché local (mismo dispositivo)
       const localMatch = localRecords.find(
         (r) =>
           buildPublicCertKey(r) === safeKey ||
@@ -71,7 +98,7 @@ export function PublicCertificateView({
 
       try {
         const fb = await import('../services/firebase');
-        // 2. Public single-document lookup (no login required)
+        // 2. Consulta pública de un solo documento por clave exacta (sin inicio de sesión)
         const pubRes = await fb.getDocFromCloud<CertificateRecord>(
           fb.COLLECTIONS.PUBLIC_CERTS,
           safeKey
@@ -120,57 +147,66 @@ export function PublicCertificateView({
     };
   }, [token, localRecords]);
 
-  useEffect(() => {
-    let active = true;
-    let createdUrl: string | null = null;
-
-    if (!cert) {
-      setPdfBlobUrl(null);
-      return;
-    }
-
-    setGeneratingPdf(true);
-    import('../utils/pdfGenerators')
-      .then(({ generateCertificatePdfBlobUrl }) => generateCertificatePdfBlobUrl(cert))
-      .then((url) => {
-        if (!active) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        createdUrl = url;
-        setPdfBlobUrl(url);
-      })
-      .catch((err) => {
-        console.error('Error building public certificate PDF preview:', err);
-        if (active) setPdfBlobUrl(null);
-      })
-      .finally(() => {
-        if (active) setGeneratingPdf(false);
-      });
-
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
-  }, [cert]);
-
   const handleDownloadPdf = async () => {
     if (!cert) return;
+    setDownloadingPdf(true);
     try {
       const { generateCertificatePdf } = await import('../utils/pdfGenerators');
       await generateCertificatePdf(cert);
     } catch (err) {
       console.error('Error downloading certificate PDF:', err);
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
   const daysLeft = cert ? daysUntilExpiry(cert.expiryDate) : -999;
   const isExpired = daysLeft < 0;
   const isExpiring = !isExpired && daysLeft <= 30;
+  const aptTone = getAptitudeTone(cert?.aptitude);
+  const isNotApt = aptTone === 'rose';
+
+  const vitalRows = useMemo(() => {
+    if (!cert?.vitals) return [];
+    const v = cert.vitals;
+    const rows: Array<{ label: string; value: string }> = [];
+    if (v.sys || v.dia) rows.push({ label: 'Presión Arterial (TA)', value: `${v.sys || '—'}/${v.dia || '—'} mmHg` });
+    if (v.hr) rows.push({ label: 'Frecuencia Cardíaca', value: `${v.hr} lpm` });
+    if (v.rpm) rows.push({ label: 'Frecuencia Respiratoria', value: `${v.rpm} rpm` });
+    if (v.spo2) rows.push({ label: 'Saturación SpO₂', value: `${v.spo2}%` });
+    if (v.glu) rows.push({ label: 'Glucemia', value: `${v.glu} mg/dL` });
+    if (v.weight) rows.push({ label: 'Peso', value: `${v.weight} kg` });
+    if (v.height) rows.push({ label: 'Talla', value: `${v.height} cm` });
+    if (v.waist) rows.push({ label: 'Perímetro Abdominal', value: `${v.waist} cm` });
+    if (v.imc) rows.push({ label: 'IMC', value: `${v.imc}` });
+    return rows;
+  }, [cert]);
+
+  const protocolCheckSummary = useMemo(() => {
+    if (!cert?.risks?.length) return [];
+    return cert.risks.map((risk) => {
+      const customItems = cert.customProtocols?.[risk]?.med;
+      const items =
+        customItems && customItems.length > 0
+          ? customItems.map((it, idx) => ({
+              label: it.label,
+              value: it.result || cert.checks?.[`${risk}_${idx}`] || '—',
+            }))
+          : (BASE_PROTOCOLS[risk]?.med || []).map((label, idx) => ({
+              label,
+              value: cert.checks?.[`${risk}_${idx}`] || '—',
+            }));
+      return {
+        risk,
+        title: getRiskTitle(risk),
+        items,
+      };
+    });
+  }, [cert]);
 
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Header solo lectura */}
+      {/* Encabezado solo lectura */}
       <header className="bg-navy-950 text-white border-b border-white/10 shadow-sm">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -192,7 +228,7 @@ export function PublicCertificateView({
                 Verificación de Certificado de Alto Riesgo
               </h1>
               <p className="text-[11px] text-emerald-300 truncate">
-                {cert?.companyName || brand.companyName} · Vista pública de solo lectura (PDF)
+                {cert?.companyName || brand.companyName} · Vista pública de solo lectura (QR)
               </p>
             </div>
           </div>
@@ -201,10 +237,15 @@ export function PublicCertificateView({
             {cert && (
               <button
                 type="button"
+                disabled={downloadingPdf}
                 onClick={() => void handleDownloadPdf()}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer"
               >
-                <Download className="w-4 h-4" />
+                {downloadingPdf ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
                 <span>Descargar PDF A4</span>
               </button>
             )}
@@ -212,7 +253,7 @@ export function PublicCertificateView({
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Contenido Principal */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 flex flex-col gap-4">
         {loading ? (
           <div className="flex-1 min-h-[340px] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center gap-3 p-8 text-center">
@@ -221,7 +262,7 @@ export function PublicCertificateView({
               Verificando certificado...
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Consultando documento oficial mediante código QR.
+              Consultando estado oficial mediante código QR.
             </p>
           </div>
         ) : errorMsg || !cert ? (
@@ -248,27 +289,65 @@ export function PublicCertificateView({
           </div>
         ) : (
           <>
-            {/* Status strip */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {isExpired ? (
-                  <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
-                ) : isExpiring ? (
-                  <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                )}
+            {/* Franja principal de estado (igual que Botiquines) */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                    isExpired || isNotApt
+                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                      : isExpiring || aptTone === 'amber'
+                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                        : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {isExpired || isNotApt ? (
+                    <XCircle className="w-5 h-5" />
+                  ) : isExpiring || aptTone === 'amber' ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5" />
+                  )}
+                </div>
+
                 <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                    {cert.regNumber} · {cert.workerName}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    C.I.: {cert.workerId} · Aptitud: <strong className="text-slate-700 dark:text-slate-200">{cert.aptitude}</strong> · Vigencia: {formatDateToDDMMYYYY(cert.issueDate)} al {formatDateToDDMMYYYY(cert.expiryDate)}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">
+                      {cert.workerName}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 tabular-nums">
+                      {cert.regNumber}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300 mt-1">
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+                      <strong>C.I.:</strong> {cert.workerId || '—'}
+                      {cert.workerAge ? ` (${cert.workerAge} años)` : ''}
+                    </span>
+                    {cert.workerRole && (
+                      <span className="inline-flex items-center gap-1">
+                        <Briefcase className="w-3.5 h-3.5 text-slate-400" />
+                        <strong>Cargo:</strong> {cert.workerRole}
+                      </span>
+                    )}
+                    {cert.projectArea && (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        <strong>Área:</strong> {cert.projectArea}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
+                      <strong>Vigencia:</strong> {formatDateToDDMMYYYY(cert.issueDate)} al{' '}
+                      {formatDateToDDMMYYYY(cert.expiryDate)}
+                    </span>
+                  </div>
                 </div>
               </div>
+
               <span
-                className={`px-3 py-1 rounded-lg text-xs font-extrabold whitespace-nowrap self-start sm:self-center ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap self-start sm:self-center ${
                   isExpired
                     ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                     : isExpiring
@@ -284,69 +363,280 @@ export function PublicCertificateView({
               </span>
             </div>
 
-            {/* Embedded PDF Viewer */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex-1 flex flex-col min-h-[70vh]">
-              <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                  <FileText className="w-4 h-4 text-emerald-600" />
-                  <span>Vista previa oficial del PDF A4</span>
-                </div>
-                {pdfBlobUrl && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadPdf()}
-                    className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Descargar</span>
-                  </button>
-                )}
+            {/* Indicadores rápidos */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Aptitud Médica
+                </p>
+                <p
+                  className={`text-sm sm:text-base font-extrabold mt-1 leading-snug ${
+                    aptTone === 'rose'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : aptTone === 'amber'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {cert.aptitude}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Dictamen oficial
+                </p>
               </div>
 
-              {generatingPdf ? (
-                <div className="flex-1 min-h-[420px] flex flex-col items-center justify-center gap-2 p-8 text-center">
-                  <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Generando documento PDF A4...
-                  </p>
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Estado de Vigencia
+                </p>
+                <p
+                  className={`text-xl font-extrabold tabular-nums mt-0.5 ${
+                    isExpired
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : isExpiring
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {isExpired ? '0d' : `${daysLeft}d`}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {isExpired
+                    ? 'Certificado vencido'
+                    : `Restantes (${cert.validityType || 'Según vigencia'})`}
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Trabajos Evaluados
+                </p>
+                <p className="text-xl font-extrabold text-slate-800 dark:text-slate-100 tabular-nums mt-0.5">
+                  {cert.risks?.length || 0}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {cert.risks?.length
+                    ? cert.risks.map(getRiskLabel).join(', ')
+                    : 'Sin riesgos'}
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Fecha de Emisión
+                </p>
+                <p className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100 tabular-nums mt-1">
+                  {formatDateToDDMMYYYY(cert.issueDate) || '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                  Vence: {formatDateToDDMMYYYY(cert.expiryDate) || '—'}
+                </p>
+              </div>
+            </div>
+
+            {/* Riesgos autorizados y detalles de actividad */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+              <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-emerald-600" />
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Detalle del Certificado y Riesgos Evaluados
+                  </h3>
                 </div>
-              ) : pdfBlobUrl ? (
-                <div className="flex-1 flex flex-col">
-                  <iframe
-                    src={`${pdfBlobUrl}#toolbar=1&navpanes=0`}
-                    title={`Certificado ${cert.regNumber}`}
-                    className="w-full flex-1 min-h-[68vh] border-0 bg-slate-200"
-                  />
-                  <div className="sm:hidden p-3 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 text-center">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                      Si tu navegador móvil no muestra la vista previa integrada, descarga el archivo PDF directamente.
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {cert.companyName || brand.companyName}
+                </span>
+              </div>
+
+              <div className="p-4 space-y-4">
+                {cert.risks?.length > 0 && (
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2">
+                      Riesgos Críticos Evaluados
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadPdf()}
-                      className="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Descargar PDF A4</span>
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      {cert.risks.map((risk) => (
+                        <span
+                          key={risk}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>{getRiskTitle(risk)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70">
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Actividad a realizar
+                    </p>
+                    <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                      {cert.activityToPerform || 'No especificada'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70">
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Especificación de riesgo
+                    </p>
+                    <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                      {cert.riskSpec || 'No especificada'}
+                    </p>
                   </div>
                 </div>
-              ) : (
-                <div className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 p-8 text-center">
-                  <FileText className="w-10 h-10 text-slate-400" />
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Usa el botón inferior para descargar el certificado oficial en formato PDF A4.
-                  </p>
+
+                {/* Signos vitales evaluados */}
+                {vitalRows.length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-2">
+                      <Activity className="w-3.5 h-3.5 text-emerald-600" />
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Signos Vitales Evaluados
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                      {vitalRows.map((row) => (
+                        <div
+                          key={row.label}
+                          className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70"
+                        >
+                          <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                            {row.label}
+                          </p>
+                          <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100 tabular-nums mt-0.5">
+                            {row.value}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Pruebas vestibulares si aplica */}
+                {cert.vestibular && (cert.vestibular.romberg || cert.vestibular.unterberger) && (
+                  <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/70 dark:border-indigo-800/60 text-xs">
+                    <p className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 mb-1">
+                      Evaluación Vestibular (Equilibrio)
+                    </p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+                      {cert.vestibular.romberg && (
+                        <span>
+                          <strong>Romberg:</strong> {cert.vestibular.romberg}
+                        </span>
+                      )}
+                      {cert.vestibular.unterberger && (
+                        <span>
+                          <strong>Unterberger:</strong> {cert.vestibular.unterberger}
+                        </span>
+                      )}
+                      {cert.vestibular.angle && (
+                        <span>
+                          <strong>Desviación:</strong> {cert.vestibular.angle}°
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Tabla de protocolos verificados */}
+                {protocolCheckSummary.length > 0 && (
+                  <div className="space-y-3">
+                    {protocolCheckSummary.map((group) => (
+                      <div
+                        key={group.risk}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden"
+                      >
+                        <div className="px-3 py-2 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Protocolo: {group.title}
+                        </div>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {group.items.map((it, idx) => (
+                            <div
+                              key={`${group.risk}-${idx}`}
+                              className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                            >
+                              <span className="text-slate-700 dark:text-slate-200">
+                                {it.label}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                  it.value.toUpperCase().includes('NORMAL') ||
+                                  it.value.toUpperCase().includes('APTO') ||
+                                  it.value.toUpperCase().includes('OK') ||
+                                  it.value.toUpperCase().includes('CUMPLE')
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : it.value.toUpperCase().includes('ALTER') ||
+                                        it.value.toUpperCase().includes('NO ')
+                                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {it.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Observaciones y responsables */}
+                {cert.medicalNotes && (
+                  <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 text-xs">
+                    <p className="font-bold text-amber-800 dark:text-amber-300 mb-0.5">
+                      Observaciones / Recomendaciones Médicas
+                    </p>
+                    <p className="text-slate-700 dark:text-slate-200 whitespace-pre-line">
+                      {cert.medicalNotes}
+                    </p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 flex items-center gap-2.5">
+                    <Stethoscope className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        Médico Evaluador
+                      </p>
+                      <p className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {cert.doctorName || 'No registrado'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        Responsable SSO
+                      </p>
+                      <p className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {cert.ssoOfficer || 'No registrado'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Botón de descarga de respaldo al final (cómodo en móviles) */}
+                <div className="pt-2 flex justify-center">
                   <button
                     type="button"
+                    disabled={downloadingPdf}
                     onClick={() => void handleDownloadPdf()}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Descargar PDF A4</span>
+                    {downloadingPdf ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Download className="w-4 h-4" />
+                    )}
+                    <span>Descargar Certificado Oficial PDF A4</span>
                   </button>
                 </div>
-              )}
+              </div>
             </div>
           </>
         )}
