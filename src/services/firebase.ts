@@ -43,6 +43,7 @@ const firebaseConfig = {
 export const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
   PUBLIC_CERTS: 'certificados_publicos',
+  PUBLIC_BOTIQUINES: 'botiquines_publicos',
   USERS: 'usuarios_autorizados',
   WORKERS: 'trabajadores_pecs',
   CONFIG: 'configuracion_sso',

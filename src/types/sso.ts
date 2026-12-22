@@ -560,6 +560,7 @@ export interface VaccineDoseConfig {
   offsetAmount: number;
   offsetUnit: 'days' | 'months' | 'years';
   fixedDate?: string;
+  isBooster?: boolean;
 }
 
 export interface VaccineCatalogItem {

@@ -104,6 +104,13 @@ service cloud.firestore {
       allow create, update, delete: if canEditClinical();
     }
 
+    // Espejo público de solo lectura por clave exacta (placa/nombre) para QR de botiquines (sin listado masivo)
+    match /botiquines_publicos/{botiquinKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update, delete: if canEditClinical();
+    }
+
     match /trabajadores_pecs/{workerId} {
       allow read: if isAuthorized();
       allow write: if canEditClinical();

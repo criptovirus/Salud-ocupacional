@@ -81,6 +81,7 @@ import {
   type PriorityWorkerRecord,
   type TeamMemberDirectoryItem,
   type UserAccount,
+  type VaccineCatalogItem,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
@@ -123,6 +124,7 @@ type ClinicalFilter =
   | 'emo'
   | 'botiquin'
   | 'inventario'
+  | 'recommendations'
   | 'urgent'
   | 'dismissed';
 
@@ -166,6 +168,7 @@ interface PendingTasksViewProps {
   sharedWorkers?: WorkerProfile[];
   botiquinInspections?: BotiquinInspection[];
   inventoryItems?: InventoryItem[];
+  vaccineScheme?: VaccineCatalogItem[];
   currentUser: UserAccount;
   teamUsers: TeamMemberDirectoryItem[];
   canEdit: boolean;
@@ -474,6 +477,7 @@ export function PendingTasksView({
   sharedWorkers = [],
   botiquinInspections = [],
   inventoryItems = [],
+  vaccineScheme,
   currentUser,
   teamUsers,
   canEdit,
@@ -625,7 +629,8 @@ export function PendingTasksView({
         30,
         sharedWorkers,
         botiquinInspections,
-        inventoryItems
+        inventoryItems,
+        vaccineScheme
       ),
     [
       priorityWorkers,
@@ -633,6 +638,7 @@ export function PendingTasksView({
       sharedWorkers,
       botiquinInspections,
       inventoryItems,
+      vaccineScheme,
       dismissedVersion,
     ]
   );
@@ -643,24 +649,27 @@ export function PendingTasksView({
     }
   }, [clinicalFilter, clinicalData.dismissedCount]);
 
-  const handleDismissYellowFeverBooster = useCallback(
+  const handleDismissBoosterReminder = useCallback(
     (item: ClinicalReminderItem) => {
       if (!item.dismissKey) return;
       dismissReminderKey(item.dismissKey);
+      const label = item.vaccineName
+        ? `${item.vaccineName}${item.vaccineDose ? ` (${item.vaccineDose})` : ''}`
+        : 'refuerzo recomendado';
       onNotify(
-        `Notificación de Refuerzo (10 años) de Fiebre Amarilla omitida para ${item.workerName}.`,
+        `Recomendación de ${label} omitida para ${item.workerName}.`,
         'info'
       );
     },
     [onNotify]
   );
 
-  const handleRestoreYellowFeverBooster = useCallback(
+  const handleRestoreBoosterReminder = useCallback(
     (item: ClinicalReminderItem) => {
       if (!item.dismissKey) return;
       restoreReminderKey(item.dismissKey);
       onNotify(
-        `Notificación de Refuerzo (10 años) restaurada para ${item.workerName}.`,
+        `Notificación restaurada para ${item.workerName}.`,
         'success'
       );
     },
@@ -681,6 +690,7 @@ export function PendingTasksView({
         groupKey: string;
         vaccineName: string;
         vaccineDose: string;
+        isBooster: boolean;
         keys: string[];
         items: ClinicalReminderItem[];
         count: number;
@@ -689,17 +699,20 @@ export function PendingTasksView({
     clinicalData.reminders.forEach((item) => {
       if (item.source !== 'vacuna' || !item.vaccineName || !item.dismissKey) return;
       const dose = item.vaccineDose || 'Dosis';
+      const isBooster = Boolean(item.isBooster || item.isYellowFeverBooster || item.urgency === 'recommendation');
       const groupKey = `${item.vaccineName}||${dose}`;
       const existing = map.get(groupKey);
       if (existing) {
         existing.count += 1;
         existing.keys.push(item.dismissKey);
         existing.items.push(item);
+        if (!isBooster) existing.isBooster = false;
       } else {
         map.set(groupKey, {
           groupKey,
           vaccineName: item.vaccineName,
           vaccineDose: dose,
+          isBooster,
           keys: [item.dismissKey],
           items: [item],
           count: 1,
@@ -758,6 +771,9 @@ export function PendingTasksView({
         return false;
       }
       if (clinicalFilter === 'inventario' && item.source !== 'inventario') {
+        return false;
+      }
+      if (clinicalFilter === 'recommendations' && item.urgency !== 'recommendation') {
         return false;
       }
       if (
@@ -2133,11 +2149,11 @@ export function PendingTasksView({
                                 </p>
                               </div>
                             </button>
-                            {item.isYellowFeverBooster && item.dismissKey && (
+                            {(item.isBooster || item.isYellowFeverBooster) && item.dismissKey && (
                               <button
                                 type="button"
-                                onClick={() => handleDismissYellowFeverBooster(item)}
-                                title="Omitir notificación de Refuerzo (10 años) de Fiebre Amarilla"
+                                onClick={() => handleDismissBoosterReminder(item)}
+                                title="Omitir recomendación de dosis de refuerzo"
                                 className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
                               >
                                 <EyeOff className="w-3 h-3" />
@@ -2965,8 +2981,11 @@ export function PendingTasksView({
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Sincronizado: {clinicalData.appointmentsCount} citas · {clinicalData.vaccinesCount} vacunas
+                {clinicalData.recommendationsCount > 0
+                  ? ` (${clinicalData.recommendationsCount} recomend. refuerzo)`
+                  : ''}
                 {clinicalData.unstartedVaccinesCount > 0
-                  ? ` (${clinicalData.unstartedVaccinesCount} sin iniciar)`
+                  ? ` · ${clinicalData.unstartedVaccinesCount} sin iniciar`
                   : ''} · {clinicalData.emoCount} EMO · {clinicalData.botiquinesCount} botiquines · {clinicalData.inventoryCount} insumos
               </p>
             </div>
@@ -3072,6 +3091,15 @@ export function PendingTasksView({
                     label: 'Inventario',
                     count: clinicalData.inventoryCount,
                   },
+                  ...(clinicalData.recommendationsCount > 0
+                    ? [
+                        {
+                          id: 'recommendations' as ClinicalFilter,
+                          label: 'Recomendaciones',
+                          count: clinicalData.recommendationsCount,
+                        },
+                      ]
+                    : []),
                   {
                     id: 'urgent' as ClinicalFilter,
                     label: 'Urgentes',
@@ -3103,19 +3131,47 @@ export function PendingTasksView({
 
             {(clinicalFilter === 'all' ||
               clinicalFilter === 'vacuna' ||
+              clinicalFilter === 'recommendations' ||
               clinicalFilter === 'urgent') &&
-              repeatedVaccineGroups.length > 0 && (
+              repeatedVaccineGroups.some((g) =>
+                clinicalFilter === 'recommendations'
+                  ? g.isBooster
+                  : clinicalFilter === 'urgent'
+                    ? !g.isBooster
+                    : true
+              ) && (
                 <div className="space-y-2 no-print">
-                  {repeatedVaccineGroups.map((group) => {
+                  {repeatedVaccineGroups
+                    .filter((g) =>
+                      clinicalFilter === 'recommendations'
+                        ? g.isBooster
+                        : clinicalFilter === 'urgent'
+                          ? !g.isBooster
+                          : true
+                    )
+                    .map((group) => {
                     const isExpanded = Boolean(expandedVaccineGroups[group.groupKey]);
+                    const isBoosterGroup = group.isBooster;
                     return (
                       <div
                         key={group.groupKey}
-                        className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 text-xs overflow-hidden"
+                        className={`rounded-lg border text-xs overflow-hidden ${
+                          isBoosterGroup
+                            ? 'bg-teal-50/70 dark:bg-teal-950/25 border-teal-200 dark:border-teal-800/70'
+                            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/80'
+                        }`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2">
-                          <span className="text-amber-900 dark:text-amber-200">
-                            Hay <strong>{group.count}</strong> notificaciones repetidas de{' '}
+                          <span
+                            className={
+                              isBoosterGroup
+                                ? 'text-teal-900 dark:text-teal-200'
+                                : 'text-amber-900 dark:text-amber-200'
+                            }
+                          >
+                            {isBoosterGroup ? 'Recomendaciones de refuerzo (no urgentes): ' : 'Hay '}
+                            <strong>{group.count}</strong>{' '}
+                            {isBoosterGroup ? 'dosis sugeridas de ' : 'notificaciones repetidas de '}
                             <strong className="font-extrabold">
                               {group.vaccineName} — {group.vaccineDose}
                             </strong>{' '}
@@ -3130,7 +3186,11 @@ export function PendingTasksView({
                                   [group.groupKey]: !prev[group.groupKey],
                                 }))
                               }
-                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-100 font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                              className={`px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border font-semibold flex items-center justify-center gap-1 cursor-pointer ${
+                                isBoosterGroup
+                                  ? 'border-teal-300 dark:border-teal-700 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-teal-900 dark:text-teal-100'
+                                  : 'border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-100'
+                              }`}
                             >
                               <Users className="w-3.5 h-3.5" />
                               <span>{isExpanded ? 'Ocultar lista' : `Ver quiénes (${group.count})`}</span>
@@ -3143,7 +3203,11 @@ export function PendingTasksView({
                             <button
                               type="button"
                               onClick={() => handleDismissVaccineGroup(group)}
-                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                              className={`px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                                isBoosterGroup
+                                  ? 'border-teal-300 dark:border-teal-700 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-teal-800 dark:text-teal-200'
+                                  : 'border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                              }`}
                             >
                               <EyeOff className="w-3.5 h-3.5" />
                               <span>Omitir todas ({group.count})</span>
@@ -3152,11 +3216,21 @@ export function PendingTasksView({
                         </div>
 
                         {isExpanded && (
-                          <div className="border-t border-amber-200/80 dark:border-amber-800/70 bg-white/80 dark:bg-slate-900/70 max-h-56 overflow-y-auto custom-scroll divide-y divide-amber-100 dark:divide-slate-800">
+                          <div
+                            className={`border-t bg-white/80 dark:bg-slate-900/70 max-h-56 overflow-y-auto custom-scroll divide-y ${
+                              isBoosterGroup
+                                ? 'border-teal-200/80 dark:border-teal-800/70 divide-teal-100 dark:divide-slate-800'
+                                : 'border-amber-200/80 dark:border-amber-800/70 divide-amber-100 dark:divide-slate-800'
+                            }`}
+                          >
                             {group.items.map((item) => (
                               <div
                                 key={item.id}
-                                className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] hover:bg-amber-50/70 dark:hover:bg-slate-800/50"
+                                className={`px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
+                                  isBoosterGroup
+                                    ? 'hover:bg-teal-50/70 dark:hover:bg-slate-800/50'
+                                    : 'hover:bg-amber-50/70 dark:hover:bg-slate-800/50'
+                                }`}
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -3174,7 +3248,9 @@ export function PendingTasksView({
                                       className={
                                         item.urgency === 'overdue'
                                           ? 'font-semibold text-rose-600 dark:text-rose-400'
-                                          : 'font-semibold text-amber-700 dark:text-amber-300'
+                                          : item.urgency === 'recommendation'
+                                            ? 'font-semibold text-teal-700 dark:text-teal-300'
+                                            : 'font-semibold text-amber-700 dark:text-amber-300'
                                       }
                                     >
                                       {item.timeLabel}
@@ -3318,7 +3394,9 @@ export function PendingTasksView({
                     item.source === 'cita-medica'
                       ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
                       : item.source === 'vacuna'
-                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                        ? item.urgency === 'recommendation'
+                          ? 'bg-teal-100 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400'
+                          : 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
                         : item.source === 'emo'
                           ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
                           : item.source === 'botiquin'
@@ -3332,14 +3410,18 @@ export function PendingTasksView({
                         ? 'bg-orange-500 text-white'
                         : item.urgency === 'upcoming'
                           ? 'bg-amber-500 text-white'
-                          : 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300';
+                          : item.urgency === 'recommendation'
+                            ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                            : 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300';
 
                   const cardBorder =
                     item.urgency === 'overdue'
                       ? 'border-rose-300 dark:border-rose-900/80 bg-rose-50/40 dark:bg-rose-950/15'
                       : item.urgency === 'today' || item.urgency === 'upcoming'
                         ? 'border-amber-300 dark:border-amber-900/80 bg-amber-50/40 dark:bg-amber-950/15'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30';
+                        : item.urgency === 'recommendation'
+                          ? 'border-teal-200 dark:border-teal-900/70 bg-teal-50/35 dark:bg-teal-950/15'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30';
 
                   return (
                     <div
@@ -3373,7 +3455,9 @@ export function PendingTasksView({
                                   ? 'Hoy'
                                   : item.urgency === 'upcoming'
                                     ? 'Próximo'
-                                    : 'Programado'}
+                                    : item.urgency === 'recommendation'
+                                      ? 'Recomendación (Refuerzo)'
+                                      : 'Programado'}
                             </span>
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
                               {sourceLabel}
@@ -3384,7 +3468,13 @@ export function PendingTasksView({
                           </p>
                           {item.source === 'vacuna' && (item.vaccineName || item.vaccineDose) ? (
                             <p className="text-[11px] text-slate-700 dark:text-slate-200 leading-snug break-words">
-                              <strong className="font-extrabold text-amber-800 dark:text-amber-300">
+                              <strong
+                                className={
+                                  item.urgency === 'recommendation'
+                                    ? 'font-extrabold text-teal-800 dark:text-teal-300'
+                                    : 'font-extrabold text-amber-800 dark:text-amber-300'
+                                }
+                              >
                                 {item.vaccineName || 'Vacuna'}
                               </strong>
                               {item.vaccineDose ? (
@@ -3433,7 +3523,7 @@ export function PendingTasksView({
                         {clinicalFilter === 'dismissed' && item.dismissKey ? (
                           <button
                             type="button"
-                            onClick={() => handleRestoreYellowFeverBooster(item)}
+                            onClick={() => handleRestoreBoosterReminder(item)}
                             title="Volver a mostrar esta notificación"
                             className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
                           >
@@ -3441,11 +3531,11 @@ export function PendingTasksView({
                             <span>Restaurar</span>
                           </button>
                         ) : (
-                          item.isYellowFeverBooster && item.dismissKey && (
+                          (item.isBooster || item.isYellowFeverBooster) && item.dismissKey && (
                             <button
                               type="button"
-                              onClick={() => handleDismissYellowFeverBooster(item)}
-                              title="Omitir notificación de Refuerzo (10 años) de Fiebre Amarilla"
+                              onClick={() => handleDismissBoosterReminder(item)}
+                              title="Omitir recomendación de dosis de refuerzo"
                               className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
                             >
                               <EyeOff className="w-3 h-3" />

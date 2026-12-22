@@ -1,4 +1,4 @@
-export type LocalDocKind = 'pdf' | 'excel' | 'word' | 'image';
+export type LocalDocKind = 'pdf' | 'excel' | 'word' | 'image' | 'other';
 
 export interface LocalFolderDocEntry {
   id: string;
@@ -85,13 +85,26 @@ const SUPPORTED_EXT_MAP: Record<string, LocalDocKind> = {
   pdf: 'pdf',
   xlsx: 'excel',
   xls: 'excel',
+  xlsm: 'excel',
+  xlsb: 'excel',
+  ods: 'excel',
   csv: 'excel',
   docx: 'word',
   doc: 'word',
+  odt: 'word',
+  rtf: 'word',
   png: 'image',
   jpg: 'image',
   jpeg: 'image',
   webp: 'image',
+  gif: 'image',
+  bmp: 'image',
+  tif: 'image',
+  tiff: 'image',
+  heic: 'image',
+  heif: 'image',
+  svg: 'image',
+  avif: 'image',
 };
 
 const IDB_DB_NAME = 'pecs_local_folder_handles_v1';
@@ -153,15 +166,26 @@ export function loadLastFolderNameFromLocal(workerId: string): string {
   }
 }
 
+const IGNORED_OS_EXTS = new Set(['lnk', 'url', 'tmp', 'bak', 'part', 'crdownload', 'ini', 'db']);
+
 export function detectLocalDocKind(filename: string): {
   kind: LocalDocKind;
   ext: string;
 } | null {
-  const parts = filename.toLowerCase().split('.');
-  if (parts.length < 2) return null;
-  const ext = parts[parts.length - 1];
-  const kind = SUPPORTED_EXT_MAP[ext];
-  return kind ? { kind, ext } : null;
+  const clean = String(filename || '').trim();
+  if (!clean || clean.startsWith('.') || clean.startsWith('~$') || clean.startsWith('~')) {
+    return null;
+  }
+  const lower = clean.toLowerCase();
+  if (lower === 'thumbs.db' || lower === 'desktop.ini' || lower === 'icon\r') return null;
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === lower.length - 1) {
+    return { kind: 'other', ext: 'archivo' };
+  }
+  const ext = lower.slice(dotIdx + 1);
+  if (IGNORED_OS_EXTS.has(ext)) return null;
+  const kind = SUPPORTED_EXT_MAP[ext] || 'other';
+  return { kind, ext };
 }
 
 export function formatFileSize(bytes: number): string {
@@ -566,64 +590,182 @@ export async function ensureDirectoryPermission(
   }
 }
 
-export async function scanDirectoryHandle(
+function normalizeRelFolderPath(raw: string): string {
+  return String(raw || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/+/g, '/');
+}
+
+async function readDirectoryEntriesSafe(
+  dirHandle: FileSystemDirectoryHandle
+): Promise<{ entries: FileSystemHandle[]; hadError: boolean }> {
+  const entries: FileSystemHandle[] = [];
+  let hadError = false;
+  const h = dirHandle as unknown as {
+    values?: () => AsyncIterable<FileSystemHandle>;
+    entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+  };
+
+  if (typeof h.values === 'function') {
+    let iterator: AsyncIterator<FileSystemHandle> | null = null;
+    try {
+      iterator = h.values()[Symbol.asyncIterator]();
+      while (true) {
+        const step = await iterator.next();
+        if (step.done) break;
+        if (step.value) entries.push(step.value);
+      }
+    } catch {
+      hadError = true;
+    }
+    if (entries.length > 0 || !hadError) {
+      return { entries, hadError };
+    }
+  }
+
+  if (typeof h.entries === 'function') {
+    try {
+      const iterator = h.entries()[Symbol.asyncIterator]();
+      while (true) {
+        const step = await iterator.next();
+        if (step.done) break;
+        const val = step.value?.[1];
+        if (val) entries.push(val);
+      }
+      return { entries, hadError: false };
+    } catch {
+      return { entries, hadError: true };
+    }
+  }
+
+  return { entries, hadError };
+}
+
+async function getFileWithTimeout(
+  fh: FileSystemFileHandle,
+  timeoutMs = 800
+): Promise<File | undefined> {
+  let timerId: number | undefined;
+  try {
+    const filePromise = fh.getFile();
+    const timeoutPromise = new Promise<undefined>((resolve) => {
+      timerId = window.setTimeout(() => resolve(undefined), timeoutMs);
+    });
+    return await Promise.race([filePromise, timeoutPromise]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timerId !== undefined) window.clearTimeout(timerId);
+  }
+}
+
+export async function scanDirectoryTree(
   rootHandle: FileSystemDirectoryHandle,
-  maxDepth = 4
-): Promise<LocalFolderDocEntry[]> {
-  const results: LocalFolderDocEntry[] = [];
+  maxDepth = 8
+): Promise<{
+  docs: LocalFolderDocEntry[];
+  folders: string[];
+  skippedFolders: string[];
+}> {
+  const docs: LocalFolderDocEntry[] = [];
+  const folders: string[] = [];
+  const skippedFolders: string[] = [];
+  const folderSet = new Set<string>();
+  const MAX_DIRS = 500;
+  let visitedDirs = 0;
 
   async function walk(
     dirHandle: FileSystemDirectoryHandle,
     prefix: string,
     depth: number
   ): Promise<void> {
-    if (depth > maxDepth) return;
-    const iterable = dirHandle as unknown as {
-      values: () => AsyncIterable<FileSystemHandle>;
-    };
-    for await (const entry of iterable.values()) {
-      if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
+    if (depth > maxDepth || visitedDirs >= MAX_DIRS) return;
+    visitedDirs += 1;
+
+    const { entries: items, hadError } = await readDirectoryEntriesSafe(dirHandle);
+    if (hadError && items.length === 0) {
+      skippedFolders.push(prefix || rootHandle.name || 'Raíz');
+      return;
+    }
+
+    const childDirs: Array<{ handle: FileSystemDirectoryHandle; path: string }> = [];
+    const childFiles: Array<{
+      handle: FileSystemFileHandle;
+      name: string;
+      detected: { kind: LocalDocKind; ext: string };
+    }> = [];
+
+    for (const entry of items) {
+      const name = entry.name || '';
+      if (!name || name.startsWith('.') || name.startsWith('~$')) continue;
       if (entry.kind === 'directory') {
-        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-        await walk(entry as FileSystemDirectoryHandle, nextPrefix, depth + 1);
-      } else if (entry.kind === 'file') {
-        const detected = detectLocalDocKind(entry.name);
-        if (!detected) continue;
-        const fh = entry as FileSystemFileHandle;
-        let fileObj: File | undefined;
-        let size = 0;
-        let lastModified = 0;
-        try {
-          fileObj = await fh.getFile();
-          size = fileObj.size;
-          lastModified = fileObj.lastModified;
-        } catch {
-          // lazy load later on preview
+        const nextPrefix = normalizeRelFolderPath(prefix ? `${prefix}/${name}` : name);
+        if (nextPrefix && !folderSet.has(nextPrefix)) {
+          folderSet.add(nextPrefix);
+          folders.push(nextPrefix);
+          childDirs.push({
+            handle: entry as FileSystemDirectoryHandle,
+            path: nextPrefix,
+          });
         }
-        const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-        results.push({
-          id: `fs_${relPath}`,
-          name: entry.name,
-          relativePath: relPath,
-          folderPath: prefix,
-          kind: detected.kind,
-          ext: detected.ext,
-          size,
-          lastModified,
-          file: fileObj,
-          fileHandle: fh,
+      } else if (entry.kind === 'file') {
+        const detected = detectLocalDocKind(name);
+        if (!detected) continue;
+        childFiles.push({
+          handle: entry as FileSystemFileHandle,
+          name,
+          detected,
         });
       }
+    }
+
+    const cleanPrefix = normalizeRelFolderPath(prefix);
+
+    // Registrar los archivos de la carpeta actual sin bloquear por OneDrive/archivos lentos
+    for (const f of childFiles) {
+      const fileObj = await getFileWithTimeout(f.handle, 800);
+      const relPath = cleanPrefix ? `${cleanPrefix}/${f.name}` : f.name;
+      docs.push({
+        id: `fs_${relPath}`,
+        name: f.name,
+        relativePath: relPath,
+        folderPath: cleanPrefix,
+        kind: f.detected.kind,
+        ext: f.detected.ext,
+        size: fileObj?.size ?? 0,
+        lastModified: fileObj?.lastModified ?? 0,
+        file: fileObj,
+        fileHandle: f.handle,
+      });
+    }
+
+    // Recorrer subcarpetas descubiertas
+    for (const sub of childDirs) {
+      if (visitedDirs >= MAX_DIRS) break;
+      await walk(sub.handle, sub.path, depth + 1);
     }
   }
 
   await walk(rootHandle, '', 0);
-  return results.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  return {
+    docs: docs.sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+    folders: folders.sort((a, b) => a.localeCompare(b)),
+    skippedFolders,
+  };
+}
+
+export async function scanDirectoryHandle(
+  rootHandle: FileSystemDirectoryHandle,
+  maxDepth = 8
+): Promise<LocalFolderDocEntry[]> {
+  const res = await scanDirectoryTree(rootHandle, maxDepth);
+  return res.docs;
 }
 
 export async function scanDirectoryFolders(
   rootHandle: FileSystemDirectoryHandle,
-  maxDepth = 4
+  maxDepth = 10
 ): Promise<string[]> {
   const folders: string[] = [];
 
@@ -633,15 +775,16 @@ export async function scanDirectoryFolders(
     depth: number
   ): Promise<void> {
     if (depth > maxDepth) return;
-    const iterable = dirHandle as unknown as {
-      values: () => AsyncIterable<FileSystemHandle>;
-    };
-    for await (const entry of iterable.values()) {
-      if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
+    const { entries: items } = await readDirectoryEntriesSafe(dirHandle);
+    for (const entry of items) {
+      const name = entry.name || '';
+      if (!name || name.startsWith('.') || name.startsWith('~$')) continue;
       if (entry.kind === 'directory') {
-        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-        folders.push(nextPrefix);
-        await walkDirs(entry as FileSystemDirectoryHandle, nextPrefix, depth + 1);
+        const nextPrefix = normalizeRelFolderPath(prefix ? `${prefix}/${name}` : name);
+        if (nextPrefix) {
+          folders.push(nextPrefix);
+          await walkDirs(entry as FileSystemDirectoryHandle, nextPrefix, depth + 1);
+        }
       }
     }
   }
@@ -828,10 +971,8 @@ export async function findWorkerSubfolderInMaster(
     depth: number
   ): Promise<void> {
     if (depth > maxDepth) return;
-    const iterable = dirHandle as unknown as {
-      values: () => AsyncIterable<FileSystemHandle>;
-    };
-    for await (const entry of iterable.values()) {
+    const { entries: items } = await readDirectoryEntriesSafe(dirHandle);
+    for (const entry of items) {
       if (entry.kind !== 'directory') continue;
       if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
 
@@ -906,7 +1047,7 @@ export function extractWorkerDocsFromMasterTree(
 
   candidatePaths.forEach((fullPath) => {
     const parts = fullPath.split('/').filter(Boolean);
-    if (parts.length === 0 || parts.length > 3) return;
+    if (parts.length === 0 || parts.length > 4) return;
     const folderName = parts[parts.length - 1];
     const ancestorPath = parts.slice(0, -1).join('/');
     const score = scoreMasterFolderCandidate(

@@ -8,6 +8,22 @@ import {
 
 export type DoseSlotStatus = 'applied' | 'scheduled' | 'missing';
 
+export function isBoosterDoseLabel(label?: string): boolean {
+  const norm = String(label || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!norm) return false;
+  return /\brefuerz|\bbooster|\bref\.?\s*\d*\b/i.test(norm);
+}
+
+export function isBoosterDoseConfig(dose?: Pick<VaccineDoseConfig, 'label' | 'isBooster'>): boolean {
+  if (!dose) return false;
+  if (typeof dose.isBooster === 'boolean') return dose.isBooster;
+  return isBoosterDoseLabel(dose.label);
+}
+
 export interface VaccineDoseSlot {
   label: string;
   rawValue: string;
@@ -136,11 +152,13 @@ function normalizeDoseConfig(raw: unknown, idx: number): VaccineDoseConfig {
       : idx === 0
         ? 0
         : 1;
+  const label = String(d.label || (idx === 0 ? '1ra Dosis' : `Dosis ${idx + 1}`)).trim();
   return {
-    label: String(d.label || (idx === 0 ? '1ra Dosis' : `Dosis ${idx + 1}`)).trim(),
+    label,
     offsetAmount: amount,
     offsetUnit: unit,
     fixedDate: normalizeBirthDateToISO(d.fixedDate || ''),
+    isBooster: typeof d.isBooster === 'boolean' ? d.isBooster : isBoosterDoseLabel(label),
   };
 }
 

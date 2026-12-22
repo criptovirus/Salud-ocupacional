@@ -21,6 +21,7 @@ import {
   type PendSection,
   type PriorityWorkerRecord,
   type UserAccount,
+  type VaccineCatalogItem,
   type VaccineWorkerRecord,
   type WorkerProfile,
 } from '../types/sso';
@@ -46,6 +47,7 @@ interface SsoDashboardProps {
   priorityWorkers: PriorityWorkerRecord[];
   botiquinInspections?: BotiquinInspection[];
   inventoryItems?: InventoryItem[];
+  vaccineScheme?: VaccineCatalogItem[];
   pendSections: PendSection[];
   pendQuickNotes: PendQuickNote[];
   navLabels: Record<AppTab, string>;
@@ -112,6 +114,7 @@ export function SsoDashboard({
   priorityWorkers,
   botiquinInspections = [],
   inventoryItems = [],
+  vaccineScheme,
   pendSections,
   pendQuickNotes,
   navLabels,
@@ -159,7 +162,8 @@ export function SsoDashboard({
         30,
         workers,
         botiquinInspections,
-        inventoryItems
+        inventoryItems,
+        vaccineScheme
       ),
     [
       priorityWorkers,
@@ -167,6 +171,7 @@ export function SsoDashboard({
       workers,
       botiquinInspections,
       inventoryItems,
+      vaccineScheme,
       dismissedVersion,
     ]
   );
@@ -402,7 +407,11 @@ export function SsoDashboard({
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               Recordatorios automáticos activos: {clinicalReminders.appointmentsCount} citas médicas ·{' '}
-              {clinicalReminders.vaccinesCount} vacunas · {clinicalReminders.emoCount} EMO ·{' '}
+              {clinicalReminders.vaccinesCount} vacunas
+              {clinicalReminders.recommendationsCount > 0
+                ? ` (${clinicalReminders.recommendationsCount} recomend. refuerzo)`
+                : ''}{' '}
+              · {clinicalReminders.emoCount} EMO ·{' '}
               {clinicalReminders.botiquinesCount + clinicalReminders.inventoryCount} botiquines/inv. ·{' '}
               {pendSummary.pendingActs} actividades pendientes
             </p>

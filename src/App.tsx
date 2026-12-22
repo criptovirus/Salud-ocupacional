@@ -255,6 +255,11 @@ const PublicCertificateView = lazy(() =>
     default: m.PublicCertificateView,
   }))
 );
+const PublicBotiquinView = lazy(() =>
+  import('./components/PublicBotiquinView').then((m) => ({
+    default: m.PublicBotiquinView,
+  }))
+);
 const CertificateRecordsView = lazy(() =>
   import('./components/CertificateRecordsView').then((m) => ({
     default: m.CertificateRecordsView,
@@ -352,6 +357,7 @@ const CompanyBrandingModal = lazy(() =>
 const COLLECTIONS = {
   CERTIFICATES: 'evaluaciones_alto_riesgo',
   PUBLIC_CERTS: 'certificados_publicos',
+  PUBLIC_BOTIQUINES: 'botiquines_publicos',
   USERS: 'usuarios_autorizados',
   WORKERS: 'trabajadores_pecs',
   CONFIG: 'configuracion_sso',
@@ -1159,6 +1165,14 @@ export default function App() {
     }
     return '';
   });
+  const [publicBotiquinToken, setPublicBotiquinToken] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    if (rawHash.startsWith('botiquin=')) {
+      return decodeURIComponent(rawHash.slice('botiquin='.length)).trim();
+    }
+    return '';
+  });
   const [clinicalHistoryModeRequest, setClinicalHistoryModeRequest] = useState<{
     key: number;
     mode: 'individual' | 'dm18';
@@ -1223,13 +1237,18 @@ export default function App() {
     [currentUser]
   );
 
-  // Public QR route listener (#verify-cert=...) works WITHOUT login
+  // Public QR route listener (#verify-cert=... and #botiquin=...) works WITHOUT login
   useEffect(() => {
     const syncPublicQrHash = () => {
       const rawHash = (window.location.hash || '').replace(/^#/, '');
       if (rawHash.startsWith('verify-cert=')) {
         const token = decodeURIComponent(rawHash.slice('verify-cert='.length)).trim();
         setPublicCertToken(token);
+        setPublicBotiquinToken('');
+      } else if (rawHash.startsWith('botiquin=')) {
+        const token = decodeURIComponent(rawHash.slice('botiquin='.length)).trim();
+        setPublicBotiquinToken(token);
+        setPublicCertToken('');
       }
     };
     window.addEventListener('hashchange', syncPublicQrHash);
@@ -1262,6 +1281,7 @@ export default function App() {
         if (!target) return;
         setActiveTab('botiquines');
         setBotiquinQrFilter(target);
+        setPublicBotiquinToken('');
         notify(`Mostrando botiquín consultado por QR: ${target}`, 'info');
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
@@ -3286,7 +3306,10 @@ export default function App() {
         'update',
         `Inspecciones actualizadas (${nextInspections.length} registros)`
       );
-      const fb = await import('./services/firebase');
+      const [{ buildPublicBotiquinMirrors }, fb] = await Promise.all([
+        import('./utils/qrCodeHelper'),
+        import('./services/firebase'),
+      ]);
       const { ops, newChunkCount } = buildBotiquinesCloudBatchOps(
         nextInspections,
         botiquinesChunkCountRef.current,
@@ -3316,6 +3339,25 @@ export default function App() {
         } else {
           clearOfflinePendingByModule('botiquines');
         }
+      }
+
+      // Publicar espejo público de solo lectura por placa/nombre (no bloqueante si faltan reglas)
+      try {
+        const mirrors = buildPublicBotiquinMirrors(
+          nextInspections,
+          resolvedCatalog
+        );
+        if (mirrors.length > 0) {
+          const mirrorOps = mirrors.slice(0, 150).map((mirror) => ({
+            type: 'set' as const,
+            colName: COLLECTIONS.PUBLIC_BOTIQUINES,
+            docId: mirror.qrKey,
+            data: mirror as unknown as Record<string, unknown>,
+          }));
+          void fb.commitCloudBatch(mirrorOps);
+        }
+      } catch {
+        // non-blocking
       }
     },
     [currentUser, logAudit, notify]
@@ -3863,6 +3905,58 @@ export default function App() {
       cancelled = true;
     };
   }, [currentUser, records]);
+
+  // One-time backfill of public botiquines QR mirrors so already-registered kits work without login
+  useEffect(() => {
+    if (
+      !currentUser ||
+      currentUser.role === 'supervisor' ||
+      (botiquinInspections.length === 0 && botiquinCatalog.length === 0)
+    ) {
+      return;
+    }
+    const syncFlagKey = 'sdso_public_botiquines_synced_v1';
+    try {
+      if (window.localStorage.getItem(syncFlagKey) === 'done') return;
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    const runBotiquinesSync = async () => {
+      try {
+        const [{ buildPublicBotiquinMirrors }, fb] = await Promise.all([
+          import('./utils/qrCodeHelper'),
+          import('./services/firebase'),
+        ]);
+        if (cancelled) return;
+        const mirrors = buildPublicBotiquinMirrors(
+          botiquinInspections,
+          botiquinCatalog
+        );
+        if (mirrors.length === 0) return;
+        const ops = mirrors.slice(0, 150).map((mirror) => ({
+          type: 'set' as const,
+          colName: COLLECTIONS.PUBLIC_BOTIQUINES,
+          docId: mirror.qrKey,
+          data: mirror as unknown as Record<string, unknown>,
+        }));
+        const res = await fb.commitCloudBatch(ops);
+        if (res.ok && !cancelled) {
+          try {
+            window.localStorage.setItem(syncFlagKey, 'done');
+          } catch {
+            // ignore storage errors
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+    void runBotiquinesSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, botiquinInspections, botiquinCatalog]);
 
   const handleSaveCertificate = async (
     cert: CertificateRecord,
@@ -4672,7 +4766,8 @@ export default function App() {
       30,
       workers,
       botiquinInspections,
-      inventoryItems
+      inventoryItems,
+      vaccineScheme
     );
     const now = new Date();
     let manualUrgent = 0;
@@ -4696,6 +4791,7 @@ export default function App() {
     workers,
     botiquinInspections,
     inventoryItems,
+    vaccineScheme,
     dismissedRemindersVersion,
   ]);
 
@@ -4853,6 +4949,22 @@ export default function App() {
             localRecords={records}
             onBackToLogin={() => {
               setPublicCertToken('');
+              window.history.replaceState(
+                null,
+                '',
+                window.location.pathname + window.location.search
+              );
+            }}
+          />
+        </Suspense>
+      ) : !currentUser && publicBotiquinToken ? (
+        <Suspense fallback={<ViewLoader />}>
+          <PublicBotiquinView
+            token={publicBotiquinToken}
+            localInspections={botiquinInspections}
+            localCatalog={botiquinCatalog}
+            onBackToLogin={() => {
+              setPublicBotiquinToken('');
               window.history.replaceState(
                 null,
                 '',
@@ -5508,6 +5620,7 @@ export default function App() {
                 priorityWorkers={priorityWorkers}
                 botiquinInspections={botiquinInspections}
                 inventoryItems={inventoryItems}
+                vaccineScheme={vaccineScheme}
                 pendSections={pendSections}
                 pendQuickNotes={pendQuickNotes}
                 navLabels={navLabels}
@@ -5682,6 +5795,7 @@ export default function App() {
                 sharedWorkers={workers}
                 botiquinInspections={botiquinInspections}
                 inventoryItems={inventoryItems}
+                vaccineScheme={vaccineScheme}
                 currentUser={currentUser}
                 teamUsers={teamUsers}
                 canEdit={canEdit}

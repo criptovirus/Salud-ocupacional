@@ -62,6 +62,7 @@ import {
   buildBotiquinQrUrl,
   downloadQrLabelsPdf,
   generateQrDataUrl,
+  normalizeBotiquinQrKey,
 } from '../utils/qrCodeHelper';
 import {
   arrayBufferToBase64,
@@ -247,6 +248,7 @@ export function BotiquinesView({
   // History filters
   const [histClass, setHistClass] = useState<'ALL' | BotiquinClass>('ALL');
   const [histSearch, setHistSearch] = useState<string>('');
+  const [qrExactKey, setQrExactKey] = useState<string>('');
   const [histMonth, setHistMonth] = useState<string>('');
 
   // Config / Catalog state
@@ -291,7 +293,11 @@ export function BotiquinesView({
 
   useEffect(() => {
     if (!initialBotiquinFilter) return;
-    setHistSearch(initialBotiquinFilter);
+    const clean = initialBotiquinFilter.trim();
+    setHistClass('ALL');
+    setHistMonth('');
+    setHistSearch(clean);
+    setQrExactKey(normalizeBotiquinQrKey(clean));
     setSubTab('history');
   }, [initialBotiquinFilter]);
 
@@ -301,6 +307,7 @@ export function BotiquinesView({
       setModalQrDataUrl('');
       return;
     }
+    // QR fijo vinculado únicamente a la placa o nombre (independiente de la ubicación actual)
     const qrLabel = (
       officialModalRecord.registroPlaca ||
       officialModalRecord.ubicacion ||
@@ -322,19 +329,53 @@ export function BotiquinesView({
     async (ins: BotiquinInspection) => {
       try {
         const label = (ins.registroPlaca || ins.ubicacion || 'Botiquín').trim();
+        const codeKey = normalizeBotiquinQrKey(label);
         await downloadQrLabelsPdf(
           [
             {
               title: `BOTIQUÍN: ${label}`,
-              subtitle: ins.ubicacion || getEffectiveClass(ins.clasificacion),
-              code: label,
+              subtitle: ins.ubicacion
+                ? `Ubicación actual: ${ins.ubicacion}`
+                : getEffectiveClass(ins.clasificacion),
+              code: codeKey,
               footer: `Última rev.: ${formatBotiquinDateDMY(ins.fecha)} · Resp.: ${ins.responsable || 'N/A'}`,
-              qrValue: buildBotiquinQrUrl(label),
+              qrValue: buildBotiquinQrUrl(codeKey),
             },
           ],
-          `Etiqueta_QR_Botiquin_${label.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+          `Etiqueta_QR_Botiquin_${codeKey.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
         );
-        onNotify(`Etiqueta QR generada para ${label}.`, 'success');
+        onNotify(`Etiqueta QR única generada para ${label} (no cambia al moverlo ni actualizar inspecciones).`, 'success');
+      } catch {
+        onNotify('No se pudo generar la etiqueta QR.', 'error');
+      }
+    },
+    [onNotify]
+  );
+
+  const handlePrintCatalogBotiquinQr = useCallback(
+    async (kit: BotiquinCatalogItem, latestInsp?: BotiquinInspection | null) => {
+      try {
+        const label = (kit.registroPlaca || kit.ubicacion || 'Botiquín').trim();
+        const codeKey = normalizeBotiquinQrKey(label);
+        const currentLoc = latestInsp?.ubicacion || kit.ubicacion || '';
+        const currentResp = latestInsp?.responsable || kit.responsable || '';
+        await downloadQrLabelsPdf(
+          [
+            {
+              title: `BOTIQUÍN: ${label}`,
+              subtitle: currentLoc
+                ? `Ubicación actual: ${currentLoc}`
+                : getEffectiveClass(kit.clasificacion),
+              code: codeKey,
+              footer: latestInsp
+                ? `Última rev.: ${formatBotiquinDateDMY(latestInsp.fecha)} · Resp.: ${currentResp || 'N/A'}`
+                : `QR permanente por placa/nombre${currentResp ? ` · Resp.: ${currentResp}` : ''}`,
+              qrValue: buildBotiquinQrUrl(codeKey),
+            },
+          ],
+          `Etiqueta_QR_Botiquin_${codeKey.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        );
+        onNotify(`Etiqueta QR única generada para ${label}.`, 'success');
       } catch {
         onNotify('No se pudo generar la etiqueta QR.', 'error');
       }
@@ -1759,17 +1800,18 @@ export function BotiquinesView({
     return inspections.filter((ins) => {
       const cls = getEffectiveClass(ins.clasificacion);
       if (histClass !== 'ALL' && cls !== histClass) return false;
-      const matchText =
-        !q ||
-        cls.toLowerCase().includes(q) ||
-        (ins.registroPlaca || '').toLowerCase().includes(q) ||
-        (ins.ubicacion || '').toLowerCase().includes(q) ||
-        (ins.responsable || '').toLowerCase().includes(q) ||
-        (ins.revisadoPor || '').toLowerCase().includes(q);
+      const matchText = qrExactKey
+        ? normalizeBotiquinQrKey(ins.registroPlaca || ins.ubicacion || ins.id) === qrExactKey
+        : !q ||
+          cls.toLowerCase().includes(q) ||
+          (ins.registroPlaca || '').toLowerCase().includes(q) ||
+          (ins.ubicacion || '').toLowerCase().includes(q) ||
+          (ins.responsable || '').toLowerCase().includes(q) ||
+          (ins.revisadoPor || '').toLowerCase().includes(q);
       const matchMonth = !histMonth || (ins.fecha || '').startsWith(histMonth);
       return matchText && matchMonth;
     });
-  }, [inspections, histClass, histSearch, histMonth]);
+  }, [inspections, histClass, histSearch, histMonth, qrExactKey]);
 
   const handlePrintAllBotiquinQrs = useCallback(async () => {
     const source = filteredHistory.length > 0 ? filteredHistory : inspections;
@@ -1777,24 +1819,33 @@ export function BotiquinesView({
       onNotify('No hay inspecciones de botiquines para generar etiquetas QR.', 'info');
       return;
     }
+    // Agrupar estrictamente por placa/nombre (independiente de la ubicación o clasificación)
+    // y conservar la inspección más reciente para mostrar datos actuales en el pie de la etiqueta.
     const unique = new Map<string, BotiquinInspection>();
-    source.forEach((ins) => {
-      const key = `${getEffectiveClass(ins.clasificacion)}__${(ins.registroPlaca || ins.ubicacion || ins.id).trim().toLowerCase()}`;
+    const sorted = [...source].sort((a, b) =>
+      (b.fecha || '').localeCompare(a.fecha || '') ||
+      (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    );
+    sorted.forEach((ins) => {
+      const label = (ins.registroPlaca || ins.ubicacion || ins.id).trim();
+      const key = normalizeBotiquinQrKey(label);
       if (!unique.has(key)) unique.set(key, ins);
     });
-    const labels = Array.from(unique.values()).map((ins) => {
+    const labels = Array.from(unique.entries()).map(([codeKey, ins]) => {
       const label = (ins.registroPlaca || ins.ubicacion || 'Botiquín').trim();
       return {
         title: `BOTIQUÍN: ${label}`,
-        subtitle: ins.ubicacion || getEffectiveClass(ins.clasificacion),
-        code: label,
+        subtitle: ins.ubicacion
+          ? `Ubicación actual: ${ins.ubicacion}`
+          : getEffectiveClass(ins.clasificacion),
+        code: codeKey,
         footer: `Rev.: ${formatBotiquinDateDMY(ins.fecha)} · ${ins.responsable || 'Sin resp.'}`,
-        qrValue: buildBotiquinQrUrl(label),
+        qrValue: buildBotiquinQrUrl(codeKey),
       };
     });
     try {
       await downloadQrLabelsPdf(labels, 'Etiquetas_QR_Botiquines_SSO');
-      onNotify(`Hoja PDF generada con ${labels.length} etiquetas QR recortables.`, 'success');
+      onNotify(`Hoja PDF generada con ${labels.length} etiquetas QR únicas por placa/nombre.`, 'success');
     } catch {
       onNotify('No se pudo generar la hoja de etiquetas QR.', 'error');
     }
@@ -3018,7 +3069,10 @@ export function BotiquinesView({
                 <input
                   type="text"
                   value={histSearch}
-                  onChange={(e) => setHistSearch(e.target.value)}
+                  onChange={(e) => {
+                    setQrExactKey('');
+                    setHistSearch(e.target.value);
+                  }}
                   placeholder="Buscar #, placa, ubicación..."
                   className="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-8 pr-3 py-1.5 text-sm"
                 />
@@ -3485,45 +3539,57 @@ export function BotiquinesView({
                           {kit.responsable ? ` · ${kit.responsable}` : ''}
                         </div>
                       </div>
-                      {canEdit && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          {existingKitInsp ? (
-                            <button
-                              type="button"
-                              onClick={() => openEditInspection(existingKitInsp)}
-                              title="Ya inspeccionado: editar inspección existente"
-                              className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold cursor-pointer"
-                            >
-                              Editar insp.
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openNewInspection(kit)}
-                              title="Inspeccionar este botiquín"
-                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
-                            >
-                              Insp.
-                            </button>
-                          )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {qrEnabled && (
                           <button
                             type="button"
-                            onClick={() => handleEditCatalogKit(kit)}
-                            title="Editar botiquín"
-                            className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 cursor-pointer"
+                            onClick={() => void handlePrintCatalogBotiquinQr(kit, existingKitInsp)}
+                            title="Descargar QR único por placa/nombre (no cambia si cambia de ubicación)"
+                            className="p-1.5 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 hover:bg-sky-500/25 cursor-pointer"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <QrCode className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteCatalogKit(kit)}
-                            title="Eliminar botiquín"
-                            className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        {canEdit && (
+                          <>
+                            {existingKitInsp ? (
+                              <button
+                                type="button"
+                                onClick={() => openEditInspection(existingKitInsp)}
+                                title="Ya inspeccionado: editar inspección existente"
+                                className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Editar insp.
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openNewInspection(kit)}
+                                title="Inspeccionar este botiquín"
+                                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Insp.
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleEditCatalogKit(kit)}
+                              title="Editar botiquín"
+                              className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCatalogKit(kit)}
+                              title="Eliminar botiquín"
+                              className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   );
                 })

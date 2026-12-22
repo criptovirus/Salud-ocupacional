@@ -1,7 +1,11 @@
 import QRCode from 'qrcode';
 import { getBrandConfig, getEffectiveLogoDataUrl } from './brandingConfig';
 import { formatDateToDDMMYYYY, getTodayISO } from './morbidityHelpers';
-import type { BotiquinInspection, CertificateRecord } from '../types/sso';
+import type {
+  BotiquinCatalogItem,
+  BotiquinInspection,
+  CertificateRecord,
+} from '../types/sso';
 
 export async function generateQrDataUrl(text: string, width = 280): Promise<string> {
   return QRCode.toDataURL(text, {
@@ -38,9 +42,142 @@ export function buildCertificateQrUrl(cert: CertificateRecord): string {
   return `${base}#verify-cert=${token}`;
 }
 
+export function normalizeBotiquinQrKey(label: string): string {
+  return String(label || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
+export function buildPublicBotiquinKey(label: string): string {
+  return normalizeBotiquinQrKey(label)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 120);
+}
+
 export function buildBotiquinQrUrl(botiquinLabel: string): string {
   const base = getAppBaseUrl();
-  return `${base}#botiquin=${encodeURIComponent(botiquinLabel.trim())}`;
+  const normalizedKey = normalizeBotiquinQrKey(botiquinLabel);
+  return `${base}#botiquin=${encodeURIComponent(normalizedKey)}`;
+}
+
+export interface PublicBotiquinMirror {
+  qrKey: string;
+  label: string;
+  clasificacion: BotiquinInspection['clasificacion'];
+  ubicacionActual: string;
+  responsable: string;
+  companyName: string;
+  latestInspection: BotiquinInspection | null;
+  inspectionCount: number;
+  updatedAt: string;
+}
+
+export function buildPublicBotiquinMirrors(
+  inspections: BotiquinInspection[],
+  catalog: BotiquinCatalogItem[] = [],
+  companyName = ''
+): PublicBotiquinMirror[] {
+  const grouped = new Map<
+    string,
+    {
+      label: string;
+      clasificacion: BotiquinInspection['clasificacion'];
+      ubicacionActual: string;
+      responsable: string;
+      inspections: BotiquinInspection[];
+    }
+  >();
+
+  // Sort newest first so latestInspection is always index 0
+  const sorted = [...inspections].sort(
+    (a, b) =>
+      (b.fecha || '').localeCompare(a.fecha || '') ||
+      (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  );
+
+  sorted.forEach((ins) => {
+    const rawLabel = (ins.registroPlaca || ins.ubicacion || ins.id || '').trim();
+    const key = buildPublicBotiquinKey(rawLabel);
+    if (!key) return;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.inspections.push(ins);
+    } else {
+      grouped.set(key, {
+        label: rawLabel,
+        clasificacion: ins.clasificacion,
+        ubicacionActual: (ins.ubicacion || '').trim(),
+        responsable: (ins.responsable || '').trim(),
+        inspections: [ins],
+      });
+    }
+  });
+
+  // Include catalog-only kits (registered but not yet inspected)
+  catalog.forEach((kit) => {
+    const rawLabel = (kit.registroPlaca || kit.ubicacion || kit.id || '').trim();
+    const key = buildPublicBotiquinKey(rawLabel);
+    if (!key || grouped.has(key)) return;
+    grouped.set(key, {
+      label: rawLabel,
+      clasificacion: kit.clasificacion,
+      ubicacionActual: (kit.ubicacion || '').trim(),
+      responsable: (kit.responsable || '').trim(),
+      inspections: [],
+    });
+  });
+
+  const resolvedCompany = companyName || getBrandConfig().companyName || 'SISTEMA SSO';
+
+  return Array.from(grouped.entries()).map(([qrKey, entry]) => {
+    const latest = entry.inspections[0] || null;
+    const cleanLatest: BotiquinInspection | null = latest
+      ? {
+          id: latest.id,
+          fecha: latest.fecha || '',
+          clasificacion: latest.clasificacion,
+          ubicacion: latest.ubicacion || entry.ubicacionActual,
+          registroPlaca: latest.registroPlaca || entry.label,
+          responsable: latest.responsable || entry.responsable,
+          mantenimiento: latest.mantenimiento || 'NO',
+          obsGenerales: latest.obsGenerales || '',
+          revisadoPor: latest.revisadoPor || '',
+          items: Array.isArray(latest.items)
+            ? latest.items.map((it) => ({
+                row: it.row,
+                isExtra: Boolean(it.isExtra),
+                minQty: it.minQty,
+                name: it.name,
+                actualQty: it.actualQty,
+                status: it.status,
+                expiryDate: it.expiryDate || '',
+                observation: it.observation || '',
+              }))
+            : [],
+          firmaDataUrl:
+            latest.firmaDataUrl && latest.firmaDataUrl.length < 40000
+              ? latest.firmaDataUrl
+              : '',
+          updatedAt: latest.updatedAt || '',
+        }
+      : null;
+
+    return {
+      qrKey,
+      label: entry.label,
+      clasificacion: latest?.clasificacion || entry.clasificacion,
+      ubicacionActual: latest?.ubicacion || entry.ubicacionActual,
+      responsable: latest?.responsable || entry.responsable,
+      companyName: resolvedCompany,
+      latestInspection: cleanLatest,
+      inspectionCount: entry.inspections.length,
+      updatedAt: latest?.updatedAt || new Date().toISOString(),
+    };
+  });
 }
 
 export function buildBotiquinInspectionSummaryText(

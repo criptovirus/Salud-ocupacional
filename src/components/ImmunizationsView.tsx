@@ -35,6 +35,7 @@ import {
   DEFAULT_VACCINE_SCHEME,
   getWorkerVaccineDoseDetails,
   getWorkerVaccineDoses,
+  isBoosterDoseLabel,
   setWorkerVaccineDoseDetails,
   setWorkerVaccineDoses,
 } from '../utils/vaccineScheme';
@@ -3266,6 +3267,40 @@ export function ImmunizationsView({
                               ×
                             </button>
                           )}
+                        </div>
+                        <div className="col-span-12 flex items-center justify-between pt-0.5 border-t border-slate-100 dark:border-slate-800/80">
+                          <label
+                            className={`inline-flex items-center gap-1.5 text-[10px] font-semibold select-none ${
+                              dose.isBooster ?? isBoosterDoseLabel(dose.label)
+                                ? 'text-teal-700 dark:text-teal-300'
+                                : 'text-slate-500 dark:text-slate-400'
+                            } ${canEdit ? 'cursor-pointer' : 'opacity-70'}`}
+                            title="Si se marca como refuerzo, aparecerá en notificaciones solo como recomendación no urgente"
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!canEdit}
+                              checked={dose.isBooster ?? isBoosterDoseLabel(dose.label)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setSchemeDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === vIdx
+                                      ? {
+                                          ...item,
+                                          doses: item.doses.map((d, j) =>
+                                            j === dIdx ? { ...d, isBooster: checked } : d
+                                          ),
+                                        }
+                                      : item
+                                  )
+                                );
+                                setSchemeDirty(true);
+                              }}
+                              className="w-3 h-3 rounded accent-teal-600"
+                            />
+                            <span>Refuerzo (notificación no urgente / recomendación)</span>
+                          </label>
                         </div>
                       </div>
                     ))}

@@ -145,7 +145,7 @@ import {
   saveMasterFolderName,
   saveWorkerLocalCacheToIDB,
   scanDirectoryFolders,
-  scanDirectoryHandle,
+  scanDirectoryTree,
   scanFileListFromInput,
   type LocalFolderDocEntry,
   type StyledExcelSheet,
@@ -162,6 +162,7 @@ interface WorkerFolderState {
   detectedArea?: string;
   localDocs: LocalFolderDocEntry[];
   folders: string[];
+  skippedFolders?: string[];
   statusNote: string;
 }
 
@@ -371,6 +372,7 @@ export function ClinicalHistoryView({
   >({});
   const [showExplorerFoldersSection, setShowExplorerFoldersSection] = useState(true);
   const [showExplorerDocsSection, setShowExplorerDocsSection] = useState(true);
+  const [includeSubfolderDocs, setIncludeSubfolderDocs] = useState(true);
 
   // Previsualizador y Editor integrado con formato original (PDF / Word / Excel / Imagen)
   const [previewDoc, setPreviewDoc] = useState<LocalFolderDocEntry | null>(null);
@@ -845,10 +847,7 @@ export function ClinicalHistoryView({
       if (!active || !alreadyGranted) return;
       setScanningFolder(true);
       try {
-        const [docs, dirs] = await Promise.all([
-          scanDirectoryHandle(h),
-          scanDirectoryFolders(h),
-        ]);
+        const scanned = await scanDirectoryTree(h);
         if (!active) return;
         updateWorkerFolderState(activeWorkerId, {
           rootHandle: h,
@@ -857,8 +856,9 @@ export function ClinicalHistoryView({
           connectedFolderName: folderLabel,
           connectionMode: 'fs-api',
           sourceMode: 'individual',
-          localDocs: docs,
-          folders: dirs,
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
         });
       } catch {
         // Esperar clic del usuario si la lectura silenciosa no estuvo disponible
@@ -945,11 +945,12 @@ export function ClinicalHistoryView({
           );
           if (cancelled) return;
           if (match) {
-            const [docs, dirs] = await Promise.all([
-              scanDirectoryHandle(match.dirHandle),
-              scanDirectoryFolders(match.dirHandle),
-            ]);
+            const scanned = await scanDirectoryTree(match.dirHandle);
             if (cancelled) return;
+            const skippedNote =
+              scanned.skippedFolders.length > 0
+                ? ` · ${scanned.skippedFolders.length} subcarpeta(s) no accesible(s)`
+                : '';
             updateWorkerFolderState(wid, {
               rootHandle: match.dirHandle,
               connectedFolderName: match.folderName,
@@ -957,16 +958,28 @@ export function ClinicalHistoryView({
               connectionMode: 'fs-api',
               sourceMode: 'master',
               detectedArea: match.detectedArea,
-              localDocs: docs,
-              folders: dirs,
+              localDocs: scanned.docs,
+              folders: scanned.folders,
+              skippedFolders: scanned.skippedFolders,
               statusNote: match.detectedArea
-                ? `Carpeta vinculada automáticamente desde "${masterHandle.name} / ${match.detectedArea} / ${match.folderName}" (${docs.length} archivo(s) · 0 Firebase).`
-                : `Carpeta vinculada automáticamente desde Carpeta Maestra "${match.folderName}" (${docs.length} archivo(s) · 0 Firebase).`,
+                ? `Carpeta vinculada automáticamente desde "${masterHandle.name} / ${match.detectedArea} / ${match.folderName}" (${scanned.docs.length} archivo(s) · ${scanned.folders.length} subcarpeta(s)${skippedNote} · 0 Firebase).`
+                : `Carpeta vinculada automáticamente desde Carpeta Maestra "${match.folderName}" (${scanned.docs.length} archivo(s) · ${scanned.folders.length} subcarpeta(s)${skippedNote} · 0 Firebase).`,
             });
           } else {
             updateWorkerFolderState(wid, {
               sourceMode: 'master',
               statusNote: `Carpeta Maestra "${masterHandle.name}" activa: no se encontró subcarpeta para ${selectedWorkerNameForMaster}. Puedes conectarla manualmente si lo deseas.`,
+            });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer la subcarpeta desde la Carpeta Maestra.';
+            updateWorkerFolderState(wid, {
+              sourceMode: 'master',
+              statusNote: `Error al leer la Carpeta Maestra "${masterHandle.name}": ${msg}`,
             });
           }
         } finally {
@@ -1035,7 +1048,12 @@ export function ClinicalHistoryView({
           itemCount: number;
           hasChildren: boolean;
         }>,
-        subFolders: [] as Array<{ name: string; fullPath: string; itemCount: number }>,
+        subFolders: [] as Array<{
+          name: string;
+          fullPath: string;
+          itemCount: number;
+          childFolderCount: number;
+        }>,
         files: [] as LocalFolderDocEntry[],
         breadcrumbs: [] as Array<{ name: string; path: string }>,
       };
@@ -1049,7 +1067,11 @@ export function ClinicalHistoryView({
 
     const folderSet = new Set<string>();
     const addFolderWithAncestors = (rawPath: string) => {
-      const parts = (rawPath || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+      const parts = (rawPath || '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '')
+        .split('/')
+        .filter(Boolean);
       for (let i = 0; i < parts.length; i++) {
         folderSet.add(parts.slice(0, i + 1).join('/'));
       }
@@ -1063,15 +1085,24 @@ export function ClinicalHistoryView({
       const name = parts[parts.length - 1] || fullPath;
       const parentPath = parts.slice(0, -1).join('/');
       const depth = Math.max(0, parts.length - 1);
-      const itemCount = allDocs.filter(
-        (d) => d.folderPath === fullPath || d.folderPath.startsWith(`${fullPath}/`)
-      ).length;
-      const hasChildren = sortedFolderPaths.some((p) => p.startsWith(`${fullPath}/`));
-      return { name, fullPath, parentPath, depth, itemCount, hasChildren };
+      const itemCount = allDocs.filter((d) => {
+        const dfp = (d.folderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        return dfp === fullPath || dfp.startsWith(`${fullPath}/`);
+      }).length;
+      const childFolderCount = sortedFolderPaths.filter((p) => {
+        if (!p.startsWith(`${fullPath}/`)) return false;
+        const rest = p.slice(fullPath.length + 1);
+        return Boolean(rest && !rest.includes('/'));
+      }).length;
+      const hasChildren = childFolderCount > 0;
+      return { name, fullPath, parentPath, depth, itemCount, hasChildren, childFolderCount };
     });
 
     const q = localDocFilter.trim().toLowerCase();
-    const childFolderMap = new Map<string, { name: string; fullPath: string; itemCount: number }>();
+    const childFolderMap = new Map<
+      string,
+      { name: string; fullPath: string; itemCount: number; childFolderCount: number }
+    >();
 
     allFolders.forEach((folderObj) => {
       const cleanFp = folderObj.fullPath;
@@ -1085,6 +1116,7 @@ export function ClinicalHistoryView({
             name: folderObj.name,
             fullPath: cleanFp,
             itemCount: folderObj.itemCount,
+            childFolderCount: folderObj.childFolderCount,
           });
         }
         return;
@@ -1098,6 +1130,7 @@ export function ClinicalHistoryView({
           name: remainder,
           fullPath: cleanFp,
           itemCount: folderObj.itemCount,
+          childFolderCount: folderObj.childFolderCount,
         });
       } else {
         if (cleanFp.includes('/')) return;
@@ -1105,6 +1138,7 @@ export function ClinicalHistoryView({
           name: cleanFp,
           fullPath: cleanFp,
           itemCount: folderObj.itemCount,
+          childFolderCount: folderObj.childFolderCount,
         });
       }
     });
@@ -1115,7 +1149,20 @@ export function ClinicalHistoryView({
             d.name.toLowerCase().includes(q) ||
             d.relativePath.toLowerCase().includes(q)
         )
-      : allDocs.filter((d) => (d.folderPath || '') === currentBrowsePath);
+      : includeSubfolderDocs
+        ? currentBrowsePath
+          ? allDocs.filter((d) => {
+              const dfp = (d.folderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+              return (
+                dfp === currentBrowsePath ||
+                dfp.startsWith(`${currentBrowsePath}/`)
+              );
+            })
+          : allDocs
+        : allDocs.filter((d) => {
+            const dfp = (d.folderPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            return dfp === currentBrowsePath;
+          });
 
     const crumbsRaw = currentBrowsePath.split('/').filter(Boolean);
     const breadcrumbs = crumbsRaw.map((seg, idx) => ({
@@ -1139,6 +1186,7 @@ export function ClinicalHistoryView({
     sessionDocsByWorker,
     localDocFilter,
     currentBrowsePath,
+    includeSubfolderDocs,
   ]);
 
   const matchedCountForWorker = explorerView.allDocs.length;
@@ -1180,7 +1228,13 @@ export function ClinicalHistoryView({
     async (
       handle: FileSystemDirectoryHandle,
       workerId: string,
-      options?: { requestWrite?: boolean; silent?: boolean }
+      options?: {
+        requestWrite?: boolean;
+        silent?: boolean;
+        preserveMaster?: boolean;
+        detectedArea?: string;
+        keepBrowsePath?: boolean;
+      }
     ): Promise<FileSystemDirectoryHandle | null> => {
       if (!workerId) return null;
       setScanningFolder(true);
@@ -1198,29 +1252,39 @@ export function ClinicalHistoryView({
           );
           return null;
         }
-        const [docs, dirs] = await Promise.all([
-          scanDirectoryHandle(handle),
-          scanDirectoryFolders(handle),
-        ]);
+        const scanned = await scanDirectoryTree(handle);
         const folderLabel = handle.name || 'Carpeta PC';
-        saveLastFolderNameToLocal(workerId, folderLabel);
+        if (!options?.preserveMaster) {
+          saveLastFolderNameToLocal(workerId, folderLabel);
+        }
         updateWorkerFolderState(workerId, {
           rootHandle: handle,
-          savedHandleHint: handle,
+          savedHandleHint: options?.preserveMaster ? null : handle,
           savedFolderNameHint: folderLabel,
           connectedFolderName: folderLabel,
           connectionMode: 'fs-api',
-          sourceMode: 'individual',
-          detectedArea: undefined,
-          localDocs: docs,
-          folders: dirs,
+          sourceMode: options?.preserveMaster ? 'master' : 'individual',
+          detectedArea: options?.preserveMaster ? options.detectedArea : undefined,
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
         });
-        setIndividualOverrideByWorker((prev) => ({ ...prev, [workerId]: true }));
-        setCurrentFolderPathByWorker((prev) => ({ ...prev, [workerId]: '' }));
-        await saveDirectoryHandleToIndexedDB(handle, workerId);
+        if (!options?.preserveMaster) {
+          setIndividualOverrideByWorker((prev) => ({ ...prev, [workerId]: true }));
+          await saveDirectoryHandleToIndexedDB(handle, workerId);
+        }
+        if (!options?.keepBrowsePath) {
+          setCurrentFolderPathByWorker((prev) => ({ ...prev, [workerId]: '' }));
+        }
         if (!options?.silent) {
+          const skippedMsg =
+            scanned.skippedFolders.length > 0
+              ? ` · ${scanned.skippedFolders.length} subcarpeta(s) no accesible(s)`
+              : '';
           notifyLocal(
-            `Carpeta individual "${folderLabel}" conectada (${docs.length} PDF/Excel encontrados, 0 consumo Firebase).`,
+            options?.preserveMaster
+              ? `Carpeta "${folderLabel}" actualizada (${scanned.docs.length} archivo(s) · ${scanned.folders.length} subcarpeta(s)${skippedMsg} · 0 Firebase).`
+              : `Carpeta individual "${folderLabel}" conectada (${scanned.docs.length} archivo(s) · ${scanned.folders.length} subcarpeta(s)${skippedMsg} · 0 consumo Firebase).`,
             'success',
             workerId
           );
@@ -1483,7 +1547,12 @@ export function ClinicalHistoryView({
       fallbackDirInputRef.current?.click();
       return;
     }
-    await loadFromDirectoryHandle(target, selectedWorker.workerId);
+    const isMaster = currentFolderState.sourceMode === 'master';
+    await loadFromDirectoryHandle(target, selectedWorker.workerId, {
+      preserveMaster: isMaster,
+      detectedArea: currentFolderState.detectedArea,
+      keepBrowsePath: true,
+    });
   };
 
   const handleDisconnectFolder = async () => {
@@ -1724,14 +1793,15 @@ export function ClinicalHistoryView({
         : targetFileName;
 
       if (writeRes.writtenToDisk && currentFolderState.rootHandle) {
-        const [refreshed, dirs] = await Promise.all([
-          scanDirectoryHandle(currentFolderState.rootHandle),
-          scanDirectoryFolders(currentFolderState.rootHandle),
-        ]);
-        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        const scanned = await scanDirectoryTree(currentFolderState.rootHandle);
+        updateWorkerFolderState(wid, {
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
+        });
         const matched =
-          refreshed.find((d) => d.relativePath === updatedRelPath) ||
-          refreshed.find((d) => d.name === targetFileName);
+          scanned.docs.find((d) => d.relativePath === updatedRelPath) ||
+          scanned.docs.find((d) => d.name === targetFileName);
         if (matched) {
           setPreviewDoc(matched);
         }
@@ -1845,11 +1915,12 @@ export function ClinicalHistoryView({
           );
           return;
         }
-        const [refreshed, dirs] = await Promise.all([
-          scanDirectoryHandle(currentFolderState.rootHandle),
-          scanDirectoryFolders(currentFolderState.rootHandle),
-        ]);
-        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        const scanned = await scanDirectoryTree(currentFolderState.rootHandle);
+        updateWorkerFolderState(wid, {
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
+        });
         if (previewDoc?.id === entry.id) {
           handleClosePreview();
         }
@@ -1998,7 +2069,13 @@ export function ClinicalHistoryView({
       image: {
         description: 'Imágenes',
         accept: {
-          'image/*': ['.png', '.jpg', '.jpeg', '.webp'],
+          'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.heic'],
+        },
+      },
+      other: {
+        description: 'Documentos',
+        accept: {
+          'application/octet-stream': [],
         },
       },
     };
@@ -2014,7 +2091,7 @@ export function ClinicalHistoryView({
           multiple: false,
           excludeAcceptAllOption: false,
           startIn: activeRoot || entry.fileHandle || 'documents',
-          types: [pickerTypeByKind[entry.kind]],
+          ...(entry.kind !== 'other' ? { types: [pickerTypeByKind[entry.kind]] } : {}),
         });
         if (picked && picked[0]) {
           const pickedFile = await picked[0].getFile();
@@ -2088,16 +2165,17 @@ export function ClinicalHistoryView({
       const wid = selectedWorker.workerId;
       setSyncingExcelDoc(true);
       try {
-        const [refreshed, dirs] = await Promise.all([
-          scanDirectoryHandle(currentFolderState.rootHandle),
-          scanDirectoryFolders(currentFolderState.rootHandle),
-        ]);
-        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        const scanned = await scanDirectoryTree(currentFolderState.rootHandle);
+        updateWorkerFolderState(wid, {
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
+        });
 
         if (previewDoc && !previewDoc.sessionOnly) {
           const matched =
-            refreshed.find((d) => d.relativePath === previewDoc.relativePath) ||
-            refreshed.find((d) => d.name === previewDoc.name);
+            scanned.docs.find((d) => d.relativePath === previewDoc.relativePath) ||
+            scanned.docs.find((d) => d.name === previewDoc.name);
           if (matched) {
             const changed =
               matched.lastModified !== previewDoc.lastModified ||
@@ -2336,11 +2414,12 @@ export function ClinicalHistoryView({
         }
       }
       if (savedCount > 0) {
-        const [refreshed, dirs] = await Promise.all([
-          scanDirectoryHandle(activeRoot),
-          scanDirectoryFolders(activeRoot),
-        ]);
-        updateWorkerFolderState(wid, { localDocs: refreshed, folders: dirs });
+        const scanned = await scanDirectoryTree(activeRoot);
+        updateWorkerFolderState(wid, {
+          localDocs: scanned.docs,
+          folders: scanned.folders,
+          skippedFolders: scanned.skippedFolders,
+        });
         if (existingCount === savedCount) {
           notifyLocal(
             `Archivo(s) ya disponible(s) en la carpeta de ${selectedWorker.workerName} (${lastPath}).`,
@@ -2359,8 +2438,8 @@ export function ClinicalHistoryView({
             ? `${targetSubfolder}/${lastFileName}`
             : lastFileName;
           const found =
-            refreshed.find((d) => d.relativePath === targetRel) ||
-            refreshed.find((d) => d.name === lastFileName);
+            scanned.docs.find((d) => d.relativePath === targetRel) ||
+            scanned.docs.find((d) => d.name === lastFileName);
           if (found) void handleOpenPreview(found);
         }
         return;
@@ -4427,6 +4506,22 @@ export function ClinicalHistoryView({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {currentFolderState.connectionMode !== 'none' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRefreshConnectedFolder()}
+                        disabled={scanningFolder}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                        title="Volver a escanear la carpeta y sus subcarpetas"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${scanningFolder ? 'animate-spin' : ''}`}
+                        />
+                        <span className="hidden sm:inline">
+                          {scanningFolder ? 'Escaneando...' : 'Actualizar'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setExplorerViewMode('grid')}
@@ -4552,6 +4647,26 @@ export function ClinicalHistoryView({
                         className="w-full pl-7 pr-2.5 py-1.5 text-[11px] bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                       />
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIncludeSubfolderDocs((prev) => !prev)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                        includeSubfolderDocs
+                          ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                      title={
+                        includeSubfolderDocs
+                          ? 'Mostrando también archivos dentro de subcarpetas. Clic para ver solo la carpeta actual.'
+                          : 'Mostrando solo archivos directos de la carpeta actual. Clic para incluir subcarpetas.'
+                      }
+                    >
+                      <FolderTree className="w-3.5 h-3.5" />
+                      <span>
+                        {includeSubfolderDocs ? 'Con subcarpetas' : 'Solo aquí'}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
@@ -4948,6 +5063,19 @@ export function ClinicalHistoryView({
                       </div>
                     )}
 
+                    {currentFolderState.skippedFolders &&
+                      currentFolderState.skippedFolders.length > 0 && (
+                        <div className="mb-3 px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>
+                            No se pudieron leer {currentFolderState.skippedFolders.length}{' '}
+                            subcarpeta(s) ({currentFolderState.skippedFolders.slice(0, 3).join(', ')}
+                            {currentFolderState.skippedFolders.length > 3 ? '...' : ''}). Si están en
+                            OneDrive/nube, ábrelas primero en tu PC y pulsa Actualizar.
+                          </span>
+                        </div>
+                      )}
+
                   {explorerView.subFolders.length === 0 &&
                   explorerView.files.length === 0 ? (
                     <div className="py-10 px-4 text-center space-y-3">
@@ -5035,7 +5163,9 @@ export function ClinicalHistoryView({
                                           {sub.name}
                                         </div>
                                         <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                          {sub.itemCount} archivo(s) · Abrir carpeta
+                                          {sub.childFolderCount > 0
+                                            ? `${sub.childFolderCount} subcarpeta(s) · ${sub.itemCount} archivo(s)`
+                                            : `${sub.itemCount} archivo(s) · Abrir carpeta`}
                                         </div>
                                       </div>
                                       <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
@@ -5057,7 +5187,9 @@ export function ClinicalHistoryView({
                                           {sub.name}
                                         </span>
                                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                          Carpeta · {sub.itemCount} arch.
+                                          {sub.childFolderCount > 0
+                                            ? `${sub.childFolderCount} subcarp. · ${sub.itemCount} arch.`
+                                            : `Carpeta · ${sub.itemCount} arch.`}
                                         </span>
                                       </div>
                                       <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
@@ -5134,8 +5266,10 @@ export function ClinicalHistoryView({
                                             <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                                           ) : docItem.kind === 'word' ? (
                                             <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                                          ) : (
+                                          ) : docItem.kind === 'image' ? (
                                             <ImageIcon className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                                          ) : (
+                                            <FileText className="w-5 h-5 text-slate-600 dark:text-slate-300" />
                                           )}
                                         </div>
                                         <div className="min-w-0 flex-1">
@@ -5148,11 +5282,23 @@ export function ClinicalHistoryView({
                                           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                                             {docItem.ext.toUpperCase()} · {formatFileSize(docItem.size)}
                                           </div>
-                                          {localDocFilter.trim() && docItem.folderPath && (
-                                            <div className="text-[10px] text-teal-700 dark:text-teal-400 truncate">
-                                              /{docItem.folderPath}
-                                            </div>
-                                          )}
+                                          {docItem.folderPath &&
+                                            (localDocFilter.trim() ||
+                                              (includeSubfolderDocs &&
+                                                docItem.folderPath !== currentBrowsePath)) && (
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handleNavigateFolder(docItem.folderPath);
+                                                }}
+                                                title={`Abrir carpeta: ${docItem.folderPath}`}
+                                                className="mt-0.5 max-w-full inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 hover:underline truncate cursor-pointer"
+                                              >
+                                                <Folder className="w-3 h-3 shrink-0" />
+                                                <span className="truncate">{docItem.folderPath}</span>
+                                              </button>
+                                            )}
                                         </div>
                                       </div>
 
@@ -5253,8 +5399,10 @@ export function ClinicalHistoryView({
                                           <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                         ) : docItem.kind === 'word' ? (
                                           <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                                        ) : (
+                                        ) : docItem.kind === 'image' ? (
                                           <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                                        ) : (
+                                          <FileText className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
                                         )}
                                         <div className="min-w-0">
                                           <div className="flex items-center gap-2">
@@ -5367,6 +5515,9 @@ export function ClinicalHistoryView({
                   <span className="truncate">
                     {explorerView.subFolders.length} carpeta(s) · {explorerView.files.length}{' '}
                     archivo(s) en /{currentBrowsePath || ''}
+                    {includeSubfolderDocs && !localDocFilter.trim()
+                      ? ' (incl. subcarpetas)'
+                      : ''}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-teal-700 dark:text-teal-400">
@@ -5964,7 +6115,38 @@ export function ClinicalHistoryView({
                           </div>
                         );
                       })()
-                    ) : null}
+                    ) : (
+                      <div className="py-10 px-4 text-center space-y-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
+                        <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                            {previewDoc.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            El formato .{previewDoc.ext.toUpperCase()} no tiene vista previa integrada.
+                            Puedes abrirlo en tu PC o descargarlo directamente.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenDocOnDesktop(previewDoc)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Monitor className="w-3.5 h-3.5" />
+                            <span>Abrir en escritorio</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadLocalDoc(previewDoc)}
+                            className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Descargar</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
