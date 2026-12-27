@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  Download,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -15,6 +16,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
@@ -22,6 +24,10 @@ import { SegmentedTabs } from './SegmentedTabs';
 import { BOTIQUINES_DEFAULT_ITEMS } from '../data/botiquinesLogo';
 import { useProjectTitles } from '../context/ProjectTitlesContext';
 import { getInventarioCodeWithRev } from '../utils/brandingConfig';
+import {
+  normalizeInventoryItem,
+  normalizeInventoryMovement,
+} from '../utils/clinicalCloudSync';
 import type { InventoryPdfSection } from '../utils/pdfGenerators';
 import {
   INVENTORY_CATEGORIES,
@@ -395,6 +401,7 @@ export function InventoryView({
   const [savingDocCode, setSavingDocCode] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
   const currentInventoryDocCode = getInventarioCodeWithRev(branding);
 
   useEffect(() => {
@@ -584,8 +591,18 @@ export function InventoryView({
     botiquinCatalog.forEach(registerBotiquinKit);
     botiquinInspections.forEach(registerBotiquinKit);
 
-    // 2. Ubicaciones de botiquines configuradas
+    // 2. Ubicaciones de botiquines configuradas (solo si no existe un kit con placa para esa misma ubicación)
+    const ubicWithKitPlate = new Set<string>();
+    [...botiquinCatalog, ...botiquinInspections].forEach((kit) => {
+      const ubic = String(kit.ubicacion || '').trim();
+      const placa = String(kit.registroPlaca || '').trim();
+      if (ubic && placa) {
+        ubicWithKitPlate.add(normalizeDestinationSearchKey(ubic));
+      }
+    });
     botiquinLocations.forEach((loc) => {
+      const locKey = normalizeDestinationSearchKey(loc);
+      if (ubicWithKitPlate.has(locKey)) return;
       upsertOption(loc, {
         hint: 'Ubicación registrada de botiquines',
         badge: 'Botiquín / Ubic.',
@@ -649,6 +666,51 @@ export function InventoryView({
     botiquinCatalog,
     botiquinInspections,
   ]);
+
+  const kitPlatesByLocation = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    [...botiquinCatalog, ...botiquinInspections].forEach((kit) => {
+      const ubic = String(kit.ubicacion || '').trim();
+      const placa = String(kit.registroPlaca || '').trim();
+      if (!ubic || !placa) return;
+      const key = normalizeDestinationSearchKey(ubic);
+      if (!key) return;
+      const set = map.get(key) || new Set<string>();
+      set.add(placa);
+      map.set(key, set);
+    });
+    return map;
+  }, [botiquinCatalog, botiquinInspections]);
+
+  const resolveDestinationWithKitPlate = (
+    rawDestination: string | undefined,
+    reference?: string
+  ): string => {
+    const dest = String(rawDestination || '').trim();
+    if (!dest) return '';
+    const destNorm = normalizeDestinationSearchKey(dest);
+
+    const refMatch = String(reference || '').match(/reposici[oó]n autom[aá]tica\s*\(([^)]+)\)/i);
+    if (refMatch && refMatch[1]) {
+      const refKit = refMatch[1].trim();
+      const refNorm = normalizeDestinationSearchKey(refKit);
+      if (refNorm && !destNorm.includes(refNorm)) {
+        return `${dest} (Placa: ${refKit})`;
+      }
+    }
+
+    const strippedDest = dest.replace(/^botiqu[ií]n\s*[-:·]?\s*/i, '').trim();
+    const lookupKey = normalizeDestinationSearchKey(strippedDest);
+    const plates = kitPlatesByLocation.get(lookupKey) || kitPlatesByLocation.get(destNorm);
+    if (!plates || plates.size === 0) return dest;
+
+    const missingPlates = Array.from(plates).filter(
+      (plate) => !destNorm.includes(normalizeDestinationSearchKey(plate))
+    );
+    if (missingPlates.length === 0) return dest;
+    const labelPrefix = missingPlates.length === 1 ? 'Placa' : 'Placas';
+    return `${dest} (${labelPrefix}: ${missingPlates.join(', ')})`;
+  };
 
   const categoriesList = useMemo(() => {
     const set = new Set<string>(INVENTORY_CATEGORIES);
@@ -771,7 +833,9 @@ export function InventoryView({
 
     movements.forEach((m) => {
       if (m.type !== 'salida') return;
-      const destName = (m.destination || '').trim() || 'Destino sin especificar';
+      const destName =
+        resolveDestinationWithKitPlate(m.destination, m.reference) ||
+        'Destino sin especificar';
       const key = destName.toUpperCase();
       const entry = map.get(key) || {
         destination: destName,
@@ -816,7 +880,7 @@ export function InventoryView({
         );
       })
       .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || b.totalUnits - a.totalUnits);
-  }, [movements, destSearch]);
+  }, [movements, destSearch, kitPlatesByLocation]);
 
   const openNewItemModal = () => {
     setEditingItemId(null);
@@ -1012,7 +1076,11 @@ export function InventoryView({
       return;
     }
 
-    const cleanDest = movForm.destination.trim();
+    const rawDestInput = movForm.destination.trim();
+    const cleanDest =
+      movForm.type === 'salida' && rawDestInput
+        ? resolveDestinationWithKitPlate(rawDestInput, movForm.reference)
+        : rawDestInput;
     if (movForm.type === 'salida' && !cleanDest) {
       onNotify(
         'Indica a qué lugar se dirige el insumo (área, botiquín o destino).',
@@ -1209,12 +1277,24 @@ export function InventoryView({
     return noteParts.join(' · ');
   };
 
+  const buildMovementsForExport = () =>
+    filteredMovements.map((mv) =>
+      mv.type === 'salida'
+        ? {
+            ...mv,
+            destination:
+              resolveDestinationWithKitPlate(mv.destination, mv.reference) ||
+              mv.destination,
+          }
+        : mv
+    );
+
   const handleExportExcel = async (section: InventoryPdfSection = 'all') => {
     const { generateInventoryExcel } = await import('../utils/inventoryExport');
     await generateInventoryExcel({
       section,
       items: filteredItems,
-      movements: filteredMovements,
+      movements: buildMovementsForExport(),
       exitsByDestination,
       generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
       filterNote: buildReportFilterNote(section),
@@ -1235,7 +1315,7 @@ export function InventoryView({
     await generateInventoryPdf({
       section,
       items: filteredItems,
-      movements: filteredMovements,
+      movements: buildMovementsForExport(),
       exitsByDestination,
       generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
       filterNote: buildReportFilterNote(section),
@@ -1249,6 +1329,101 @@ export function InventoryView({
       all: 'PDF completo de inventario descargado.',
     };
     onNotify(msgBySection[section], 'success');
+  };
+
+  const handleExportInventoryBackup = () => {
+    const payload = {
+      module: 'inventario',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      exportedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
+      documentCode: currentInventoryDocCode || '',
+      inventoryItems: items,
+      inventoryMovements: movements,
+      inventoryDestinations: customDestinations,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Respaldo_Inventario_${getTodayISO()}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify(
+      `Respaldo JSON del inventario descargado (${items.length} insumos · ${movements.length} movimientos).`,
+      'success'
+    );
+  };
+
+  const handleImportInventoryBackup = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!canEdit) {
+      onNotify('No tienes permisos para restaurar el respaldo de inventario.', 'error');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const parsed = JSON.parse(String(evt.target?.result || ''));
+        const source =
+          parsed && typeof parsed === 'object' && parsed.data && typeof parsed.data === 'object'
+            ? parsed.data
+            : parsed;
+
+        const rawItems = source?.inventoryItems ?? source?.items;
+        const rawMovements = source?.inventoryMovements ?? source?.movements;
+        const rawDestinations = source?.inventoryDestinations ?? source?.customDestinations;
+
+        if (!Array.isArray(rawItems)) {
+          onNotify(
+            'El archivo seleccionado no es un respaldo válido de Inventario.',
+            'error'
+          );
+          return;
+        }
+
+        const nextItems = rawItems.map((it: unknown, idx: number) =>
+          normalizeInventoryItem(it, idx)
+        );
+        const nextMovements = Array.isArray(rawMovements)
+          ? rawMovements.map((mv: unknown, idx: number) =>
+              normalizeInventoryMovement(mv, idx)
+            )
+          : [];
+        const nextDestinations = Array.isArray(rawDestinations)
+          ? Array.from(
+              new Set(
+                rawDestinations
+                  .map((d: unknown) => String(d || '').trim())
+                  .filter(Boolean)
+              )
+            )
+          : customDestinations;
+
+        onRequestConfirm(
+          'Restaurar Respaldo de Inventario',
+          `Se reemplazarán los datos actuales del inventario por ${nextItems.length} insumo(s), ${nextMovements.length} movimiento(s) y ${nextDestinations.length} destino(s) del archivo "${file.name}". ¿Deseas continuar?`,
+          () => {
+            void (async () => {
+              await onSaveInventory(nextItems, nextMovements, nextDestinations);
+              onNotify(
+                `Respaldo de inventario restaurado (${nextItems.length} insumos · ${nextMovements.length} movimientos).`,
+                'success'
+              );
+            })();
+          },
+          'Sí, restaurar'
+        );
+      } catch {
+        onNotify('No se pudo leer el archivo JSON de respaldo.', 'error');
+      }
+    };
+    reader.readAsText(file);
   };
 
   const selectedMovItem = useMemo(
@@ -1384,6 +1559,42 @@ export function InventoryView({
                   </span>
                   <span>Exportar Excel</span>
                 </button>
+                <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+                <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Respaldo de Datos
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    handleExportInventoryBackup();
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 cursor-pointer transition"
+                  title="Descargar respaldo JSON con insumos, movimientos y destinos"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                    <Download className="w-4 h-4" />
+                  </span>
+                  <span>Descargar Respaldo</span>
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      backupFileInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2.5 cursor-pointer transition"
+                    title="Restaurar respaldo JSON de inventario o respaldo integral SSO"
+                  >
+                    <span className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                      <Upload className="w-4 h-4" />
+                    </span>
+                    <span>Restaurar Respaldo</span>
+                  </button>
+                )}
                 {isAdmin && (
                   <>
                     <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
@@ -1406,6 +1617,14 @@ export function InventoryView({
                 )}
               </div>
             )}
+
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={handleImportInventoryBackup}
+            />
 
             {isAdmin && docCodeOpen && (
               <div className="absolute right-0 mt-2 w-72 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-4 space-y-3">
@@ -1969,7 +2188,10 @@ export function InventoryView({
                           ) : (
                             <div className="font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                              <span>{mov.destination || 'Destino no indicado'}</span>
+                              <span>
+                                {resolveDestinationWithKitPlate(mov.destination, mov.reference) ||
+                                  'Destino no indicado'}
+                              </span>
                             </div>
                           )}
                           {mov.notes && (

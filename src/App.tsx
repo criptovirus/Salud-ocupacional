@@ -3656,8 +3656,22 @@ export default function App() {
       const nowIso = new Date().toISOString();
       const today = nowIso.slice(0, 10);
       const hhmm = new Date().toTimeString().slice(0, 5);
-      const kitLabel = (inspection.registroPlaca || inspection.ubicacion || 'Botiquín').trim();
-      const destLabel = `Botiquín ${kitLabel}`;
+      const inspPlaca = String(inspection.registroPlaca || '').trim();
+      const inspUbic = String(inspection.ubicacion || '').trim();
+      const catalogMatch =
+        !inspPlaca && inspUbic
+          ? botiquinCatalogRef.current.find(
+              (cat) =>
+                String(cat.ubicacion || '').trim().toLowerCase() === inspUbic.toLowerCase() &&
+                String(cat.registroPlaca || '').trim()
+            )
+          : undefined;
+      const resolvedPlaca = inspPlaca || String(catalogMatch?.registroPlaca || '').trim();
+      const kitLabel =
+        [resolvedPlaca, inspUbic].filter(Boolean).join(' - ') || 'Botiquín';
+      const destLabel = /^botiqu[ií]n\b/i.test(kitLabel)
+        ? kitLabel
+        : `Botiquín ${kitLabel}`;
 
       const itemsMap = new Map(inventoryItemsRef.current.map((it) => [it.id, { ...it }]));
       const newMovements: InventoryMovement[] = [];
