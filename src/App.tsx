@@ -3766,6 +3766,153 @@ export default function App() {
     [currentUser, handleSaveBotiquines, handleSaveInventory, logAudit, notify]
   );
 
+  const handleDeductInventoryFromMorbidity = useCallback(
+    async (payload: {
+      recordId: string;
+      workerName: string;
+      area?: string;
+      fecha: string;
+      hora?: string;
+      usages: Array<{
+        itemId: string;
+        itemName: string;
+        unit: string;
+        quantity: number;
+        batchId?: string;
+        lote?: string;
+        expiryDate?: string;
+      }>;
+    }) => {
+      if (!payload.usages || payload.usages.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const fecha = payload.fecha || nowIso.slice(0, 10);
+      const hora = payload.hora || new Date().toTimeString().slice(0, 5);
+      const destLabel = `Atención médica — ${payload.workerName}${
+        payload.area ? ` (${payload.area})` : ''
+      }`;
+
+      const itemsMap = new Map(inventoryItemsRef.current.map((it) => [it.id, { ...it }]));
+      const newMovements: InventoryMovement[] = [];
+      let deductedCount = 0;
+
+      payload.usages.forEach((req, idx) => {
+        const inv = itemsMap.get(req.itemId);
+        if (!inv) return;
+        const stockBefore = Number(inv.stock) || 0;
+        const qty = Math.max(0, Number(req.quantity) || 0);
+        if (qty <= 0) return;
+        const stockAfter = Math.max(0, stockBefore - qty);
+
+        let loggedLote = req.lote;
+        let loggedExpiry = req.expiryDate;
+
+        // Deduct from batches (specific batch first, then FEFO nearest expiry)
+        const existingBatches = Array.isArray(inv.batches)
+          ? inv.batches.map((b) => ({ ...b })).filter((b) => (Number(b.quantity) || 0) > 0)
+          : inv.stock > 0 && (inv.lote || inv.expiryDate)
+            ? [
+                {
+                  id: `legacy_${inv.id}`,
+                  quantity: inv.stock,
+                  ...(inv.lote ? { lote: inv.lote } : {}),
+                  ...(inv.expiryDate ? { expiryDate: inv.expiryDate } : {}),
+                },
+              ]
+            : [];
+
+        if (existingBatches.length > 0) {
+          let remaining = qty;
+          if (req.batchId) {
+            const targetIdx = existingBatches.findIndex((b) => b.id === req.batchId);
+            if (targetIdx >= 0) {
+              const chosen = existingBatches[targetIdx];
+              loggedLote = chosen.lote || loggedLote;
+              loggedExpiry = chosen.expiryDate || loggedExpiry;
+              const take = Math.min(remaining, chosen.quantity);
+              existingBatches[targetIdx] = {
+                ...chosen,
+                quantity: chosen.quantity - take,
+              };
+              remaining -= take;
+            }
+          }
+          existingBatches.sort((a, b) => {
+            if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+            if (a.expiryDate) return -1;
+            if (b.expiryDate) return 1;
+            return 0;
+          });
+          for (let i = 0; i < existingBatches.length && remaining > 0; i += 1) {
+            if (existingBatches[i].quantity <= 0) continue;
+            if (!loggedLote && existingBatches[i].lote) loggedLote = existingBatches[i].lote;
+            if (!loggedExpiry && existingBatches[i].expiryDate) {
+              loggedExpiry = existingBatches[i].expiryDate;
+            }
+            const take = Math.min(remaining, existingBatches[i].quantity);
+            existingBatches[i] = {
+              ...existingBatches[i],
+              quantity: existingBatches[i].quantity - take,
+            };
+            remaining -= take;
+          }
+          const cleaned = existingBatches.filter((b) => b.quantity > 0);
+          inv.batches = cleaned.length > 0 ? cleaned : undefined;
+          inv.lote = cleaned[0]?.lote;
+          inv.expiryDate = cleaned[0]?.expiryDate;
+        }
+
+        inv.stock = stockAfter;
+        inv.updatedAt = nowIso;
+        itemsMap.set(inv.id, inv);
+
+        newMovements.push({
+          id: `mov_md19_${Date.now()}_${idx}`,
+          itemId: inv.id,
+          itemName: inv.name,
+          unit: inv.unit,
+          type: 'salida',
+          quantity: qty,
+          stockBefore,
+          stockAfter,
+          fecha,
+          hora,
+          destination: destLabel,
+          ...(loggedLote ? { lote: loggedLote } : {}),
+          ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
+          responsible: currentUser?.fullName || currentUser?.email || 'SSO',
+          reference: `Atención MD-19 (${payload.recordId})`,
+          notes: `Medicamento/insumo entregado en atención médica de ${payload.workerName} (${fecha})`,
+          createdBy: currentUser?.email || currentUser?.uid || 'sso',
+          createdAt: nowIso,
+        });
+        deductedCount += 1;
+      });
+
+      if (deductedCount === 0) return;
+
+      const nextInventoryItems = Array.from(itemsMap.values());
+      const nextInventoryMovements = [
+        ...newMovements,
+        ...inventoryMovementsRef.current,
+      ];
+      await handleSaveInventory(
+        nextInventoryItems,
+        nextInventoryMovements,
+        inventoryDestinationsRef.current
+      );
+      logAudit(
+        'Atenciones ↔ Inventario',
+        'update',
+        `Salida automática de ${deductedCount} insumo(s) por atención de ${payload.workerName}`
+      );
+      notify(
+        `${deductedCount} medicamento(s)/insumo(s) descontados del Inventario por la atención de ${payload.workerName}.`,
+        'success'
+      );
+    },
+    [currentUser, handleSaveInventory, logAudit, notify]
+  );
+
   const handleSyncBotiquinesSection = useCallback(async () => {
     const { sections: syncedPendSections, changed } =
       syncBotiquinesIntoPendSections(
@@ -5930,6 +6077,8 @@ export default function App() {
                   )
                 }
                 onSyncVaccineFromMorbidity={handleSyncVaccineFromMorbidity}
+                inventoryItems={inventoryItems}
+                onDeductInventoryFromMorbidity={handleDeductInventoryFromMorbidity}
                 onRequestConfirm={requestConfirm}
                 onNotify={notify}
               />

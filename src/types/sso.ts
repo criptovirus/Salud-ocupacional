@@ -940,6 +940,17 @@ export interface Md19VaccineDetail {
   dosisLabel?: string;
 }
 
+export interface Md19InventoryUsage {
+  itemId: string;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  batchId?: string;
+  lote?: string;
+  expiryDate?: string;
+  deducted?: boolean;
+}
+
 export interface Md19Record {
   id: string;
   mes: string;
@@ -963,6 +974,7 @@ export interface Md19Record {
   talla?: number | '';
   cintura?: number | '';
   vaccineDetails?: Record<string, Md19VaccineDetail>;
+  inventoryUsed?: Md19InventoryUsage[];
 }
 
 export interface VaccineDoseConfig {

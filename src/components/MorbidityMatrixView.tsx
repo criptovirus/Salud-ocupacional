@@ -7,7 +7,7 @@ import {
   type FormEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
-import { ChevronDown, Database, Trash2, X } from 'lucide-react';
+import { ChevronDown, Database, Package, Plus, Trash2, X } from 'lucide-react';
 import { EditableText } from './EditableText';
 import { SegmentedTabs } from './SegmentedTabs';
 import {
@@ -20,6 +20,8 @@ import {
   getWorkAreaLabel,
   MD19_AREAS,
   MD19_MONTHS,
+  type InventoryItem,
+  type Md19InventoryUsage,
   type Md19Record,
   type Md19VaccineDetail,
   type VaccineCatalogItem,
@@ -144,6 +146,23 @@ interface MorbidityMatrixViewProps {
     tif?: boolean;
     inf?: boolean;
     vaccineDetails?: Record<string, Md19VaccineDetail>;
+  }) => Promise<void>;
+  inventoryItems?: InventoryItem[];
+  onDeductInventoryFromMorbidity?: (payload: {
+    recordId: string;
+    workerName: string;
+    area?: string;
+    fecha: string;
+    hora?: string;
+    usages: Array<{
+      itemId: string;
+      itemName: string;
+      unit: string;
+      quantity: number;
+      batchId?: string;
+      lote?: string;
+      expiryDate?: string;
+    }>;
   }) => Promise<void>;
   onRequestConfirm: (
     title: string,
@@ -270,6 +289,7 @@ interface RecordFormState {
   talla: string;
   cintura: string;
   vaccineDetails: Record<string, Md19VaccineDetail>;
+  inventoryUsed: Md19InventoryUsage[];
 }
 
 function createEmptyFormState(defaultMes: string): RecordFormState {
@@ -299,6 +319,7 @@ function createEmptyFormState(defaultMes: string): RecordFormState {
     talla: '',
     cintura: '',
     vaccineDetails: {},
+    inventoryUsed: [],
   };
 }
 
@@ -308,11 +329,13 @@ export function MorbidityMatrixView({
   operationalAreas,
   immunizationWorkers = [],
   vaccineScheme = [],
+  inventoryItems = [],
   canEdit,
   isDark,
   onSaveRecords,
   onSyncWorkerProfile,
   onSyncVaccineFromMorbidity,
+  onDeductInventoryFromMorbidity,
   onRequestConfirm,
   onNotify,
 }: MorbidityMatrixViewProps) {
@@ -347,6 +370,9 @@ export function MorbidityMatrixView({
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
     loadFieldHistory()
   );
+  const [invPickerItemId, setInvPickerItemId] = useState<string>('');
+  const [invPickerBatchId, setInvPickerBatchId] = useState<string>('');
+  const [invPickerQty, setInvPickerQty] = useState<string>('1');
 
   const patCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const areaCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1389,6 +1415,9 @@ export function MorbidityMatrixView({
   // Modal apertura / edición
   const openNewRecordModal = () => {
     setFormState(createEmptyFormState(monthFilter));
+    setInvPickerItemId('');
+    setInvPickerBatchId('');
+    setInvPickerQty('1');
     setModalOpen(true);
   };
 
@@ -1425,7 +1454,13 @@ export function MorbidityMatrixView({
             Object.entries(r.vaccineDetails).map(([k, v]) => [k, { ...v }])
           )
         : {},
+      inventoryUsed: Array.isArray(r.inventoryUsed)
+        ? r.inventoryUsed.map((u) => ({ ...u }))
+        : [],
     });
+    setInvPickerItemId('');
+    setInvPickerBatchId('');
+    setInvPickerQty('1');
     setModalOpen(true);
   };
 
@@ -1526,6 +1561,29 @@ export function MorbidityMatrixView({
     const parsedTallaCm = normalizeHeightToCm(formState.talla);
     const parsedCinturaCm = normalizeWaistToCm(formState.cintura);
 
+    const pendingInvUsages = formState.inventoryUsed.filter((u) => !u.deducted && u.quantity > 0);
+    if (pendingInvUsages.length > 0 && onDeductInventoryFromMorbidity) {
+      const requestedByItem = new Map<string, number>();
+      for (const u of pendingInvUsages) {
+        requestedByItem.set(u.itemId, (requestedByItem.get(u.itemId) || 0) + u.quantity);
+      }
+      for (const [itemId, totalQty] of requestedByItem.entries()) {
+        const inv = inventoryItems.find((i) => i.id === itemId);
+        if (inv && totalQty > inv.stock) {
+          onNotify(
+            `Stock insuficiente de "${inv.name}" en Inventario (disponible: ${inv.stock} ${inv.unit}, solicitado: ${totalQty}).`,
+            'error'
+          );
+          return;
+        }
+      }
+    }
+
+    const savedInventoryUsed: Md19InventoryUsage[] = formState.inventoryUsed.map((u) => ({
+      ...u,
+      deducted: true,
+    }));
+
     const payload: Md19Record = {
       id: formState.id || `R-${Date.now()}`,
       mes: formState.mes,
@@ -1559,6 +1617,7 @@ export function MorbidityMatrixView({
       ...(Object.keys(cleanedVacDetails).length > 0
         ? { vaccineDetails: cleanedVacDetails }
         : {}),
+      ...(savedInventoryUsed.length > 0 ? { inventoryUsed: savedInventoryUsed } : {}),
     };
 
     const nextRecords = formState.id
@@ -1566,6 +1625,17 @@ export function MorbidityMatrixView({
       : [...records, payload];
 
     persistRecords(nextRecords);
+
+    if (pendingInvUsages.length > 0 && onDeductInventoryFromMorbidity) {
+      void onDeductInventoryFromMorbidity({
+        recordId: payload.id,
+        workerName: cleanName,
+        area: selectedAreaLabel,
+        fecha: payload.fecha,
+        hora: payload.hora,
+        usages: pendingInvUsages,
+      });
+    }
 
     setFieldHistory(
       recordFieldPhrases([
@@ -2863,6 +2933,171 @@ export function MorbidityMatrixView({
                     />
                   </div>
                 </div>
+
+                {onDeductInventoryFromMorbidity && inventoryItems.length > 0 && (() => {
+                  const selectedInv = inventoryItems.find((i) => i.id === invPickerItemId);
+                  const selectedBatches = selectedInv && Array.isArray(selectedInv.batches)
+                    ? selectedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
+                    : [];
+                  const handleAddInventoryUsage = () => {
+                    if (!selectedInv) {
+                      onNotify('Selecciona un medicamento o insumo del inventario.', 'info');
+                      return;
+                    }
+                    const qty = Math.max(1, Number(invPickerQty) || 1);
+                    const alreadyQueued = formState.inventoryUsed
+                      .filter((u) => !u.deducted && u.itemId === selectedInv.id)
+                      .reduce((s, u) => s + u.quantity, 0);
+                    if (alreadyQueued + qty > selectedInv.stock) {
+                      onNotify(
+                        `Stock insuficiente de "${selectedInv.name}" (disponible: ${selectedInv.stock} ${selectedInv.unit}).`,
+                        'error'
+                      );
+                      return;
+                    }
+                    const chosenBatch = selectedBatches.find((b) => b.id === invPickerBatchId);
+                    const newUsage: Md19InventoryUsage = {
+                      itemId: selectedInv.id,
+                      itemName: selectedInv.name,
+                      unit: selectedInv.unit,
+                      quantity: qty,
+                      ...(chosenBatch
+                        ? {
+                            batchId: chosenBatch.id,
+                            ...(chosenBatch.lote ? { lote: chosenBatch.lote } : {}),
+                            ...(chosenBatch.expiryDate
+                              ? { expiryDate: chosenBatch.expiryDate }
+                              : {}),
+                          }
+                        : {}),
+                      deducted: false,
+                    };
+                    setFormState((p) => {
+                      const medUpper = p.med.trim().toUpperCase();
+                      const tag = `${selectedInv.name.toUpperCase()} (${qty})`;
+                      const nextMed = !medUpper
+                        ? tag
+                        : medUpper.includes(selectedInv.name.toUpperCase())
+                          ? p.med
+                          : `${p.med.trim()} + ${tag}`;
+                      return {
+                        ...p,
+                        med: nextMed,
+                        inventoryUsed: [...p.inventoryUsed, newUsage],
+                      };
+                    });
+                    setInvPickerQty('1');
+                    setInvPickerBatchId('');
+                  };
+
+                  return (
+                    <div className="p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300 text-[11px]">
+                        <Package className="w-3.5 h-3.5" />
+                        <span>Descontar medicamentos / insumos del Inventario</span>
+                      </div>
+                      <div className="grid grid-cols-12 gap-1.5 items-center">
+                        <select
+                          value={invPickerItemId}
+                          onChange={(e) => {
+                            setInvPickerItemId(e.target.value);
+                            setInvPickerBatchId('');
+                          }}
+                          className="col-span-7 sm:col-span-7 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
+                        >
+                          <option value="">Seleccionar insumo...</option>
+                          {inventoryItems
+                            .filter((it) => it.stock > 0)
+                            .map((it) => (
+                              <option key={it.id} value={it.id}>
+                                {it.name} (Stock: {it.stock} {it.unit})
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          value={invPickerQty}
+                          onChange={(e) => setInvPickerQty(e.target.value)}
+                          title="Cantidad entregada"
+                          className="col-span-2 sm:col-span-2 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-right tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddInventoryUsage}
+                          className="col-span-3 sm:col-span-3 px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Agregar</span>
+                        </button>
+                      </div>
+
+                      {selectedBatches.length > 1 && (
+                        <select
+                          value={invPickerBatchId}
+                          onChange={(e) => setInvPickerBatchId(e.target.value)}
+                          className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
+                        >
+                          <option value="">
+                            Lote automático (primero lo más próximo a vencer)
+                          </option>
+                          {selectedBatches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.quantity} {selectedInv?.unit} ·{' '}
+                              {b.lote ? `Lote ${b.lote}` : 'Sin lote'} ·{' '}
+                              {b.expiryDate ? `Cad: ${b.expiryDate}` : 'Sin cad.'}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {formState.inventoryUsed.length > 0 && (
+                        <div className="space-y-1 pt-0.5">
+                          {formState.inventoryUsed.map((u, idx) => (
+                            <div
+                              key={`${u.itemId}-${idx}`}
+                              className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]"
+                            >
+                              <div className="min-w-0 truncate">
+                                <span className="font-bold text-slate-800 dark:text-slate-100">
+                                  {u.quantity} {u.unit}
+                                </span>{' '}
+                                · {u.itemName}
+                                {(u.lote || u.expiryDate) && (
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {' '}
+                                    ({[u.lote ? `Lote ${u.lote}` : '', u.expiryDate ? `Cad ${u.expiryDate}` : '']
+                                      .filter(Boolean)
+                                      .join(' · ')})
+                                  </span>
+                                )}
+                              </div>
+                              {u.deducted ? (
+                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                                  Descontado
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFormState((p) => ({
+                                      ...p,
+                                      inventoryUsed: p.inventoryUsed.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                  className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                                  title="Quitar"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1.5">

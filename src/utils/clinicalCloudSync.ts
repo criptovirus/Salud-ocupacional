@@ -202,6 +202,26 @@ export function normalizeMd19Record(raw: unknown, fallbackIdx: number): Md19Reco
     ...(mdTalla !== null ? { talla: mdTalla } : {}),
     ...(mdCintura !== null ? { cintura: mdCintura } : {}),
     ...(Object.keys(vaccineDetails).length > 0 ? { vaccineDetails } : {}),
+    ...(Array.isArray(r.inventoryUsed) && r.inventoryUsed.length > 0
+      ? {
+          inventoryUsed: r.inventoryUsed
+            .map((u) => {
+              const obj = (u && typeof u === 'object' ? u : {}) as Record<string, unknown>;
+              const qty = Number(obj.quantity);
+              return {
+                itemId: String(obj.itemId || '').trim(),
+                itemName: String(obj.itemName || '').trim(),
+                unit: String(obj.unit || 'Unidad').trim() || 'Unidad',
+                quantity: Number.isFinite(qty) && qty > 0 ? qty : 0,
+                ...(obj.batchId ? { batchId: String(obj.batchId).trim() } : {}),
+                ...(obj.lote ? { lote: String(obj.lote).trim() } : {}),
+                ...(obj.expiryDate ? { expiryDate: String(obj.expiryDate).slice(0, 10) } : {}),
+                ...(obj.deducted !== undefined ? { deducted: Boolean(obj.deducted) } : {}),
+              };
+            })
+            .filter((u) => u.itemId && u.quantity > 0),
+        }
+      : {}),
   };
 }
 
