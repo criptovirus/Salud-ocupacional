@@ -393,6 +393,8 @@ export function InventoryView({
   const [docCodeDraft, setDocCodeDraft] = useState(branding.codes.inventario);
   const [docRevDraft, setDocRevDraft] = useState(branding.codes.inventarioRev);
   const [savingDocCode, setSavingDocCode] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
   const currentInventoryDocCode = getInventarioCodeWithRev(branding);
 
   useEffect(() => {
@@ -401,6 +403,28 @@ export function InventoryView({
       setDocRevDraft(branding.codes.inventarioRev);
     }
   }, [docCodeOpen, branding.codes.inventario, branding.codes.inventarioRev]);
+
+  useEffect(() => {
+    if (!actionsMenuOpen && !docCodeOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+        setDocCodeOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActionsMenuOpen(false);
+        setDocCodeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [actionsMenuOpen, docCodeOpen]);
 
   const handleSaveInventoryDocCode = async () => {
     setSavingDocCode(true);
@@ -1300,96 +1324,150 @@ export function InventoryView({
               </button>
             </>
           )}
-          {isAdmin && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setDocCodeOpen((prev) => !prev)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
-                title="Configurar código documental del informe PDF y Excel"
+
+          <div ref={actionsMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (docCodeOpen) {
+                  setDocCodeOpen(false);
+                }
+                setActionsMenuOpen((prev) => !prev);
+              }}
+              aria-expanded={actionsMenuOpen}
+              aria-haspopup="menu"
+              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <span>Más opciones</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  actionsMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {actionsMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-56 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1.5 overflow-hidden"
               >
-                <FileCode2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                <span>{currentInventoryDocCode ? 'Editar Código' : 'Código Informe'}</span>
-              </button>
-              {docCodeOpen && (
-                <div className="absolute right-0 mt-2 w-72 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      Código del Informe
-                    </span>
+                <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Exportar y Configurar
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleExportPdf('all');
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 cursor-pointer transition"
+                  title="Descargar PDF con Existencias, Entradas/Salidas y Salidas por Lugar"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </span>
+                  <span>PDF Completo</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleExportExcel();
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 cursor-pointer transition"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </span>
+                  <span>Exportar Excel</span>
+                </button>
+                {isAdmin && (
+                  <>
+                    <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
                     <button
                       type="button"
-                      onClick={() => setDocCodeOpen(false)}
-                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                      aria-label="Cerrar"
+                      role="menuitem"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setDocCodeOpen(true);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-sky-50 dark:hover:bg-sky-950/40 flex items-center gap-2.5 cursor-pointer transition"
+                      title="Configurar código documental del informe PDF y Excel"
                     >
-                      <X className="w-4 h-4" />
+                      <span className="w-7 h-7 rounded-lg bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+                        <FileCode2 className="w-4 h-4" />
+                      </span>
+                      <span>{currentInventoryDocCode ? 'Editar Código' : 'Código Informe'}</span>
                     </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {isAdmin && docCodeOpen && (
+              <div className="absolute right-0 mt-2 w-72 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Código del Informe
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDocCodeOpen(false)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    aria-label="Cerrar"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Código documental
+                    </label>
+                    <input
+                      type="text"
+                      value={docCodeDraft}
+                      onChange={(e) => setDocCodeDraft(e.target.value)}
+                      placeholder="Ej. PECS-SSA-INV-01"
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
+                    />
                   </div>
-                  <div className="space-y-2">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                        Código documental
-                      </label>
-                      <input
-                        type="text"
-                        value={docCodeDraft}
-                        onChange={(e) => setDocCodeDraft(e.target.value)}
-                        placeholder="Ej. PECS-SSA-INV-01"
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                        Revisión (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        value={docRevDraft}
-                        onChange={(e) => setDocRevDraft(e.target.value)}
-                        placeholder="Ej. Rev. 01"
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDocCodeOpen(false)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingDocCode}
-                      onClick={() => void handleSaveInventoryDocCode()}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                    >
-                      {savingDocCode ? 'Guardando...' : 'Guardar'}
-                    </button>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Revisión (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={docRevDraft}
+                      onChange={(e) => setDocRevDraft(e.target.value)}
+                      placeholder="Ej. Rev. 01"
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
+                    />
                   </div>
                 </div>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleExportPdf('all')}
-            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
-            title="Descargar PDF con Existencias, Entradas/Salidas y Salidas por Lugar"
-          >
-            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-            <span>PDF Completo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportExcel()}
-            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Exportar Excel</span>
-          </button>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDocCodeOpen(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingDocCode}
+                    onClick={() => void handleSaveInventoryDocCode()}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {savingDocCode ? 'Guardando...' : 'Guardar'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
