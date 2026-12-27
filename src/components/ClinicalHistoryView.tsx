@@ -106,6 +106,7 @@ import {
   Dm18CrudModal,
   Dm18OccupationalExamsPanel,
 } from './Dm18OccupationalExamsPanel';
+import { FormEo2025Dashboard } from './FormEo2025Dashboard';
 import {
   buildWorkerUpdateFromDm18Row,
   workerAndEmoToDm18Row,
@@ -120,6 +121,7 @@ import {
   deleteLocalFileFromDirectory,
   detectLocalDocKind,
   ensureDirectoryPermission,
+  ensureDirectoryPermissionDetailed,
   extractSubfoldersFromEntries,
   extractWorkerDocsFromMasterTree,
   findWorkerSubfolderInMaster,
@@ -186,8 +188,9 @@ interface ClinicalHistoryViewProps {
   operationalAreas: string[];
   companyAreas?: CompanyAreasItem[];
   vaccineScheme?: VaccineCatalogItem[];
+  diagnosisCatalog?: string[];
   selectedWorkerId?: string | null;
-  workspaceModeRequest?: { key: number; mode: 'individual' | 'dm18' } | null;
+  workspaceModeRequest?: { key: number; mode: 'individual' | 'dm18' | 'eo2025' } | null;
   canEdit: boolean;
   onSelectWorkerId?: (workerId: string) => void;
   onUpdateWorker?: (
@@ -292,6 +295,7 @@ export function ClinicalHistoryView({
   operationalAreas,
   companyAreas = [],
   vaccineScheme,
+  diagnosisCatalog = [],
   selectedWorkerId,
   workspaceModeRequest,
   canEdit,
@@ -318,7 +322,7 @@ export function ClinicalHistoryView({
     () => Boolean(selectedWorkerId)
   );
   const [selectionAnimTick, setSelectionAnimTick] = useState(0);
-  const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<'individual' | 'dm18'>(
+  const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<'individual' | 'dm18' | 'eo2025'>(
     () => workspaceModeRequest?.mode || 'individual'
   );
   useEffect(() => {
@@ -1386,8 +1390,8 @@ export function ClinicalHistoryView({
       setMasterFolderName(rootFolderName);
       setMasterFallbackTree({ rootFolderName, entries, folders: dirs });
       onNotify?.(
-        `Carpeta Maestra "${rootFolderName}" cargada (${dirs.length} subcarpetas de áreas/trabajadores, ${entries.length} archivos · 0 Firebase).`,
-        'success'
+        `Carpeta Maestra "${rootFolderName}" cargada en modo solo lectura (${dirs.length} subcarpetas, ${entries.length} archivos). Para guardar archivos automáticamente en disco, abre la app directamente en Chrome o Edge.`,
+        'info'
       );
     } finally {
       setScanningFolder(false);
@@ -1453,6 +1457,330 @@ export function ClinicalHistoryView({
       });
     }
   };
+
+  const getWorkerFolderLabel = useCallback(
+    (workerId: string): string => {
+      const masterName =
+        masterHandle?.name ||
+        masterHintHandle?.name ||
+        (masterFallbackTree ? masterFallbackTree.rootFolderName : '') ||
+        masterFolderName ||
+        loadMasterFolderName() ||
+        '';
+      const st = folderByWorker[workerId];
+      // Priorizar mostrar la Carpeta Maestra cuando existe un handle escribible
+      if (masterHandle || masterHintHandle) {
+        if (st?.sourceMode === 'master' && st.connectedFolderName) {
+          return `${masterName} / ${st.connectedFolderName}`;
+        }
+        return masterName ? `Maestra: ${masterName}` : '';
+      }
+      // Carpeta individual con handle directo (solo si no hay Carpeta Maestra)
+      if (st?.rootHandle && st.connectedFolderName) {
+        return st.connectedFolderName;
+      }
+      // Fallback de solo lectura (webkitdirectory / iframe)
+      if (masterFallbackTree) {
+        return `Solo lectura: ${masterFallbackTree.rootFolderName}`;
+      }
+      const own =
+        st?.connectedFolderName ||
+        st?.savedFolderNameHint ||
+        loadLastFolderNameFromLocal(workerId) ||
+        '';
+      return own || (masterName ? `Maestra: ${masterName}` : '');
+    },
+    [folderByWorker, masterHandle, masterHintHandle, masterFallbackTree, masterFolderName]
+  );
+
+  const isFolderReadOnlyForWorker = useCallback(
+    (workerId: string): boolean => {
+      if (masterHandle || masterHintHandle) return false;
+      const st = folderByWorker[workerId];
+      if (st?.rootHandle) return false;
+      if (masterFallbackTree) return true;
+      return false;
+    },
+    [folderByWorker, masterHandle, masterHintHandle, masterFallbackTree]
+  );
+
+  const handleConnectFolderForWorker = useCallback(
+    async (_targetWorker: WorkerProfile): Promise<boolean> => {
+      if (!isDirectoryPickerSupported()) {
+        onNotify?.(
+          'Tu navegador no permite escritura directa en carpetas locales. Usa Chrome o Edge.',
+          'info'
+        );
+        return false;
+      }
+      try {
+        const picker = (
+          window as unknown as {
+            showDirectoryPicker: (opts?: {
+              mode?: string;
+              startIn?: FileSystemHandle | string;
+            }) => Promise<FileSystemDirectoryHandle>;
+          }
+        ).showDirectoryPicker;
+        const startIn = masterHandle || masterHintHandle || 'documents';
+        let handle: FileSystemDirectoryHandle;
+        try {
+          handle = await picker({ mode: 'readwrite', startIn });
+        } catch (err) {
+          const domName = err instanceof DOMException ? err.name : '';
+          if (domName === 'AbortError') return false;
+          if (domName === 'SecurityError') {
+            onNotify?.(
+              'La vista integrada bloqueó el acceso de escritura a la carpeta. Abre la app en una pestaña directa de Chrome o Edge para guardar en la Carpeta Maestra.',
+              'error'
+            );
+            return false;
+          }
+          handle = await picker({ mode: 'readwrite' });
+        }
+        await handleLoadSavedMasterHandle(handle);
+        return true;
+      } catch (err) {
+        const domName = err instanceof DOMException ? err.name : '';
+        if (domName === 'AbortError') return false;
+        onNotify?.(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar la Carpeta Maestra.',
+          'error'
+        );
+        return false;
+      }
+    },
+    [masterHandle, masterHintHandle, onNotify]
+  );
+
+  // IMPORTANTE: Se invoca al INICIO del clic (antes de await de red o generación PDF/Excel)
+  // para que Chrome/Edge conserve el gesto del usuario y permita mostrar el aviso "Editar archivos".
+  const ensureWritePermissionForWorker = useCallback(
+    async (
+      targetWorker: WorkerProfile
+    ): Promise<{ ok: boolean; error?: string; readOnlyFallback?: boolean }> => {
+      const activeMaster = masterHandle || masterHintHandle;
+      if (activeMaster) {
+        const perm = await ensureDirectoryPermissionDetailed(activeMaster, 'readwrite');
+        if (!perm.granted) {
+          return { ok: false, error: perm.message };
+        }
+        if (!masterHandle) {
+          const label = activeMaster.name || loadMasterFolderName() || 'Carpeta Maestra';
+          saveMasterFolderName(label);
+          setMasterHintHandle(activeMaster);
+          setMasterHandle(activeMaster);
+          setMasterFolderName(label);
+        }
+        return { ok: true };
+      }
+
+      const wid = targetWorker.workerId;
+      const st = folderByWorkerRef.current[wid];
+      if (st?.rootHandle) {
+        const perm = await ensureDirectoryPermissionDetailed(st.rootHandle, 'readwrite');
+        if (!perm.granted) {
+          return { ok: false, error: perm.message };
+        }
+        return { ok: true };
+      }
+
+      if (masterFallbackTree) {
+        return {
+          ok: false,
+          readOnlyFallback: true,
+          error: `La Carpeta Maestra "${masterFallbackTree.rootFolderName}" está en modo solo lectura (sin permiso de escritura). Abre la app en Chrome/Edge directamente y vuelve a conectarla.`,
+        };
+      }
+
+      return {
+        ok: false,
+        error:
+          'No hay Carpeta Maestra conectada. Haz clic en "Conectar Carpeta Maestra" para definir la ruta de guardado.',
+      };
+    },
+    [masterHandle, masterHintHandle, masterFallbackTree]
+  );
+
+  const handleSaveFilesForWorker = useCallback(
+    async (
+      targetWorker: WorkerProfile,
+      files: File[],
+      options?: { silent?: boolean }
+    ): Promise<{
+      ok: boolean;
+      savedPath?: string;
+      error?: string;
+      readOnlyFallback?: boolean;
+      permissionDenied?: boolean;
+    }> => {
+      const wid = targetWorker.workerId;
+      const st = folderByWorkerRef.current[wid];
+      let targetRoot: FileSystemDirectoryHandle | null = null;
+      let targetSubfolder = '';
+      let displayPrefix = '';
+
+      // 1) PRIORIDAD: Carpeta Maestra (en memoria o recuperada desde IndexedDB) como ruta oficial de guardado
+      let activeMaster: FileSystemDirectoryHandle | null =
+        masterHandle || masterHintHandle || (await loadMasterDirectoryHandle());
+
+      if (activeMaster) {
+        const perm = await ensureDirectoryPermissionDetailed(activeMaster, 'readwrite');
+        if (!perm.granted) {
+          return {
+            ok: false,
+            permissionDenied: true,
+            error: perm.message,
+          };
+        }
+        if (!masterHandle) {
+          const label = activeMaster.name || loadMasterFolderName() || 'Carpeta Maestra';
+          saveMasterFolderName(label);
+          setMasterHintHandle(activeMaster);
+          setMasterHandle(activeMaster);
+          setMasterFolderName(label);
+        }
+
+        const match = await findWorkerSubfolderInMaster(
+          activeMaster,
+          targetWorker.workerName || '',
+          wid,
+          getWorkAreaLabel(targetWorker)
+        );
+
+        if (match) {
+          targetRoot = match.dirHandle;
+          displayPrefix = `${activeMaster.name}/${match.relativePath}`;
+          updateWorkerFolderState(wid, {
+            rootHandle: match.dirHandle,
+            connectedFolderName: match.folderName,
+            savedFolderNameHint: match.folderName,
+            connectionMode: 'fs-api',
+            sourceMode: 'master',
+            detectedArea: match.detectedArea,
+          });
+        } else {
+          // Si aún no existe subcarpeta para este trabajador dentro de la Carpeta Maestra, se crea automáticamente
+          const safeFolderName = (targetWorker.workerName || wid || 'TRABAJADOR')
+            .replace(/[\\/:*?"<>|]+/g, '')
+            .trim();
+          const safeArea = getWorkAreaLabel(targetWorker)
+            .replace(/[\\/:*?"<>|]+/g, '')
+            .trim();
+          let useAreaPrefix = '';
+          if (safeArea) {
+            try {
+              await activeMaster.getDirectoryHandle(safeArea, { create: false });
+              useAreaPrefix = safeArea;
+            } catch {
+              // La carpeta de área no existe en la raíz de la maestra; se creará directo en la raíz
+            }
+          }
+          targetRoot = activeMaster;
+          targetSubfolder = useAreaPrefix
+            ? `${useAreaPrefix}/${safeFolderName}`
+            : safeFolderName;
+          displayPrefix = `${activeMaster.name}/${targetSubfolder}`;
+        }
+      }
+
+      // 2) Fallback: si NO hay Carpeta Maestra configurada, intentar con la carpeta individual vinculada
+      if (!targetRoot) {
+        if (st?.rootHandle) {
+          const perm = await ensureDirectoryPermissionDetailed(st.rootHandle, 'readwrite');
+          if (!perm.granted) {
+            return {
+              ok: false,
+              permissionDenied: true,
+              error: perm.message,
+            };
+          }
+          targetRoot = st.rootHandle;
+          displayPrefix = st.rootHandle.name || st.connectedFolderName || 'Carpeta';
+        } else {
+          const hint = st?.savedHandleHint || (await loadSavedDirectoryHandle(wid));
+          if (hint) {
+            targetRoot = await loadFromDirectoryHandle(hint, wid, {
+              requestWrite: true,
+              silent: Boolean(options?.silent),
+            });
+            if (targetRoot) {
+              displayPrefix = targetRoot.name || 'Carpeta';
+            }
+          }
+        }
+      }
+
+      if (!targetRoot) {
+        if (masterFallbackTree) {
+          return {
+            ok: false,
+            readOnlyFallback: true,
+            error: `La Carpeta Maestra "${masterFallbackTree.rootFolderName}" se cargó en modo solo lectura (sin permiso de escritura). Abre la app directamente en Chrome o Edge y vuelve a conectarla.`,
+          };
+        }
+        return {
+          ok: false,
+          error:
+            'No hay Carpeta Maestra conectada. Haz clic en "Conectar Carpeta Maestra" para definir la ruta de guardado.',
+        };
+      }
+
+      let lastPath = '';
+      let lastError = '';
+      let savedCount = 0;
+      for (const file of files) {
+        const res = await saveFileDirectlyIntoDirectory(
+          targetRoot,
+          file,
+          targetSubfolder
+        );
+        if (res.ok) {
+          savedCount += 1;
+          lastPath = displayPrefix ? `${displayPrefix}/${file.name}` : res.savedPath;
+        } else if (res.error) {
+          lastError = res.error;
+        }
+      }
+
+      if (savedCount > 0) {
+        try {
+          let scanTarget: FileSystemDirectoryHandle = targetRoot;
+          if (targetSubfolder) {
+            let cur = targetRoot;
+            for (const seg of targetSubfolder.split('/').filter(Boolean)) {
+              cur = await cur.getDirectoryHandle(seg, { create: false });
+            }
+            scanTarget = cur;
+            updateWorkerFolderState(wid, {
+              rootHandle: scanTarget,
+              connectedFolderName: scanTarget.name,
+              savedFolderNameHint: scanTarget.name,
+              connectionMode: 'fs-api',
+              sourceMode: 'master',
+            });
+          }
+          const scanned = await scanDirectoryTree(scanTarget);
+          updateWorkerFolderState(wid, {
+            localDocs: scanned.docs,
+            folders: scanned.folders,
+            skippedFolders: scanned.skippedFolders,
+          });
+        } catch {
+          // non-blocking
+        }
+        return { ok: true, savedPath: lastPath };
+      }
+
+      return {
+        ok: false,
+        error: lastError || 'No se pudieron guardar los archivos en la Carpeta Maestra.',
+      };
+    },
+    [masterHandle, masterHintHandle, masterFallbackTree, loadFromDirectoryHandle, updateWorkerFolderState]
+  );
 
   const handleConnectFolder = async () => {
     if (!selectedWorker) return;
@@ -2956,16 +3284,21 @@ export function ClinicalHistoryView({
     [workers]
   );
 
+  const totalWorkersWithEo2025 = useMemo(
+    () => workers.filter((item) => Boolean(item.formEo2025?.updatedAt)).length,
+    [workers]
+  );
+
   return (
     <div className="history-view-enter space-y-4">
-      {/* Selector superior de Vista en Historia Clínica: Ficha Individual vs Exámenes Ocupacionales */}
+      {/* Selector superior de Vista en Historia Clínica: Ficha Individual vs Exámenes Ocupacionales vs Form. E.O. 2025 */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2 no-print">
         <SegmentedTabs
           ariaLabel="Modo de Historia Clínica"
           value={historyWorkspaceMode}
           onChange={setHistoryWorkspaceMode}
-          gridClassName="grid-cols-1 sm:grid-cols-2"
-          className="w-full lg:w-auto lg:min-w-[460px]"
+          gridClassName="grid-cols-1 sm:grid-cols-3"
+          className="w-full lg:w-auto lg:min-w-[660px]"
           items={[
             {
               id: 'individual',
@@ -2978,13 +3311,21 @@ export function ClinicalHistoryView({
               count: totalWorkersWithEmo,
               icon: <FileSpreadsheet className="w-4 h-4" />,
             },
+            {
+              id: 'eo2025',
+              label: 'F.E.M.O.',
+              count: totalWorkersWithEo2025,
+              icon: <FileText className="w-4 h-4" />,
+            },
           ]}
         />
 
-        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1.5 hidden lg:inline">
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1.5 hidden xl:inline">
           {historyWorkspaceMode === 'dm18'
             ? 'Exámenes ocupacionales, gráficos y carga de plantilla Excel'
-            : 'Expediente individual, carpeta y seguimiento clínico'}
+            : historyWorkspaceMode === 'eo2025'
+              ? 'F.E.M.O. · SNS-MSP Form. E.O / 2025 (A–O) con autoguardado PDF y Excel'
+              : 'Expediente individual, carpeta y seguimiento clínico'}
         </span>
       </div>
 
@@ -3002,6 +3343,28 @@ export function ClinicalHistoryView({
             onAuditLog={onAuditLog}
             onNotify={onNotify}
             onRequestConfirm={onRequestConfirm}
+          />
+        </div>
+      ) : historyWorkspaceMode === 'eo2025' ? (
+        <div className="history-worker-content-enter">
+          <FormEo2025Dashboard
+            workers={workers}
+            certificates={certificates}
+            morbidityRecords={morbidityRecords}
+            immunizationWorkers={immunizationWorkers}
+            priorityWorkers={priorityWorkers}
+            operationalAreas={operationalAreas}
+            vaccineScheme={vaccineScheme}
+            diagnosisCatalog={diagnosisCatalog}
+            initialWorkerId={selectedWorker?.workerId}
+            canEdit={canEdit}
+            getWorkerFolderLabel={getWorkerFolderLabel}
+            isWorkerFolderReadOnly={isFolderReadOnlyForWorker}
+            onEnsureFolderWritePermission={ensureWritePermissionForWorker}
+            onSaveFilesToWorkerFolder={handleSaveFilesForWorker}
+            onConnectWorkerFolder={handleConnectFolderForWorker}
+            onUpdateWorker={onUpdateWorker}
+            onNotify={onNotify}
           />
         </div>
       ) : (
@@ -3202,11 +3565,40 @@ export function ClinicalHistoryView({
               )}
               <button
                 type="button"
+                onClick={() => {
+                  void import('../utils/formEo2025ClinicalHistory')
+                    .then(({ generateFormEo2025Excel }) =>
+                      generateFormEo2025Excel(w, {
+                        ...consolidated,
+                        operationalAreas,
+                        vaccineScheme,
+                      })
+                    )
+                    .then(() => {
+                      onNotify?.(
+                        `Excel Form. E.O / 2025 (3 hojas) descargado para ${w.workerName}.`,
+                        'success'
+                      );
+                    })
+                    .catch(() => {
+                      onNotify?.(
+                        'No se pudo generar el Excel Form. E.O / 2025.',
+                        'error'
+                      );
+                    });
+                }}
+                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Descargar Excel</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onDownloadPdf(w, consolidated)}
                 className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <FileText className="w-4 h-4" />
-                <span>Descargar PDF Historia Clínica</span>
+                <span>Descargar PDF</span>
               </button>
               {canEdit && (
                 <button

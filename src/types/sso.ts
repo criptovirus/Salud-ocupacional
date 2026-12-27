@@ -31,6 +31,7 @@ export type AppTab =
   | 'immunizations'
   | 'priority-groups'
   | 'pending-tasks'
+  | 'inspections'
   | 'botiquines'
   | 'inventory'
   | 'workers'
@@ -205,6 +206,157 @@ export interface AuditLogEntry {
   detail: string;
 }
 
+export interface FormEo2025GinecoInfo {
+  fum?: string;
+  gestas?: string;
+  partos?: string;
+  cesareas?: string;
+  abortos?: string;
+  mpfSi?: boolean;
+  mpfCual?: string;
+  mpfNo?: boolean;
+  mpfNoResponde?: boolean;
+  examen1?: string;
+  examen1Tiempo?: string;
+  examen1Resultado?: string;
+  examen2?: string;
+  examen2Tiempo?: string;
+  examen2Resultado?: string;
+}
+
+export interface FormEo2025MascInfo {
+  antigenoTiempo?: string;
+  antigenoResultado?: string;
+  ecoTiempo?: string;
+  ecoResultado?: string;
+  mpfSi?: boolean;
+  mpfCual?: string;
+  mpfNo?: boolean;
+  mpfNoResponde?: boolean;
+}
+
+export interface FormEo2025SubstanceRow {
+  tiempoConsumo?: string;
+  exConsumidor?: boolean;
+  tiempoAbstinencia?: string;
+  noConsume?: boolean;
+  cual?: string;
+}
+
+export interface FormEo2025WorkHistoryRow {
+  centro?: string;
+  actividades?: string;
+  anterior?: boolean;
+  actual?: boolean;
+  tiempoTrabajo?: string;
+  incidente?: boolean;
+  accidente?: boolean;
+  enfermedadProf?: boolean;
+  calificadoSi?: boolean;
+  calificadoNo?: boolean;
+  fecha?: string;
+  especificar?: string;
+  observaciones?: string;
+}
+
+export interface FormEo2025ExtraActivityRow {
+  tipo?: string;
+  fecha?: string;
+}
+
+export interface FormEo2025ExamRow {
+  nombre?: string;
+  fecha?: string;
+  resultado?: string;
+}
+
+export interface FormEo2025DiagnosticoRow {
+  cie?: string;
+  desc?: string;
+  pre?: boolean;
+  def?: boolean;
+}
+
+export interface FormEo2025Data {
+  // Sección A
+  empresa?: string;
+  ruc?: string;
+  ciiu?: string;
+  establecimiento?: string;
+  historiaClinica?: string;
+  numeroArchivo?: string;
+  lateralidad?: string;
+  priEmbarazada?: boolean;
+  priDiscapacidad?: boolean;
+  priCatastrofica?: boolean;
+  priLactancia?: boolean;
+  priAdultoMayor?: boolean;
+  // Sección B
+  puestoCiuo?: string;
+  fechaAtencion?: string;
+  fechaIngreso?: string;
+  fechaReintegro?: string;
+  fechaRetiro?: string;
+  motivoTipo?: 'INGRESO' | 'PERIODICO' | 'REINTEGRO' | 'RETIRO' | '';
+  motivoObs?: string;
+  // Sección C
+  antClinicos?: string;
+  antFamiliares?: string;
+  transfusionesAutoriza?: 'SI' | 'NO' | '';
+  tratamientoHormonal?: 'SI' | 'NO' | '';
+  tratamientoHormonalCual?: string;
+  gineco?: FormEo2025GinecoInfo;
+  masculino?: FormEo2025MascInfo;
+  tabaco?: FormEo2025SubstanceRow;
+  alcohol?: FormEo2025SubstanceRow;
+  otrasSustancias?: FormEo2025SubstanceRow;
+  actividadFisicaCual?: string;
+  actividadFisicaTiempo?: string;
+  medicacionHabitual?: string;
+  medicacionCantidad?: string;
+  antecedentesObs?: string;
+  // Sección D
+  enfermedadActual?: string;
+  // Sección E
+  temperatura?: string;
+  presionArterial?: string;
+  frecuenciaCardiaca?: string;
+  frecuenciaRespiratoria?: string;
+  saturacionO2?: string;
+  peso?: string;
+  talla?: string;
+  imc?: string;
+  perimetroAbdominal?: string;
+  // Sección F: claves de patología ej. "1a", "2b", ..., "13d"
+  examenFisicoMarks?: Record<string, boolean>;
+  examenFisicoDesc?: string;
+  examenFisicoObs?: string;
+  // Sección G: matriz de riesgos clave `${groupIdx}-${itemIdx}-${col1to7}`
+  factoresRiesgo?: Record<string, boolean>;
+  // Sección H
+  actividadLaboral?: FormEo2025WorkHistoryRow[];
+  // Sección I
+  actividadesExtra?: FormEo2025ExtraActivityRow[];
+  // Sección J
+  examenes?: FormEo2025ExamRow[];
+  examenesObs?: string;
+  // Sección K
+  diagnosticos?: FormEo2025DiagnosticoRow[];
+  // Sección L
+  aptitud?: 'APTO' | 'OBSERVACION' | 'LIMITACIONES' | 'NO_APTO' | '';
+  aptitudObs?: string;
+  // Sección M
+  recomendaciones?: string;
+  // Sección N
+  retiroRealiza?: 'SI' | 'NO' | 'NA' | '';
+  retiroRelacionada?: 'SI' | 'NO' | 'NA' | '';
+  retiroObs?: string;
+  // Sección O
+  medicoNombre?: string;
+  medicoCodigo?: string;
+  updatedAt?: string;
+}
+
 export interface WorkerProfile {
   workerId: string;
   workerName: string;
@@ -228,6 +380,7 @@ export interface WorkerProfile {
   anthropometryHistory?: AnthropometryEntry[];
   emoRecords?: OccupationalExamRecord[];
   immunizationData?: WorkerImmunizationData;
+  formEo2025?: FormEo2025Data;
   updatedAt: string;
 }
 
@@ -382,6 +535,88 @@ export interface BotiquinInspection {
   updatedAt?: string;
 }
 
+export const WATER_DISPENSER_ASPECTS: readonly string[] = [
+  'Orden y limpieza de áreas aledañas al Dispensador',
+  'Estado del dispensador',
+  'Limpieza externa del dispensador',
+  'Cubierta superior',
+  'Pantalla de encendido y apagado',
+  'Estado de las llaves',
+  'Recolector de agua',
+  'Cable de suministro de energía',
+  'Estado del Botellon de agua',
+  'Calidad del agua',
+];
+
+export type WaterDispenserScoreChoice = 'SI' | 'NO' | '';
+
+export interface WaterDispenserItemEntry {
+  item: number;
+  aspect: string;
+  score: WaterDispenserScoreChoice;
+  observation: string;
+}
+
+export interface WaterDispenserCatalogItem {
+  id: string;
+  codigo?: string;
+  ubicacion: string;
+  responsable: string;
+  area?: string;
+}
+
+export interface WaterDispenserInspection {
+  id: string;
+  dispenserId?: string;
+  codigo?: string;
+  responsable: string;
+  ubicacion: string;
+  fecha: string;
+  hora: string;
+  items: WaterDispenserItemEntry[];
+  score: number;
+  obsGenerales: string;
+  firmaMedicoDataUrl?: string;
+  firmaAreaDataUrl?: string;
+  updatedAt?: string;
+}
+
+export type ComplianceChoice = 'C' | 'NC' | 'NA' | '';
+
+export interface ComplianceChecklistItem {
+  item: number;
+  aspect: string;
+  section: string;
+  subsection?: string;
+  status: ComplianceChoice;
+  observation: string;
+}
+
+export interface ComplianceCatalogItem {
+  id: string;
+  codigo?: string;
+  lugar: string;
+  responsable: string;
+  area?: string;
+}
+
+export interface ComplianceInspectionRecord {
+  id: string;
+  formCode: 'PECS-RE-SSA-28' | 'PECS-RE-SSA-27';
+  catalogId?: string;
+  codigo?: string;
+  responsable: string;
+  lugar: string;
+  fecha: string;
+  hora: string;
+  items: ComplianceChecklistItem[];
+  obsGenerales: string;
+  firmaMedicoDataUrl?: string;
+  firmaSsaDataUrl?: string;
+  firmaAreaDataUrl?: string;
+  updatedAt?: string;
+}
+
 export interface VitalSigns {
   sys: string;
   dia: string;
@@ -400,6 +635,179 @@ export interface VestibularResult {
   unterberger: string;
   angle: string;
 }
+
+export interface ConfinedSpecificEvaluation {
+  antecedentes: {
+    hipertension: string;
+    enfermedadesRespiratorias: string;
+    rinitisAlergica: string;
+    obesidadSobrepeso: string;
+    fumador: string;
+    otrasEnfermedades: string;
+  };
+  inspeccion: {
+    concienciaOrientacion: string;
+    estadoAnimico: string;
+    manifestacionesNeurovegetativas: string;
+    nistagmosOcular: string;
+    otrosHallazgos: string;
+  };
+  examenFisico: {
+    auscultacionPulmonar: string;
+    tirajeIntercostal: string;
+    dificultadRespiratoria: string;
+    congestionNasal: string;
+    permeabilidadFosasNasales: string;
+    orofaringe: string;
+  };
+}
+
+export interface ElectricalSpecificEvaluation {
+  inspeccion: {
+    concienciaOrientacion: string;
+    estadoAnimico: string;
+    manifestacionesNeurovegetativas: string;
+    nistagmosOcular: string;
+    otrosHallazgos: string;
+    agudezaVisualFuncional: string;
+    percepcionCromatica: string;
+    equilibrioCoordinacion: string;
+    estadoCardiovascular: string;
+    estadoAlerta: string;
+    movilidadOsteomuscular: string;
+    antecedentesSincopeConvulsiones: string;
+  };
+  actividades: {
+    bajaTension: boolean;
+    tablerosElectricos: boolean;
+    instalacionesIndustriales: boolean;
+    exposicionAltura: boolean;
+  };
+}
+
+export const DEFAULT_CONFINED_EVALUATION: ConfinedSpecificEvaluation = {
+  antecedentes: {
+    hipertension: 'No',
+    enfermedadesRespiratorias: 'No',
+    rinitisAlergica: 'No',
+    obesidadSobrepeso: 'No',
+    fumador: 'No',
+    otrasEnfermedades: 'No',
+  },
+  inspeccion: {
+    concienciaOrientacion: 'Orientado en tiempo, espacio y persona',
+    estadoAnimico: 'Buen estado',
+    manifestacionesNeurovegetativas: 'No',
+    nistagmosOcular: 'No',
+    otrosHallazgos: 'No',
+  },
+  examenFisico: {
+    auscultacionPulmonar: 'Campos pulmonares ventilados en ápices y bases.',
+    tirajeIntercostal: 'No',
+    dificultadRespiratoria: 'No',
+    congestionNasal: 'No',
+    permeabilidadFosasNasales: 'Si',
+    orofaringe: 'Sin alteraciones',
+  },
+};
+
+export const DEFAULT_ELECTRICAL_EVALUATION: ElectricalSpecificEvaluation = {
+  inspeccion: {
+    concienciaOrientacion: 'Orientado en tiempo, espacio y persona',
+    estadoAnimico: 'Buen estado',
+    manifestacionesNeurovegetativas: 'No',
+    nistagmosOcular: 'No',
+    otrosHallazgos: 'No',
+    agudezaVisualFuncional: 'Normal',
+    percepcionCromatica: 'Conservada',
+    equilibrioCoordinacion: 'Normal',
+    estadoCardiovascular: 'Normal',
+    estadoAlerta: 'Adecuado',
+    movilidadOsteomuscular: 'Conservada',
+    antecedentesSincopeConvulsiones: 'No',
+  },
+  actividades: {
+    bajaTension: true,
+    tablerosElectricos: false,
+    instalacionesIndustriales: false,
+    exposicionAltura: false,
+  },
+};
+
+export function cloneDefaultConfinedEvaluation(): ConfinedSpecificEvaluation {
+  return {
+    antecedentes: { ...DEFAULT_CONFINED_EVALUATION.antecedentes },
+    inspeccion: { ...DEFAULT_CONFINED_EVALUATION.inspeccion },
+    examenFisico: { ...DEFAULT_CONFINED_EVALUATION.examenFisico },
+  };
+}
+
+export function cloneDefaultElectricalEvaluation(): ElectricalSpecificEvaluation {
+  return {
+    inspeccion: { ...DEFAULT_ELECTRICAL_EVALUATION.inspeccion },
+    actividades: { ...DEFAULT_ELECTRICAL_EVALUATION.actividades },
+  };
+}
+
+export const CONFINED_EVAL_SECTIONS = [
+  {
+    sectionKey: 'antecedentes' as const,
+    title: 'ANTECEDENTES IMPORTANTES CONDICIONANTES',
+    fields: [
+      { key: 'hipertension' as const, label: 'Hipertensión Arterial', suggestions: ['No', 'Si', 'Controlada con medicación'] },
+      { key: 'enfermedadesRespiratorias' as const, label: 'Enfermedades Respiratorias', suggestions: ['No', 'Si'] },
+      { key: 'rinitisAlergica' as const, label: 'Rinitis alérgica o cuadros pseudoasmatiformes', suggestions: ['No', 'Si'] },
+      { key: 'obesidadSobrepeso' as const, label: 'Obesidad o sobrepeso', suggestions: ['No', 'Sobrepeso', 'Obesidad'] },
+      { key: 'fumador' as const, label: 'Fumador (u/d)', suggestions: ['No', 'Si (ocasional)'] },
+      { key: 'otrasEnfermedades' as const, label: 'Otras enfermedades preexistentes', suggestions: ['No', 'Si'] },
+    ],
+  },
+  {
+    sectionKey: 'inspeccion' as const,
+    title: 'INSPECCIÓN',
+    fields: [
+      { key: 'concienciaOrientacion' as const, label: 'Conciencia y Orientación', suggestions: ['Orientado en tiempo, espacio y persona', 'Alterado'] },
+      { key: 'estadoAnimico' as const, label: 'Estado anímico', suggestions: ['Buen estado', 'Ansioso', 'Fatigado'] },
+      { key: 'manifestacionesNeurovegetativas' as const, label: 'Presencia de manifestaciones neurovegetativas', suggestions: ['No', 'Si'] },
+      { key: 'nistagmosOcular' as const, label: 'Nistagmos ocular', suggestions: ['No', 'Si'] },
+      { key: 'otrosHallazgos' as const, label: 'Otros hallazgos relevantes', suggestions: ['No', 'Sin hallazgos'] },
+    ],
+  },
+  {
+    sectionKey: 'examenFisico' as const,
+    title: 'EXAMEN FÍSICO',
+    fields: [
+      { key: 'auscultacionPulmonar' as const, label: 'Auscultación Pulmonar', suggestions: ['Campos pulmonares ventilados en ápices y bases.', 'Sibilancias / Estertores'] },
+      { key: 'tirajeIntercostal' as const, label: 'Tiraje intercostal', suggestions: ['No', 'Si'] },
+      { key: 'dificultadRespiratoria' as const, label: 'Dificultad respiratoria', suggestions: ['No', 'Si'] },
+      { key: 'congestionNasal' as const, label: 'Congestión nasal', suggestions: ['No', 'Si'] },
+      { key: 'permeabilidadFosasNasales' as const, label: 'Permeabilidad de fosas nasales', suggestions: ['Si', 'No', 'Parcial'] },
+      { key: 'orofaringe' as const, label: 'Orofaringe', suggestions: ['Sin alteraciones', 'Congestiva'] },
+    ],
+  },
+] as const;
+
+export const ELECTRICAL_INSPECTION_FIELDS = [
+  { key: 'concienciaOrientacion' as const, label: 'Conciencia y Orientación', suggestions: ['Orientado en tiempo, espacio y persona', 'Alterado'] },
+  { key: 'estadoAnimico' as const, label: 'Estado anímico', suggestions: ['Buen estado', 'Ansioso', 'Fatigado'] },
+  { key: 'manifestacionesNeurovegetativas' as const, label: 'Presencia de manifestaciones neurovegetativas', suggestions: ['No', 'Si'] },
+  { key: 'nistagmosOcular' as const, label: 'Nistagmos ocular', suggestions: ['No', 'Si'] },
+  { key: 'otrosHallazgos' as const, label: 'Otros hallazgos relevantes', suggestions: ['No', 'Sin hallazgos'] },
+  { key: 'agudezaVisualFuncional' as const, label: 'Agudeza visual funcional', suggestions: ['Normal', 'Corregida con lentes', 'Alterada'] },
+  { key: 'percepcionCromatica' as const, label: 'Percepción cromática', suggestions: ['Conservada', 'Alterada'] },
+  { key: 'equilibrioCoordinacion' as const, label: 'Equilibrio y coordinación', suggestions: ['Normal', 'Alterado'] },
+  { key: 'estadoCardiovascular' as const, label: 'Estado cardiovascular', suggestions: ['Normal', 'Alterado'] },
+  { key: 'estadoAlerta' as const, label: 'Estado de alerta', suggestions: ['Adecuado', 'Disminuido'] },
+  { key: 'movilidadOsteomuscular' as const, label: 'Movilidad osteomuscular', suggestions: ['Conservada', 'Limitada'] },
+  { key: 'antecedentesSincopeConvulsiones' as const, label: 'Antecedentes de síncope o convulsiones', suggestions: ['No', 'Si'] },
+] as const;
+
+export const ELECTRICAL_ACTIVITY_FIELDS = [
+  { key: 'bajaTension' as const, label: 'Instalaciones eléctricas de baja tensión' },
+  { key: 'tablerosElectricos' as const, label: 'Mantenimiento de tableros eléctricos.' },
+  { key: 'instalacionesIndustriales' as const, label: 'Mantenimiento de instalaciones eléctricas industriales.' },
+  { key: 'exposicionAltura' as const, label: 'Trabajos eléctricos con exposición adicional a trabajos en altura.' },
+] as const;
 
 export interface ProtocolCheckItem {
   label: string;
@@ -426,6 +834,8 @@ export interface CertificateRecord {
   risks: RiskType[];
   vitals: VitalSigns;
   vestibular: VestibularResult | null;
+  confinedEval?: ConfinedSpecificEvaluation | null;
+  electricalEval?: ElectricalSpecificEvaluation | null;
   checks: Record<string, string>;
   customProtocols?: Partial<Record<RiskType, { med: ProtocolCheckItem[] }>>;
   aptitude: AptitudeStatus;

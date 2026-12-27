@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import {
   BASE_PROTOCOLS,
+  CONFINED_EVAL_SECTIONS,
+  ELECTRICAL_ACTIVITY_FIELDS,
+  ELECTRICAL_INSPECTION_FIELDS,
   type CertificateRecord,
   type RiskType,
 } from '../types/sso';
@@ -536,6 +539,69 @@ export function PublicCertificateView({
                           <strong>Desviación:</strong> {cert.vestibular.angle}°
                         </span>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Evaluación específica de Espacios Confinados */}
+                {cert.risks?.includes('confinados') && cert.confinedEval && (
+                  <div className="p-3 rounded-xl bg-teal-50/60 dark:bg-teal-950/25 border border-teal-200/70 dark:border-teal-800/60 text-xs space-y-2.5">
+                    <p className="text-[11px] font-bold text-teal-800 dark:text-teal-300">
+                      Evaluación Específica — Espacios Confinados
+                    </p>
+                    {CONFINED_EVAL_SECTIONS.map((sec) => (
+                      <div key={sec.sectionKey} className="space-y-1">
+                        <p className="text-[10px] font-extrabold uppercase tracking-wide text-teal-700 dark:text-teal-400">
+                          {sec.title}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+                          {sec.fields.map((field) => (
+                            <span key={field.key}>
+                              <strong>{field.label}:</strong>{' '}
+                              {(cert.confinedEval?.[sec.sectionKey] as Record<string, string> | undefined)?.[
+                                field.key
+                              ] || '—'}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Evaluación específica de Trabajos Eléctricos */}
+                {cert.risks?.includes('electrico') && cert.electricalEval && (
+                  <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-800/60 text-xs space-y-2.5">
+                    <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                      Evaluación Específica — Trabajos Eléctricos
+                    </p>
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                        INSPECCIÓN
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+                        {ELECTRICAL_INSPECTION_FIELDS.map((field) => (
+                          <span key={field.key}>
+                            <strong>{field.label}:</strong>{' '}
+                            {cert.electricalEval?.inspeccion?.[field.key] || '—'}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                        ACTIVIDAD ELÉCTRICA PARA LA CUAL SE EVALÚA
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+                        {ELECTRICAL_ACTIVITY_FIELDS.map((act) => {
+                          const checked = Boolean(cert.electricalEval?.actividades?.[act.key]);
+                          return (
+                            <span key={act.key}>
+                              <strong>{act.label}:</strong> {checked ? '( X )' : '(    )'}
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}

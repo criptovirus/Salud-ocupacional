@@ -33,6 +33,11 @@ import { SegmentedTabs } from './SegmentedTabs';
 import {
   BASE_PROTOCOLS,
   calculateAgeFromBirthDate,
+  cloneDefaultConfinedEvaluation,
+  cloneDefaultElectricalEvaluation,
+  CONFINED_EVAL_SECTIONS,
+  ELECTRICAL_ACTIVITY_FIELDS,
+  ELECTRICAL_INSPECTION_FIELDS,
   getWorkAreaLabel,
   isValidCedula10,
   MONTHS,
@@ -40,6 +45,8 @@ import {
   sanitizeCedulaDigits,
   type AptitudeStatus,
   type CertificateRecord,
+  type ConfinedSpecificEvaluation,
+  type ElectricalSpecificEvaluation,
   type ProtocolTemplates,
   type RiskType,
   type UserAccount,
@@ -859,6 +866,37 @@ export function CertificateForm({
   const [vestAngle, setVestAngle] = useState(
     initialCert?.vestibular?.angle || '12'
   );
+
+  // Espacios Confinados — evaluación específica
+  const [includeConfinedEval, setIncludeConfinedEval] = useState<boolean>(() =>
+    initialCert ? Boolean(initialCert.confinedEval) : true
+  );
+  const [confinedEval, setConfinedEval] = useState<ConfinedSpecificEvaluation>(() => {
+    if (initialCert?.confinedEval) {
+      const def = cloneDefaultConfinedEvaluation();
+      return {
+        antecedentes: { ...def.antecedentes, ...(initialCert.confinedEval.antecedentes || {}) },
+        inspeccion: { ...def.inspeccion, ...(initialCert.confinedEval.inspeccion || {}) },
+        examenFisico: { ...def.examenFisico, ...(initialCert.confinedEval.examenFisico || {}) },
+      };
+    }
+    return cloneDefaultConfinedEvaluation();
+  });
+
+  // Trabajos Eléctricos — evaluación específica
+  const [includeElectricalEval, setIncludeElectricalEval] = useState<boolean>(() =>
+    initialCert ? Boolean(initialCert.electricalEval) : true
+  );
+  const [electricalEval, setElectricalEval] = useState<ElectricalSpecificEvaluation>(() => {
+    if (initialCert?.electricalEval) {
+      const def = cloneDefaultElectricalEvaluation();
+      return {
+        inspeccion: { ...def.inspeccion, ...(initialCert.electricalEval.inspeccion || {}) },
+        actividades: { ...def.actividades, ...(initialCert.electricalEval.actividades || {}) },
+      };
+    }
+    return cloneDefaultElectricalEvaluation();
+  });
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
     loadFieldHistory()
   );
@@ -1206,6 +1244,14 @@ export function CertificateForm({
       vestibular:
         includeVestibular && risks.includes('alturas')
           ? { romberg, unterberger, angle: vestAngle }
+          : null,
+      confinedEval:
+        includeConfinedEval && risks.includes('confinados')
+          ? confinedEval
+          : null,
+      electricalEval:
+        includeElectricalEval && risks.includes('electrico')
+          ? electricalEval
           : null,
       checks: finalChecks,
       customProtocols,
@@ -2025,6 +2071,206 @@ export function CertificateForm({
                                 onChange={(e) => setVestAngle(e.target.value)}
                                 className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold tabular-nums"
                               />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {rk === 'confinados' && (
+                      <div className="bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 rounded-xl p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-teal-900 dark:text-teal-300 block">
+                            Evaluación Clínica Específica — Espacios Confinados
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {includeConfinedEval && (
+                              <button
+                                type="button"
+                                onClick={() => setConfinedEval(cloneDefaultConfinedEvaluation())}
+                                className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              >
+                                Restaurar valores base
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setIncludeConfinedEval((prev) => !prev)}
+                              className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition cursor-pointer"
+                            >
+                              {includeConfinedEval ? 'Quitar de este certificado' : 'Incluir evaluación'}
+                            </button>
+                          </div>
+                        </div>
+                        {includeConfinedEval && (
+                          <div className="space-y-3">
+                            {CONFINED_EVAL_SECTIONS.map((sec) => (
+                              <div
+                                key={sec.sectionKey}
+                                className="rounded-xl border border-teal-200/80 dark:border-teal-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2"
+                              >
+                                <h5 className="text-[11px] font-extrabold tracking-wide text-teal-900 dark:text-teal-300 uppercase">
+                                  {sec.title}
+                                </h5>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  {sec.fields.map((field) => {
+                                    const dlId = `cf-${sec.sectionKey}-${field.key}`;
+                                    const currentVal =
+                                      (confinedEval[sec.sectionKey] as Record<string, string>)[
+                                        field.key
+                                      ] ?? '';
+                                    return (
+                                      <div key={field.key}>
+                                        <label
+                                          htmlFor={dlId}
+                                          className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                        >
+                                          {field.label}
+                                        </label>
+                                        <input
+                                          id={dlId}
+                                          type="text"
+                                          list={`${dlId}-opts`}
+                                          value={currentVal}
+                                          onChange={(e) => {
+                                            const nextVal = e.target.value;
+                                            setConfinedEval((prev) => ({
+                                              ...prev,
+                                              [sec.sectionKey]: {
+                                                ...prev[sec.sectionKey],
+                                                [field.key]: nextVal,
+                                              },
+                                            }));
+                                          }}
+                                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-medium"
+                                        />
+                                        <datalist id={`${dlId}-opts`}>
+                                          {field.suggestions.map((sug) => (
+                                            <option key={sug} value={sug} />
+                                          ))}
+                                        </datalist>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {rk === 'electrico' && (
+                      <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-xl p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-amber-900 dark:text-amber-300 block">
+                            Evaluación Clínica Específica — Trabajos Eléctricos
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {includeElectricalEval && (
+                              <button
+                                type="button"
+                                onClick={() => setElectricalEval(cloneDefaultElectricalEvaluation())}
+                                className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              >
+                                Restaurar valores base
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setIncludeElectricalEval((prev) => !prev)}
+                              className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition cursor-pointer"
+                            >
+                              {includeElectricalEval ? 'Quitar de este certificado' : 'Incluir evaluación'}
+                            </button>
+                          </div>
+                        </div>
+                        {includeElectricalEval && (
+                          <div className="space-y-3">
+                            <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2">
+                              <h5 className="text-[11px] font-extrabold tracking-wide text-amber-900 dark:text-amber-300 uppercase">
+                                INSPECCIÓN
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                {ELECTRICAL_INSPECTION_FIELDS.map((field) => {
+                                  const dlId = `el-insp-${field.key}`;
+                                  return (
+                                    <div key={field.key}>
+                                      <label
+                                        htmlFor={dlId}
+                                        className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                      >
+                                        {field.label}
+                                      </label>
+                                      <input
+                                        id={dlId}
+                                        type="text"
+                                        list={`${dlId}-opts`}
+                                        value={electricalEval.inspeccion[field.key]}
+                                        onChange={(e) => {
+                                          const nextVal = e.target.value;
+                                          setElectricalEval((prev) => ({
+                                            ...prev,
+                                            inspeccion: {
+                                              ...prev.inspeccion,
+                                              [field.key]: nextVal,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-medium"
+                                      />
+                                      <datalist id={`${dlId}-opts`}>
+                                        {field.suggestions.map((sug) => (
+                                          <option key={sug} value={sug} />
+                                        ))}
+                                      </datalist>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2">
+                              <h5 className="text-[11px] font-extrabold tracking-wide text-amber-900 dark:text-amber-300 uppercase">
+                                ACTIVIDAD ELÉCTRICA PARA LA CUAL SE EVALÚA
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                {ELECTRICAL_ACTIVITY_FIELDS.map((act) => {
+                                  const checked = Boolean(electricalEval.actividades[act.key]);
+                                  return (
+                                    <label
+                                      key={act.key}
+                                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition ${
+                                        checked
+                                          ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={(e) => {
+                                            const nextChecked = e.target.checked;
+                                            setElectricalEval((prev) => ({
+                                              ...prev,
+                                              actividades: {
+                                                ...prev.actividades,
+                                                [act.key]: nextChecked,
+                                              },
+                                            }));
+                                          }}
+                                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                                        />
+                                        <span>{act.label}</span>
+                                      </span>
+                                      <span className="font-mono font-extrabold text-[11px] shrink-0">
+                                        {checked ? '( X )' : '(   )'}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
                             </div>
                           </div>
                         )}

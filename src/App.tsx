@@ -18,6 +18,7 @@ import {
   BriefcaseMedical,
   Building2,
   Check,
+  ClipboardCheck,
   ClipboardList,
   Cloud,
   DatabaseBackup,
@@ -55,6 +56,10 @@ import {
   type AuditLogEntry,
   type BotiquinCatalogItem,
   type BotiquinInspection,
+  type ComplianceCatalogItem,
+  type ComplianceInspectionRecord,
+  type WaterDispenserCatalogItem,
+  type WaterDispenserInspection,
   type CertificateRecord,
   type CompanyAreasItem,
   type InventoryItem,
@@ -88,6 +93,8 @@ import {
   BOTIQUINES_RESPONSABLES_KEY,
   buildAreasCloudOp,
   buildBotiquinesCloudBatchOps,
+  buildComplianceCloudBatchOps,
+  buildWaterDispensersCloudBatchOps,
   buildImmunizationSchemeMetaOps,
   buildInventoryCloudBatchOps,
   buildMorbidityCloudBatchOps,
@@ -124,6 +131,10 @@ import {
   loadInitialPriorityWorkers,
   loadInitialTeamUsers,
   loadInitialVaccineScheme,
+  loadComplianceCatalogFromLocal,
+  loadComplianceFromLocal,
+  loadWaterDispenserCatalogFromLocal,
+  loadWaterDispensersFromLocal,
   MORB_STORAGE_KEY,
   normalizeAnthropometryHistory,
   normalizeBotiquinCatalogList,
@@ -143,12 +154,14 @@ import {
   parseMetricNumber,
   parseAreasFromCloudDocs,
   parseBotiquinesFromCloudDocs,
+  parseComplianceFromCloudDocs,
   parseImmunizationsFromCloudDocs,
   parseInventoryFromCloudDocs,
   parseMorbidityFromCloudDocs,
   parsePendFromCloudDocs,
   parsePriorityGroupsFromCloudDocs,
   parseTeamUsersFromCloudDocs,
+  parseWaterDispensersFromCloudDocs,
   PEND_NOTES_STORAGE_KEY,
   PEND_STORAGE_KEY,
   PRIORITY_DIAGNOSIS_CATALOG_KEY,
@@ -158,6 +171,10 @@ import {
   saveBotiquinInspectionsToLocal,
   saveBotiquinLocationsToLocal,
   saveBotiquinResponsablesToLocal,
+  saveComplianceCatalogToLocal,
+  saveComplianceToLocal,
+  saveWaterDispenserCatalogToLocal,
+  saveWaterDispensersToLocal,
   saveCompanyAreasToLocal,
   saveImmunizationsToLocal,
   saveInventoryDestinationsToLocal,
@@ -285,9 +302,9 @@ const PendingTasksView = lazy(() =>
     default: m.PendingTasksView,
   }))
 );
-const BotiquinesView = lazy(() =>
-  import('./components/BotiquinesView').then((m) => ({
-    default: m.BotiquinesView,
+const InspectionsHubView = lazy(() =>
+  import('./components/InspectionsHubView').then((m) => ({
+    default: m.InspectionsHubView,
   }))
 );
 const InventoryView = lazy(() =>
@@ -514,7 +531,7 @@ const DEFAULT_NAV_ORDER: AppTab[] = [
   'immunizations',
   'priority-groups',
   'pending-tasks',
-  'botiquines',
+  'inspections',
   'inventory',
   'workers',
   'clinical-history',
@@ -527,14 +544,15 @@ function normalizeNavOrder(raw: unknown): AppTab[] {
   const seen = new Set<AppTab>();
   const result: AppTab[] = [];
   if (Array.isArray(raw)) {
-    raw.forEach((item) => {
+    raw.forEach((rawItem) => {
+      const mapped = rawItem === 'botiquines' ? 'inspections' : rawItem;
       if (
-        typeof item === 'string' &&
-        validSet.has(item as AppTab) &&
-        !seen.has(item as AppTab)
+        typeof mapped === 'string' &&
+        validSet.has(mapped as AppTab) &&
+        !seen.has(mapped as AppTab)
       ) {
-        seen.add(item as AppTab);
-        result.push(item as AppTab);
+        seen.add(mapped as AppTab);
+        result.push(mapped as AppTab);
       }
     });
   }
@@ -555,6 +573,7 @@ const DEFAULT_NAV_LABELS: Record<AppTab, string> = {
   immunizations: 'Inmunizaciones',
   'priority-groups': 'Grupos Prioritarios',
   'pending-tasks': 'Pendientes',
+  inspections: 'Inspecciones',
   botiquines: 'Botiquines',
   inventory: 'Inventario',
   workers: 'Directorio Trabajadores',
@@ -976,6 +995,27 @@ export default function App() {
   const [botiquinCatalog, setBotiquinCatalog] = useState<BotiquinCatalogItem[]>(
     () => loadInitialBotiquinCatalog()
   );
+  const [waterDispenserInspections, setWaterDispenserInspections] = useState<
+    WaterDispenserInspection[]
+  >(() => loadWaterDispensersFromLocal());
+  const [waterDispenserCatalog, setWaterDispenserCatalog] = useState<
+    WaterDispenserCatalogItem[]
+  >(() => loadWaterDispenserCatalogFromLocal());
+  const [kitchenInspections, setKitchenInspections] = useState<
+    ComplianceInspectionRecord[]
+  >(() => loadComplianceFromLocal('PECS-RE-SSA-28'));
+  const [kitchenCatalog, setKitchenCatalog] = useState<
+    ComplianceCatalogItem[]
+  >(() => loadComplianceCatalogFromLocal('PECS-RE-SSA-28'));
+  const [campInspections, setCampInspections] = useState<
+    ComplianceInspectionRecord[]
+  >(() => loadComplianceFromLocal('PECS-RE-SSA-27'));
+  const [campCatalog, setCampCatalog] = useState<ComplianceCatalogItem[]>(() =>
+    loadComplianceCatalogFromLocal('PECS-RE-SSA-27')
+  );
+  const [inspectionsSubTab, setInspectionsSubTab] = useState<
+    'botiquines' | 'water-dispensers' | 'kitchen' | 'camp'
+  >('botiquines');
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>(() =>
     loadInitialInventoryItems()
   );
@@ -1019,6 +1059,9 @@ export default function App() {
   const immChunkCountRef = useRef<number>(0);
   const pgChunkCountRef = useRef<number>(0);
   const botiquinesChunkCountRef = useRef<number>(0);
+  const waterDispensersChunkCountRef = useRef<number>(0);
+  const kitchenChunkCountRef = useRef<number>(0);
+  const campChunkCountRef = useRef<number>(0);
   const inventoryChunkCountRef = useRef<number>(0);
   const morbMigratedRef = useRef<boolean>(false);
   const immMigratedRef = useRef<boolean>(false);
@@ -1028,6 +1071,9 @@ export default function App() {
   const pendNotesMigratedRef = useRef<boolean>(false);
   const teamUsersMigratedRef = useRef<boolean>(false);
   const botiquinesMigratedRef = useRef<boolean>(false);
+  const waterDispensersMigratedRef = useRef<boolean>(false);
+  const kitchenMigratedRef = useRef<boolean>(false);
+  const campMigratedRef = useRef<boolean>(false);
   const inventoryMigratedRef = useRef<boolean>(false);
   const botiquinesPendSeededRef = useRef<boolean>(false);
   const areasMigratedRef = useRef<boolean>(false);
@@ -1106,6 +1152,7 @@ export default function App() {
         saved['priority-groups'] || DEFAULT_NAV_LABELS['priority-groups'],
       'pending-tasks':
         saved['pending-tasks'] || DEFAULT_NAV_LABELS['pending-tasks'],
+      inspections: saved.inspections || DEFAULT_NAV_LABELS.inspections,
       botiquines: saved.botiquines || DEFAULT_NAV_LABELS.botiquines,
       inventory: saved.inventory || DEFAULT_NAV_LABELS.inventory,
       workers: saved.workers || DEFAULT_NAV_LABELS.workers,
@@ -1279,7 +1326,8 @@ export default function App() {
       } else if (rawHash.startsWith('botiquin=')) {
         const target = decodeURIComponent(rawHash.slice('botiquin='.length)).trim();
         if (!target) return;
-        setActiveTab('botiquines');
+        setInspectionsSubTab('botiquines');
+        setActiveTab('inspections');
         setBotiquinQrFilter(target);
         setPublicBotiquinToken('');
         notify(`Mostrando botiquín consultado por QR: ${target}`, 'info');
@@ -1959,6 +2007,15 @@ export default function App() {
 
               const pendParsed = parsePendFromCloudDocs(cloudDocs);
               const botiquinesParsed = parseBotiquinesFromCloudDocs(cloudDocs);
+              const waterDispensersParsed = parseWaterDispensersFromCloudDocs(cloudDocs);
+              const kitchenParsed = parseComplianceFromCloudDocs(
+                cloudDocs,
+                'PECS-RE-SSA-28'
+              );
+              const campParsed = parseComplianceFromCloudDocs(
+                cloudDocs,
+                'PECS-RE-SSA-27'
+              );
               const inventoryParsed = parseInventoryFromCloudDocs(cloudDocs);
 
               const effectiveBotiquinInspections = botiquinesParsed.initialized
@@ -2120,6 +2177,42 @@ export default function App() {
                 }
               }
 
+              // Dispensadores de Agua (PECS-SSA-DM-10)
+              if (waterDispensersParsed.initialized) {
+                waterDispensersMigratedRef.current = true;
+                waterDispensersChunkCountRef.current = waterDispensersParsed.chunkCount;
+                setWaterDispenserInspections(waterDispensersParsed.inspections);
+                saveWaterDispensersToLocal(waterDispensersParsed.inspections);
+                if (waterDispensersParsed.catalog) {
+                  setWaterDispenserCatalog(waterDispensersParsed.catalog);
+                  saveWaterDispenserCatalogToLocal(waterDispensersParsed.catalog);
+                }
+              }
+
+              // Cocina y Comedor (PECS-RE-SSA-28)
+              if (kitchenParsed.initialized) {
+                kitchenMigratedRef.current = true;
+                kitchenChunkCountRef.current = kitchenParsed.chunkCount;
+                setKitchenInspections(kitchenParsed.inspections);
+                saveComplianceToLocal('PECS-RE-SSA-28', kitchenParsed.inspections);
+                if (kitchenParsed.catalog) {
+                  setKitchenCatalog(kitchenParsed.catalog);
+                  saveComplianceCatalogToLocal('PECS-RE-SSA-28', kitchenParsed.catalog);
+                }
+              }
+
+              // Campamento (PECS-RE-SSA-27)
+              if (campParsed.initialized) {
+                campMigratedRef.current = true;
+                campChunkCountRef.current = campParsed.chunkCount;
+                setCampInspections(campParsed.inspections);
+                saveComplianceToLocal('PECS-RE-SSA-27', campParsed.inspections);
+                if (campParsed.catalog) {
+                  setCampCatalog(campParsed.catalog);
+                  saveComplianceCatalogToLocal('PECS-RE-SSA-27', campParsed.catalog);
+                }
+              }
+
               // Inventario de Insumos (Entradas, Salidas y Destinos)
               if (inventoryParsed.initialized) {
                 inventoryMigratedRef.current = true;
@@ -2210,6 +2303,7 @@ export default function App() {
                   cloudLabels['priority-groups'] || prev['priority-groups'],
                 'pending-tasks':
                   cloudLabels['pending-tasks'] || prev['pending-tasks'],
+                inspections: cloudLabels.inspections || prev.inspections,
                 botiquines: cloudLabels.botiquines || prev.botiquines,
                 inventory: cloudLabels.inventory || prev.inventory,
                 workers: cloudLabels.workers || prev.workers,
@@ -3363,6 +3457,116 @@ export default function App() {
     [currentUser, logAudit, notify]
   );
 
+  const handleSaveWaterDispensers = useCallback(
+    async (
+      nextInspections: WaterDispenserInspection[],
+      nextCatalog: WaterDispenserCatalogItem[]
+    ) => {
+      setWaterDispenserInspections(nextInspections);
+      setWaterDispenserCatalog(nextCatalog);
+      saveWaterDispensersToLocal(nextInspections);
+      saveWaterDispenserCatalogToLocal(nextCatalog);
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Dispensadores de Agua',
+        'update',
+        `Inspecciones actualizadas (${nextInspections.length} registros)`
+      );
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildWaterDispensersCloudBatchOps(
+        nextInspections,
+        waterDispensersChunkCountRef.current,
+        currentUser.email || currentUser.uid,
+        nextCatalog
+      );
+      waterDispensersChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, logAudit, notify]
+  );
+
+  const handleSaveKitchen = useCallback(
+    async (
+      nextInspections: ComplianceInspectionRecord[],
+      nextCatalog: ComplianceCatalogItem[]
+    ) => {
+      setKitchenInspections(nextInspections);
+      setKitchenCatalog(nextCatalog);
+      saveComplianceToLocal('PECS-RE-SSA-28', nextInspections);
+      saveComplianceCatalogToLocal('PECS-RE-SSA-28', nextCatalog);
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Cocina y Comedor',
+        'update',
+        `Inspecciones actualizadas (${nextInspections.length} registros)`
+      );
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildComplianceCloudBatchOps(
+        'PECS-RE-SSA-28',
+        nextInspections,
+        kitchenChunkCountRef.current,
+        currentUser.email || currentUser.uid,
+        nextCatalog
+      );
+      kitchenChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, logAudit, notify]
+  );
+
+  const handleSaveCamp = useCallback(
+    async (
+      nextInspections: ComplianceInspectionRecord[],
+      nextCatalog: ComplianceCatalogItem[]
+    ) => {
+      setCampInspections(nextInspections);
+      setCampCatalog(nextCatalog);
+      saveComplianceToLocal('PECS-RE-SSA-27', nextInspections);
+      saveComplianceCatalogToLocal('PECS-RE-SSA-27', nextCatalog);
+      if (!currentUser || currentUser.role === 'supervisor') return;
+      logAudit(
+        'Campamento',
+        'update',
+        `Inspecciones actualizadas (${nextInspections.length} registros)`
+      );
+      const fb = await import('./services/firebase');
+      const { ops, newChunkCount } = buildComplianceCloudBatchOps(
+        'PECS-RE-SSA-27',
+        nextInspections,
+        campChunkCountRef.current,
+        currentUser.email || currentUser.uid,
+        nextCatalog
+      );
+      campChunkCountRef.current = newChunkCount;
+      if (ops.length > 0) {
+        const res = await fb.commitCloudBatch(ops);
+        if (!res.ok) {
+          notify(
+            `Guardado localmente (pendiente de sincronizar). Error Firebase: ${res.error}`,
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser, logAudit, notify]
+  );
+
   const handleSaveInventory = useCallback(
     async (
       nextItems: InventoryItem[],
@@ -4290,6 +4494,8 @@ export default function App() {
       'pending-tasks':
         src['pending-tasks'].trim() ||
         DEFAULT_NAV_LABELS['pending-tasks'],
+      inspections:
+        src.inspections?.trim() || DEFAULT_NAV_LABELS.inspections,
       botiquines:
         src.botiquines.trim() || DEFAULT_NAV_LABELS.botiquines,
       inventory:
@@ -4652,6 +4858,7 @@ export default function App() {
             src['priority-groups']?.trim() || DEFAULT_NAV_LABELS['priority-groups'],
           'pending-tasks':
             src['pending-tasks']?.trim() || DEFAULT_NAV_LABELS['pending-tasks'],
+          inspections: src.inspections?.trim() || DEFAULT_NAV_LABELS.inspections,
           botiquines: src.botiquines?.trim() || DEFAULT_NAV_LABELS.botiquines,
           inventory: src.inventory?.trim() || DEFAULT_NAV_LABELS.inventory,
           workers: src.workers?.trim() || DEFAULT_NAV_LABELS.workers,
@@ -4846,9 +5053,9 @@ export default function App() {
       badge: pendingAlertsBadgeCount,
     },
     {
-      id: 'botiquines',
-      label: navLabels.botiquines,
-      icon: BriefcaseMedical,
+      id: 'inspections',
+      label: navLabels.inspections,
+      icon: ClipboardCheck,
       visible: true,
     },
     {
@@ -5636,7 +5843,10 @@ export default function App() {
                   setClinicalHistoryModeRequest({ key: Date.now(), mode: 'dm18' });
                   setActiveTab('clinical-history');
                 }}
-                onOpenBotiquines={() => setActiveTab('botiquines')}
+                onOpenBotiquines={() => {
+                  setInspectionsSubTab('botiquines');
+                  setActiveTab('inspections');
+                }}
               />
             )}
 
@@ -5837,12 +6047,14 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'botiquines' && (
-              <BotiquinesView
-                inspections={botiquinInspections}
-                locations={botiquinLocations}
-                responsables={botiquinResponsables}
-                kitCatalog={botiquinCatalog}
+            {(activeTab === 'inspections' || activeTab === 'botiquines') && (
+              <InspectionsHubView
+                activeSubTab={inspectionsSubTab}
+                onChangeSubTab={setInspectionsSubTab}
+                botiquinInspections={botiquinInspections}
+                botiquinLocations={botiquinLocations}
+                botiquinResponsables={botiquinResponsables}
+                botiquinCatalog={botiquinCatalog}
                 currentUser={currentUser}
                 canEdit={canEdit}
                 isDark={isDark}
@@ -5852,6 +6064,16 @@ export default function App() {
                 inventoryItems={inventoryItems}
                 onReplenishFromInventory={handleReplenishBotiquinFromInventory}
                 initialBotiquinFilter={botiquinQrFilter}
+                waterDispenserInspections={waterDispenserInspections}
+                waterDispenserCatalog={waterDispenserCatalog}
+                operationalAreas={operationalAreas}
+                onSaveWaterDispensers={handleSaveWaterDispensers}
+                kitchenInspections={kitchenInspections}
+                kitchenCatalog={kitchenCatalog}
+                onSaveKitchen={handleSaveKitchen}
+                campInspections={campInspections}
+                campCatalog={campCatalog}
+                onSaveCamp={handleSaveCamp}
               />
             )}
 
@@ -5942,6 +6164,7 @@ export default function App() {
                 operationalAreas={operationalAreas}
                 companyAreas={companyAreas}
                 vaccineScheme={vaccineScheme}
+                diagnosisCatalog={diagnosisCatalog}
                 selectedWorkerId={selectedHistoryWorkerId}
                 workspaceModeRequest={clinicalHistoryModeRequest}
                 canEdit={canEdit}

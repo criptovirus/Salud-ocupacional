@@ -7,7 +7,7 @@ import {
   type FormEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
-import { CalendarClock, CheckCircle2, CircleDashed, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, CircleDashed, LayoutGrid, List, Users, X, Zap } from 'lucide-react';
 import { EditableText } from './EditableText';
 import {
   getBrandConfig,
@@ -35,10 +35,18 @@ import {
   DEFAULT_VACCINE_SCHEME,
   getWorkerVaccineDoseDetails,
   getWorkerVaccineDoses,
+  isBoosterDoseConfig,
   isBoosterDoseLabel,
   setWorkerVaccineDoseDetails,
   setWorkerVaccineDoses,
 } from '../utils/vaccineScheme';
+import {
+  evaluateWorkerImmunizationSummary,
+  saveLastImmDefaults,
+  type WorkerImmOverallSummary,
+} from '../utils/immunizationUxHelpers';
+import { ImmunizationQuickVaccineModal } from './ImmunizationQuickVaccineModal';
+import { ImmunizationQuickBatchModal } from './ImmunizationQuickBatchModal';
 import { AutocompleteInput } from './AutocompleteInput';
 import {
   loadFieldHistory,
@@ -62,6 +70,9 @@ interface TemplateSheetMeta {
 
 interface UpcomingVaccineItem {
   workerId: string;
+  vacKey?: string;
+  doseIdx?: number;
+  isBooster?: boolean;
   fecha: Date;
   fechaStr: string;
   dias: number;
@@ -76,6 +87,9 @@ interface UpcomingVaccineItem {
 
 interface OverdueVaccineItem {
   workerId: string;
+  vacKey?: string;
+  doseIdx?: number;
+  isBooster?: boolean;
   tipo: 'VENCIDA' | 'SIN_INICIAR';
   fecha: Date | null;
   fechaStr: string;
@@ -385,9 +399,21 @@ export function ImmunizationsView({
   const [overdueSearch, setOverdueSearch] = useState('');
   const [overdueTypeFilter, setOverdueTypeFilter] = useState('ALL');
   const [overdueVacFilter, setOverdueVacFilter] = useState('ALL');
+  const [overduePriorityFilter, setOverduePriorityFilter] = useState<'ALL' | 'REQUIRED' | 'BOOSTERS'>('ALL');
 
   const [dirSearch, setDirSearch] = useState('');
   const [dirStatusFilter, setDirStatusFilter] = useState('ACTIVOS');
+  const [dirViewMode, setDirViewMode] = useState<'table' | 'cards'>('table');
+  const [dirProgressFilter, setDirProgressFilter] = useState<
+    'ALL' | 'COMPLETE' | 'PENDING' | 'OVERDUE' | 'UNSTARTED'
+  >('ALL');
+
+  const [quickBatchOpen, setQuickBatchOpen] = useState(false);
+  const [quickEditTarget, setQuickEditTarget] = useState<{
+    workerId: string;
+    vacKey: string;
+    prefillTodayDoseIdx?: number | null;
+  } | null>(null);
 
   const [lotSearch, setLotSearch] = useState('');
   const [lotVacFilter, setLotVacFilter] = useState('ALL');
@@ -514,9 +540,13 @@ export function ImmunizationsView({
         const hasAnyEntry = arr.some((v) => v && String(v).trim() !== '');
 
         if (!hasAnyEntry) {
-          const firstDoseLabel = vac.doses[0]?.label || '1ra Dosis';
+          const firstDoseCfg = vac.doses[0];
+          const firstDoseLabel = firstDoseCfg?.label || '1ra Dosis';
           overdueItems.push({
             workerId: w.id,
+            vacKey: vac.key,
+            doseIdx: 0,
+            isBooster: isBoosterDoseConfig(firstDoseCfg || { label: firstDoseLabel }),
             tipo: 'SIN_INICIAR',
             fecha: null,
             fechaStr: 'Sin registro',
@@ -539,10 +569,15 @@ export function ImmunizationsView({
           if (!d) continue;
 
           const diffDays = Math.round((d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-          const doseLabel = vac.doses[i]?.label || `Dosis ${i + 1}`;
+          const doseCfg = vac.doses[i];
+          const doseLabel = doseCfg?.label || `Dosis ${i + 1}`;
+          const isBooster = isBoosterDoseConfig(doseCfg || { label: doseLabel });
           if (d >= today && d <= windowEnd) {
             upcomingItems.push({
               workerId: w.id,
+              vacKey: vac.key,
+              doseIdx: i,
+              isBooster,
               fecha: d,
               fechaStr: formatDateISO(d),
               dias: diffDays,
@@ -560,6 +595,9 @@ export function ImmunizationsView({
             if (!hasLater) {
               overdueItems.push({
                 workerId: w.id,
+                vacKey: vac.key,
+                doseIdx: i,
+                isBooster,
                 tipo: 'VENCIDA',
                 fecha: d,
                 fechaStr: formatDateISO(d),
@@ -634,9 +672,21 @@ export function ImmunizationsView({
     });
   }, [analysis.upcomingItems, orderSearch, orderVacFilter, orderAreaFilter, orderMonthFilter]);
 
+  const overduePriorityCounts = useMemo(() => {
+    let required = 0;
+    let boosters = 0;
+    analysis.overdueItems.forEach((it) => {
+      if (it.isBooster) boosters += 1;
+      else required += 1;
+    });
+    return { all: analysis.overdueItems.length, required, boosters };
+  }, [analysis.overdueItems]);
+
   const filteredOverdueItems = useMemo(() => {
     const q = overdueSearch.trim().toLowerCase();
     return analysis.overdueItems.filter((it) => {
+      if (overduePriorityFilter === 'REQUIRED' && it.isBooster) return false;
+      if (overduePriorityFilter === 'BOOSTERS' && !it.isBooster) return false;
       if (overdueTypeFilter !== 'ALL' && it.tipo !== overdueTypeFilter) return false;
       if (overdueVacFilter !== 'ALL' && it.vacuna !== overdueVacFilter) return false;
       if (
@@ -651,9 +701,23 @@ export function ImmunizationsView({
       }
       return true;
     });
-  }, [analysis.overdueItems, overdueSearch, overdueTypeFilter, overdueVacFilter]);
+  }, [
+    analysis.overdueItems,
+    overdueSearch,
+    overdueTypeFilter,
+    overdueVacFilter,
+    overduePriorityFilter,
+  ]);
 
-  const filteredDirectoryWorkers = useMemo(() => {
+  const workerSummariesMap = useMemo(() => {
+    const map = new Map<string, WorkerImmOverallSummary>();
+    workers.forEach((w) => {
+      map.set(w.id, evaluateWorkerImmunizationSummary(w, activeScheme, todayISO, windowDays));
+    });
+    return map;
+  }, [workers, activeScheme, todayISO, windowDays]);
+
+  const baseDirectoryWorkers = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
     return workers.filter((w) => {
       if (dirStatusFilter === 'ACTIVOS' && (!w.activo || w.empresa === 'RETIRADOS')) return false;
@@ -672,6 +736,45 @@ export function ImmunizationsView({
       return true;
     });
   }, [workers, dirSearch, dirStatusFilter]);
+
+  const dirProgressCounts = useMemo(() => {
+    let complete = 0;
+    let pending = 0;
+    let overdue = 0;
+    let unstarted = 0;
+    baseDirectoryWorkers.forEach((w) => {
+      const s = workerSummariesMap.get(w.id);
+      if (!s) return;
+      if (s.status === 'complete') complete += 1;
+      else if (s.status === 'unstarted') unstarted += 1;
+      else {
+        pending += 1;
+        if (s.status === 'overdue') overdue += 1;
+      }
+    });
+    return {
+      all: baseDirectoryWorkers.length,
+      complete,
+      pending,
+      overdue,
+      unstarted,
+    };
+  }, [baseDirectoryWorkers, workerSummariesMap]);
+
+  const filteredDirectoryWorkers = useMemo(() => {
+    if (dirProgressFilter === 'ALL') return baseDirectoryWorkers;
+    return baseDirectoryWorkers.filter((w) => {
+      const s = workerSummariesMap.get(w.id);
+      if (!s) return false;
+      if (dirProgressFilter === 'COMPLETE') return s.status === 'complete';
+      if (dirProgressFilter === 'UNSTARTED') return s.status === 'unstarted';
+      if (dirProgressFilter === 'OVERDUE') return s.status === 'overdue';
+      if (dirProgressFilter === 'PENDING') {
+        return s.status !== 'complete' && s.status !== 'unstarted';
+      }
+      return true;
+    });
+  }, [baseDirectoryWorkers, dirProgressFilter, workerSummariesMap]);
 
   const lotTraceabilityRows = useMemo(() => {
     const q = lotSearch.trim().toLowerCase();
@@ -1749,24 +1852,43 @@ export function ImmunizationsView({
     setModalOpen(true);
   };
 
-  const handleDownloadWorkerVaccinationPdf = async (workerRecord: VaccineWorkerRecord) => {
+  const findMatchedSharedProfile = (workerRecord: VaccineWorkerRecord) => {
     const cleanCed = (workerRecord.cedula || '').trim();
     const cleanName = (workerRecord.nombre || '').trim().toUpperCase();
-    const matchedProfile =
+    return (
       sharedWorkers.find(
         (sw) =>
           (cleanCed && (sw.workerId || '').trim() === cleanCed) ||
           (cleanName && (sw.workerName || '').trim().toUpperCase() === cleanName)
-      ) || null;
+      ) || null
+    );
+  };
+
+  const handleDownloadWorkerVaccinationPdf = async (workerRecord: VaccineWorkerRecord) => {
+    const matchedProfile = findMatchedSharedProfile(workerRecord);
     try {
       const { generateWorkerVaccinationPdf } = await import('../utils/pdfGenerators');
       await generateWorkerVaccinationPdf(workerRecord, {
         workerProfile: matchedProfile,
         vaccineScheme: activeScheme,
       });
-      onNotify(`Ficha de vacunación PDF descargada para ${workerRecord.nombre}.`, 'success');
+      onNotify(`Ficha HCU. 083 PDF descargada para ${workerRecord.nombre}.`, 'success');
     } catch {
       onNotify('No se pudo generar el PDF de vacunación.', 'error');
+    }
+  };
+
+  const handleDownloadWorkerVaccinationExcel = async (workerRecord: VaccineWorkerRecord) => {
+    const matchedProfile = findMatchedSharedProfile(workerRecord);
+    try {
+      const { generateHcu083VaccinationExcel } = await import('../utils/hcu083VaccinationForm');
+      await generateHcu083VaccinationExcel(workerRecord, {
+        workerProfile: matchedProfile,
+        vaccineScheme: activeScheme,
+      });
+      onNotify(`Ficha HCU. 083 Excel descargada para ${workerRecord.nombre}.`, 'success');
+    } catch {
+      onNotify('No se pudo generar el archivo Excel de vacunación.', 'error');
     }
   };
 
@@ -2023,16 +2145,37 @@ export function ImmunizationsView({
       { key: 'imm.area', value: cleanArea },
     ];
 
+    let latestLote = '';
+    let latestResp = '';
+    let latestInst = '';
+
     activeScheme.forEach((vac) => {
       payload = setWorkerVaccineDoses(payload, vac.key, formState.dosesByVac[vac.key] || []);
       const vacDetails = formState.doseDetailsByVac[vac.key] || [];
       payload = setWorkerVaccineDoseDetails(payload, vac.key, vacDetails);
       vacDetails.forEach((det) => {
-        if (det.lote) recordedDetails.push({ key: 'imm.lote', value: det.lote });
-        if (det.aplicadoPor) recordedDetails.push({ key: 'imm.aplicadoPor', value: det.aplicadoPor });
-        if (det.institucion) recordedDetails.push({ key: 'imm.institucion', value: det.institucion });
+        if (det.lote) {
+          latestLote = det.lote;
+          recordedDetails.push({ key: 'imm.lote', value: det.lote });
+        }
+        if (det.aplicadoPor) {
+          latestResp = det.aplicadoPor;
+          recordedDetails.push({ key: 'imm.aplicadoPor', value: det.aplicadoPor });
+        }
+        if (det.institucion) {
+          latestInst = det.institucion;
+          recordedDetails.push({ key: 'imm.institucion', value: det.institucion });
+        }
       });
     });
+
+    if (latestLote || latestResp || latestInst) {
+      saveLastImmDefaults({
+        lote: latestLote,
+        aplicadoPor: latestResp,
+        institucion: latestInst,
+      });
+    }
 
     const next = formState.id
       ? workers.map((x) => (x.id === formState.id ? payload : x))
@@ -2163,6 +2306,15 @@ export function ImmunizationsView({
           <div className="flex flex-wrap items-center gap-1.5">
             {canEdit && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setQuickBatchOpen(true)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
+                  title="Aplicar la misma vacuna y lote a varios trabajadores en una sola acción"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Jornada rápida</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => excelInputRef.current?.click()}
@@ -2565,15 +2717,34 @@ export function ImmunizationsView({
                             {it.vacuna}
                           </td>
                           <td className="px-2.5 py-2 text-[11px]">{it.dosis}</td>
-                          <td className="px-2.5 py-2 text-center">
+                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
                             {canEdit ? (
-                              <button
-                                type="button"
-                                onClick={() => openEditWorkerModal(it.workerId)}
-                                className="cursor-pointer px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[11px] font-medium transition"
-                              >
-                                Editar
-                              </button>
+                              <div className="inline-flex items-center gap-1">
+                                {it.vacKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQuickEditTarget({
+                                        workerId: it.workerId,
+                                        vacKey: it.vacKey!,
+                                        prefillTodayDoseIdx: it.doseIdx ?? 0,
+                                      })
+                                    }
+                                    className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                                    title="Registrar esta dosis con fecha de hoy"
+                                  >
+                                    <Zap className="w-3 h-3" />
+                                    Registrar hoy
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditWorkerModal(it.workerId)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-[11px] font-medium transition"
+                                >
+                                  Editar
+                                </button>
+                              </div>
                             ) : (
                               <span className="text-[10px] text-slate-400">Lectura</span>
                             )}
@@ -2591,6 +2762,43 @@ export function ImmunizationsView({
         {/* TAB 2: ALERTAS VENCIDAS / SIN ESQUEMA */}
         {activeSubTab === 'vencidas' && (
           <div className="p-3 space-y-3">
+            {/* Separación clara: Obligatorias / Atrasadas vs Recomendaciones (Refuerzos) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOverduePriorityFilter('ALL')}
+                className={`cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  overduePriorityFilter === 'ALL'
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todas ({overduePriorityCounts.all})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOverduePriorityFilter('REQUIRED')}
+                className={`cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  overduePriorityFilter === 'REQUIRED'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60 hover:bg-rose-100'
+                }`}
+              >
+                Obligatorias / Atrasadas ({overduePriorityCounts.required})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOverduePriorityFilter('BOOSTERS')}
+                className={`cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  overduePriorityFilter === 'BOOSTERS'
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-teal-50 dark:bg-teal-950/30 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800/60 hover:bg-teal-100'
+                }`}
+              >
+                Recomendaciones / Refuerzos ({overduePriorityCounts.boosters})
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -2661,8 +2869,12 @@ export function ImmunizationsView({
                           key={`${it.workerId}-${it.vacuna}-${it.tipo}-${idx}`}
                           className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
                         >
-                          <td className="px-2.5 py-2">
-                            {isVenc ? (
+                          <td className="px-2.5 py-2 whitespace-nowrap">
+                            {it.isBooster ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30">
+                                REFUERZO · NO URGENTE
+                              </span>
+                            ) : isVenc ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-500 border border-rose-500/30">
                                 VENCIDA ({Math.abs(it.dias || 0)}d)
                               </span>
@@ -2679,15 +2891,34 @@ export function ImmunizationsView({
                           <td className="px-2.5 py-2 text-[11px]">{it.area}</td>
                           <td className="px-2.5 py-2 font-semibold">{it.vacuna}</td>
                           <td className="px-2.5 py-2 text-[11px]">{it.dosis}</td>
-                          <td className="px-2.5 py-2 text-center">
+                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
                             {canEdit ? (
-                              <button
-                                type="button"
-                                onClick={() => openEditWorkerModal(it.workerId)}
-                                className="cursor-pointer px-2 py-1 rounded bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-medium transition"
-                              >
-                                Actualizar
-                              </button>
+                              <div className="inline-flex items-center gap-1">
+                                {it.vacKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQuickEditTarget({
+                                        workerId: it.workerId,
+                                        vacKey: it.vacKey!,
+                                        prefillTodayDoseIdx: it.doseIdx ?? 0,
+                                      })
+                                    }
+                                    className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                                    title="Abrir esta vacuna con fecha de hoy prellenada"
+                                  >
+                                    <Zap className="w-3 h-3" />
+                                    Registrar hoy
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditWorkerModal(it.workerId)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-medium transition"
+                                >
+                                  Actualizar
+                                </button>
+                              </div>
                             ) : (
                               <span className="text-[10px] text-slate-400">Lectura</span>
                             )}
@@ -2702,9 +2933,68 @@ export function ImmunizationsView({
           </div>
         )}
 
-        {/* TAB 3: MATRIZ COMPLETA DEL PERSONAL */}
+        {/* TAB 3: MATRIZ COMPLETA / CARNETS DEL PERSONAL */}
         {activeSubTab === 'directorio' && (
           <div className="p-3 space-y-3">
+            {/* Filtros rápidos de estado del esquema en un clic */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'ALL', label: 'Todos', count: dirProgressCounts.all, activeCls: 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white' },
+                    { id: 'COMPLETE', label: 'Esquema completo', count: dirProgressCounts.complete, activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+                    { id: 'PENDING', label: 'Con pendientes', count: dirProgressCounts.pending, activeCls: 'bg-amber-500 text-white border-amber-500' },
+                    { id: 'OVERDUE', label: 'Atrasados', count: dirProgressCounts.overdue, activeCls: 'bg-rose-600 text-white border-rose-600' },
+                    { id: 'UNSTARTED', label: 'Sin iniciar', count: dirProgressCounts.unstarted, activeCls: 'bg-slate-600 text-white border-slate-600' },
+                  ] as const
+                ).map((chip) => {
+                  const isActive = dirProgressFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setDirProgressFilter(chip.id)}
+                      className={`cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        isActive
+                          ? chip.activeCls
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {chip.label} ({chip.count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selector Tabla / Carnets */}
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setDirViewMode('table')}
+                  className={`cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                    dirViewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  Tabla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirViewMode('cards')}
+                  className={`cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                    dirViewMode === 'cards'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  Carnets
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -2726,129 +3016,396 @@ export function ImmunizationsView({
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Mostrando {filteredDirectoryWorkers.length} de {workers.length} trabajadores
+                {canEdit && (
+                  <span className="ml-2 text-emerald-600 dark:text-emerald-400 font-medium hidden sm:inline">
+                    · Haz clic en cualquier vacuna para editarla rápido
+                  </span>
+                )}
               </span>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[520px]">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
-                  <tr>
-                    <th className="px-2.5 py-2">Empresa</th>
-                    <th className="px-2.5 py-2">Apellidos y Nombres</th>
-                    <th className="px-2.5 py-2">Cédula</th>
-                    <th className="px-2.5 py-2">Cargo / Área</th>
-                    {directoryVaccines.map((vac) => (
-                      <th key={vac.key} className="px-2.5 py-2 text-center whitespace-nowrap">
-                        {vac.shortName || vac.name}
-                      </th>
-                    ))}
-                    <th className="px-2.5 py-2 text-center">Gestión / Estado</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredDirectoryWorkers.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5 + directoryVaccines.length}
-                        className="px-3 py-8 text-center text-slate-500 space-y-2"
+            {dirViewMode === 'cards' ? (
+              filteredDirectoryWorkers.length === 0 ? (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-8 text-center text-xs text-slate-500 space-y-2">
+                  <div>
+                    No hay trabajadores que coincidan con los filtros seleccionados.
+                  </div>
+                  {canEdit && missingSharedWorkers.length > 0 && workers.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleImportFromSharedDirectory}
+                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
+                    >
+                      <span>🔗 Alimentar desde Directorio ({missingSharedWorkers.length})</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[600px] overflow-y-auto pr-1">
+                  {filteredDirectoryWorkers.map((w) => {
+                    const isRetired = !w.activo || w.empresa === 'RETIRADOS';
+                    const sum = workerSummariesMap.get(w.id);
+                    const pct = sum?.pct ?? 0;
+                    const barColor =
+                      sum?.status === 'complete'
+                        ? 'bg-emerald-500'
+                        : sum?.status === 'overdue'
+                          ? 'bg-rose-500'
+                          : sum?.status === 'unstarted'
+                            ? 'bg-slate-400'
+                            : 'bg-amber-500';
+                    const statusBadge =
+                      sum?.status === 'complete'
+                        ? { label: 'Al día', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' }
+                        : sum?.status === 'overdue'
+                          ? { label: 'Atrasado', cls: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30' }
+                          : sum?.status === 'unstarted'
+                            ? { label: 'Sin iniciar', cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30' }
+                            : { label: 'Próxima', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30' };
+
+                    return (
+                      <div
+                        key={w.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-sm flex flex-col gap-2.5"
                       >
-                        <div>
-                          No hay trabajadores en Inmunizaciones. Los trabajadores nuevos solo se agregan desde el Directorio de Trabajadores; usa &laquo;Alimentar desde Directorio&raquo; para vincularlos aquí.
-                        </div>
-                        {canEdit && missingSharedWorkers.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleImportFromSharedDirectory}
-                            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
-                          >
-                            <span>🔗 Alimentar desde Directorio ({missingSharedWorkers.length})</span>
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredDirectoryWorkers.map((w) => {
-                      const isRetired = !w.activo || w.empresa === 'RETIRADOS';
-                      return (
-                        <tr key={w.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-2.5 py-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                              {w.nombre}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {w.cedula ? `C.I. ${w.cedula}` : 'Sin cédula'} · {w.cargo || 'Sin cargo'}
+                            </div>
+                            {w.area && (
+                              <div className="text-[10px] text-slate-400 truncate">{w.area}</div>
+                            )}
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
                             {isRetired ? (
-                              <div>
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-500 dark:text-rose-400 font-semibold">
-                                  RETIRADO
-                                </span>
-                                {w.fechaRetiro && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    {w.fechaRetiro}
-                                  </div>
-                                )}
-                              </div>
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-600 dark:text-rose-300 font-bold">
+                                RETIRADO
+                              </span>
                             ) : (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/15 text-blue-600 dark:text-blue-400 font-semibold">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/15 text-blue-600 dark:text-blue-400 font-bold">
                                 {w.empresa}
                               </span>
                             )}
-                          </td>
-                          <td className="px-2.5 py-2 font-semibold">{w.nombre}</td>
-                          <td className="px-2.5 py-2 font-mono text-[11px]">{w.cedula}</td>
-                          <td className="px-2.5 py-2 text-[11px]">
-                            <div>{w.cargo}</div>
-                            <div className="text-slate-400">{w.area}</div>
-                          </td>
-                          {directoryVaccines.map((vac) => (
-                            <td key={vac.key} className="px-2.5 py-2 text-center">
-                              {renderVacBadge(getWorkerVaccineDoses(w, vac))}
-                            </td>
-                          ))}
-                          <td className="px-2.5 py-2 text-center">
-                            <div className="inline-flex items-center gap-1">
+                            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${statusBadge.cls}`}>
+                              {statusBadge.label}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Barra de progreso del esquema */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                              Esquema primario: {sum?.appliedPrimary ?? 0}/{sum?.totalPrimary ?? 0} dosis
+                            </span>
+                            <span className="font-extrabold tabular-nums text-slate-800 dark:text-slate-100">
+                              {pct}%
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${barColor}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          {sum?.nextLabel && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              Próxima: <strong className="text-slate-700 dark:text-slate-200">{sum.nextLabel}</strong>
+                              {sum.nextDate ? ` (${sum.nextDate})` : ''}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Mini chips clicables por vacuna */}
+                        <div className="flex flex-wrap gap-1.5">
+                          {directoryVaccines.map((vac) => {
+                            const vSum = sum?.perVaccine.find((p) => p.vacKey === vac.key);
+                            const chipCls =
+                              vSum?.status === 'complete'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                : vSum?.status === 'overdue'
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                                  : vSum?.status === 'booster'
+                                    ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30'
+                                    : vSum?.status === 'upcoming'
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700';
+
+                            return canEdit ? (
+                              <button
+                                key={vac.key}
+                                type="button"
+                                onClick={() => setQuickEditTarget({ workerId: w.id, vacKey: vac.key })}
+                                title={`Clic para editar solo ${vac.name}`}
+                                className={`cursor-pointer px-2 py-0.5 rounded-md border text-[10px] font-bold transition hover:ring-2 hover:ring-emerald-400/60 ${chipCls}`}
+                              >
+                                {vac.shortName || vac.name}
+                                {vSum && vSum.totalPrimary > 0
+                                  ? ` ${vSum.appliedPrimary}/${vSum.totalPrimary}`
+                                  : ''}
+                              </button>
+                            ) : (
+                              <span
+                                key={vac.key}
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${chipCls}`}
+                              >
+                                {vac.shortName || vac.name}
+                              </span>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadWorkerVaccinationPdf(w)}
+                              className="cursor-pointer px-2 py-1 rounded-lg bg-sky-600/15 text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition"
+                              title="Descargar Ficha HCU. 083 en PDF"
+                            >
+                              📄 PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadWorkerVaccinationExcel(w)}
+                              className="cursor-pointer px-2 py-1 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
+                              title="Descargar Ficha HCU. 083 en Excel"
+                            >
+                              📊 Excel
+                            </button>
+                          </div>
+                          {canEdit && (
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => void handleDownloadWorkerVaccinationPdf(w)}
-                                className="cursor-pointer px-2 py-1 rounded bg-sky-600/15 text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition whitespace-nowrap"
-                                title="Descargar Ficha de Vacunación en PDF"
+                                onClick={() => openEditWorkerModal(w.id)}
+                                className="cursor-pointer px-2.5 py-1 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
                               >
-                                📄 PDF
+                                Ficha
                               </button>
-                              {canEdit && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditWorkerModal(w.id)}
-                                    className="cursor-pointer px-2 py-1 rounded bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
-                                  >
-                                    Ficha
-                                  </button>
-                                  {isRetired ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleReactivateWorker(w)}
-                                      className="cursor-pointer px-2 py-1 rounded bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-semibold transition"
-                                      title={`Volver a personal activo (${w.empresaOrigen || 'PECSAMBIENTE'})`}
-                                    >
-                                      ↩ Reactivar
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleMoveWorkerToRetired(w)}
-                                      className="cursor-pointer px-2 py-1 rounded bg-rose-600/15 text-rose-500 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-semibold transition"
-                                      title="Mover trabajador a hoja RETIRADOS"
-                                    >
-                                      🚪 Retirar
-                                    </button>
-                                  )}
-                                </>
+                              {isRetired ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleReactivateWorker(w)}
+                                  className="cursor-pointer px-2 py-1 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-semibold transition"
+                                >
+                                  ↩
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveWorkerToRetired(w)}
+                                  className="cursor-pointer px-2 py-1 rounded-lg bg-rose-600/15 text-rose-500 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-semibold transition"
+                                  title="Mover trabajador a hoja RETIRADOS"
+                                >
+                                  🚪
+                                </button>
                               )}
                             </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg max-h-[520px]">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] sticky top-0 z-10">
+                    <tr>
+                      <th className="px-2.5 py-2">Empresa</th>
+                      <th className="px-2.5 py-2">Apellidos y Nombres</th>
+                      <th className="px-2.5 py-2">Cédula</th>
+                      <th className="px-2.5 py-2">Cargo / Área</th>
+                      <th className="px-2.5 py-2 min-w-[140px]">Esquema</th>
+                      {directoryVaccines.map((vac) => (
+                        <th key={vac.key} className="px-2.5 py-2 text-center whitespace-nowrap">
+                          {vac.shortName || vac.name}
+                        </th>
+                      ))}
+                      <th className="px-2.5 py-2 text-center">Gestión / Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {filteredDirectoryWorkers.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6 + directoryVaccines.length}
+                          className="px-3 py-8 text-center text-slate-500 space-y-2"
+                        >
+                          <div>
+                            No hay trabajadores que coincidan con este filtro. Los trabajadores nuevos solo se agregan desde el Directorio de Trabajadores; usa &laquo;Alimentar desde Directorio&raquo; para vincularlos aquí.
+                          </div>
+                          {canEdit && missingSharedWorkers.length > 0 && workers.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={handleImportFromSharedDirectory}
+                              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
+                            >
+                              <span>🔗 Alimentar desde Directorio ({missingSharedWorkers.length})</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredDirectoryWorkers.map((w) => {
+                        const isRetired = !w.activo || w.empresa === 'RETIRADOS';
+                        const sum = workerSummariesMap.get(w.id);
+                        const pct = sum?.pct ?? 0;
+                        const barColor =
+                          sum?.status === 'complete'
+                            ? 'bg-emerald-500'
+                            : sum?.status === 'overdue'
+                              ? 'bg-rose-500'
+                              : sum?.status === 'unstarted'
+                                ? 'bg-slate-400'
+                                : 'bg-amber-500';
+                        const statusTxt =
+                          sum?.status === 'complete'
+                            ? 'Al día'
+                            : sum?.status === 'overdue'
+                              ? 'Atrasado'
+                              : sum?.status === 'unstarted'
+                                ? 'Sin iniciar'
+                                : 'Próxima';
+                        const statusCls =
+                          sum?.status === 'complete'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : sum?.status === 'overdue'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : sum?.status === 'unstarted'
+                                ? 'text-slate-500 dark:text-slate-400'
+                                : 'text-amber-600 dark:text-amber-400';
+
+                        return (
+                          <tr key={w.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <td className="px-2.5 py-2">
+                              {isRetired ? (
+                                <div>
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-500 dark:text-rose-400 font-semibold">
+                                    RETIRADO
+                                  </span>
+                                  {w.fechaRetiro && (
+                                    <div className="text-[10px] text-slate-400 mt-0.5">
+                                      {w.fechaRetiro}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/15 text-blue-600 dark:text-blue-400 font-semibold">
+                                  {w.empresa}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2.5 py-2 font-semibold">{w.nombre}</td>
+                            <td className="px-2.5 py-2 font-mono text-[11px]">{w.cedula}</td>
+                            <td className="px-2.5 py-2 text-[11px]">
+                              <div>{w.cargo}</div>
+                              <div className="text-slate-400">{w.area}</div>
+                            </td>
+                            <td className="px-2.5 py-2">
+                              <div className="flex items-center justify-between text-[10px] font-bold mb-1">
+                                <span className={statusCls}>{statusTxt}</span>
+                                <span className="tabular-nums text-slate-600 dark:text-slate-300">
+                                  {pct}%
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${barColor}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              {sum?.nextLabel && (
+                                <div
+                                  className="text-[9px] text-slate-400 truncate max-w-[140px] mt-0.5"
+                                  title={sum.nextLabel}
+                                >
+                                  Próx: {sum.nextLabel}
+                                </div>
+                              )}
+                            </td>
+                            {directoryVaccines.map((vac) => (
+                              <td key={vac.key} className="px-2.5 py-2 text-center">
+                                {canEdit ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQuickEditTarget({ workerId: w.id, vacKey: vac.key })
+                                    }
+                                    className="cursor-pointer rounded hover:ring-2 hover:ring-emerald-400/70 transition p-0.5"
+                                    title={`Clic para editar solo ${vac.name}`}
+                                  >
+                                    {renderVacBadge(getWorkerVaccineDoses(w, vac))}
+                                  </button>
+                                ) : (
+                                  renderVacBadge(getWorkerVaccineDoses(w, vac))
+                                )}
+                              </td>
+                            ))}
+                            <td className="px-2.5 py-2 text-center">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadWorkerVaccinationPdf(w)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-sky-600/15 text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition whitespace-nowrap"
+                                  title="Descargar Ficha HCU. 083 en PDF"
+                                >
+                                  📄 PDF
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadWorkerVaccinationExcel(w)}
+                                  className="cursor-pointer px-2 py-1 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition whitespace-nowrap"
+                                  title="Descargar Ficha HCU. 083 en Excel"
+                                >
+                                  📊 Excel
+                                </button>
+                                {canEdit && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditWorkerModal(w.id)}
+                                      className="cursor-pointer px-2 py-1 rounded bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
+                                    >
+                                      Ficha
+                                    </button>
+                                    {isRetired ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReactivateWorker(w)}
+                                        className="cursor-pointer px-2 py-1 rounded bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-[11px] font-semibold transition"
+                                        title={`Volver a personal activo (${w.empresaOrigen || 'PECSAMBIENTE'})`}
+                                      >
+                                        ↩ Reactivar
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMoveWorkerToRetired(w)}
+                                        className="cursor-pointer px-2 py-1 rounded bg-rose-600/15 text-rose-500 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-semibold transition"
+                                        title="Mover trabajador a hoja RETIRADOS"
+                                      >
+                                        🚪 Retirar
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -2932,13 +3489,24 @@ export function ImmunizationsView({
                           <td className="px-2.5 py-2 text-center">
                             <div className="inline-flex items-center gap-1">
                               {workerObj && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDownloadWorkerVaccinationPdf(workerObj)}
-                                  className="cursor-pointer px-2 py-1 rounded bg-sky-600/15 text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition"
-                                >
-                                  PDF
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadWorkerVaccinationPdf(workerObj)}
+                                    className="cursor-pointer px-2 py-1 rounded bg-sky-600/15 text-sky-700 dark:text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition"
+                                    title="Descargar Ficha HCU. 083 en PDF"
+                                  >
+                                    PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadWorkerVaccinationExcel(workerObj)}
+                                    className="cursor-pointer px-2 py-1 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition"
+                                    title="Descargar Ficha HCU. 083 en Excel"
+                                  >
+                                    Excel
+                                  </button>
+                                </>
                               )}
                               {canEdit && (
                                 <button
@@ -3459,9 +4027,8 @@ export function ImmunizationsView({
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
+                {(() => {
+                  const buildPreviewRec = (): VaccineWorkerRecord => {
                     const isRet = formState.empresa === 'RETIRADOS';
                     let previewRec: VaccineWorkerRecord = {
                       id: formState.id || `W-PDF`,
@@ -3488,6 +4055,7 @@ export function ImmunizationsView({
                       sar: editingWorkerSnapshot?.sar || '',
                       customVaccines: editingWorkerSnapshot?.customVaccines || {},
                       doseDetails: editingWorkerSnapshot?.doseDetails || {},
+                      extraCols: editingWorkerSnapshot?.extraCols || {},
                     };
                     activeScheme.forEach((vac) => {
                       previewRec = setWorkerVaccineDoses(
@@ -3501,12 +4069,29 @@ export function ImmunizationsView({
                         formState.doseDetailsByVac[vac.key] || []
                       );
                     });
-                    void handleDownloadWorkerVaccinationPdf(previewRec);
-                  }}
-                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition whitespace-nowrap"
-                >
-                  📄 Descargar Ficha PDF
-                </button>
+                    return previewRec;
+                  };
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadWorkerVaccinationPdf(buildPreviewRec())}
+                        className="cursor-pointer px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition whitespace-nowrap"
+                        title="Descargar Ficha HCU. 083 / 2019 en PDF"
+                      >
+                        📄 Descargar PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadWorkerVaccinationExcel(buildPreviewRec())}
+                        className="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition whitespace-nowrap"
+                        title="Descargar Ficha HCU. 083 / 2019 en Excel"
+                      >
+                        📊 Descargar Excel
+                      </button>
+                    </>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -4199,6 +4784,70 @@ export function ImmunizationsView({
           </div>
         </div>
       )}
+
+      {/* MODAL: JORNADA RÁPIDA MASIVA */}
+      {quickBatchOpen && canEdit && (
+        <ImmunizationQuickBatchModal
+          activeWorkers={workers.filter((w) => w.activo && w.empresa !== 'RETIRADOS')}
+          scheme={activeScheme}
+          fieldHistory={fieldHistory}
+          onApplyBatch={(updatedActiveWorkers, summaryText, recordedDetails) => {
+            // Merge updated active workers back into the FULL list so retired workers are never dropped
+            const updatedMap = new Map(updatedActiveWorkers.map((w) => [w.id, w]));
+            const nextWorkers = workers.map((w) => updatedMap.get(w.id) || w);
+            persistWorkers(nextWorkers);
+            if (recordedDetails.length > 0) {
+              setFieldHistory(recordFieldPhrases(recordedDetails));
+            }
+            setQuickBatchOpen(false);
+            onNotify(summaryText, 'success');
+          }}
+          onClose={() => setQuickBatchOpen(false)}
+        />
+      )}
+
+      {/* MODAL: EDICIÓN RÁPIDA DE UNA SOLA VACUNA */}
+      {quickEditTarget &&
+        canEdit &&
+        (() => {
+          const matchedWorker = workers.find((w) => w.id === quickEditTarget.workerId);
+          const matchedVac = activeScheme.find((v) => v.key === quickEditTarget.vacKey);
+          if (!matchedWorker || !matchedVac) return null;
+          return (
+            <ImmunizationQuickVaccineModal
+              worker={matchedWorker}
+              vaccine={matchedVac}
+              prefillTodayDoseIdx={quickEditTarget.prefillTodayDoseIdx ?? null}
+              fieldHistory={fieldHistory}
+              onSave={(updatedWorker, recordedDetails) => {
+                const nextWorkers = workers.map((w) =>
+                  w.id === updatedWorker.id ? updatedWorker : w
+                );
+                persistWorkers(nextWorkers);
+                if (recordedDetails.length > 0) {
+                  setFieldHistory(recordFieldPhrases(recordedDetails));
+                }
+                setQuickEditTarget(null);
+                onNotify(
+                  `${matchedVac.name} actualizada para ${matchedWorker.nombre}.`,
+                  'success'
+                );
+              }}
+              onOpenFullCard={() => {
+                const targetId = matchedWorker.id;
+                setQuickEditTarget(null);
+                openEditWorkerModal(targetId);
+              }}
+              onDownloadPdf={() => {
+                void handleDownloadWorkerVaccinationPdf(matchedWorker);
+              }}
+              onDownloadExcel={() => {
+                void handleDownloadWorkerVaccinationExcel(matchedWorker);
+              }}
+              onClose={() => setQuickEditTarget(null)}
+            />
+          );
+        })()}
     </div>
   );
 }

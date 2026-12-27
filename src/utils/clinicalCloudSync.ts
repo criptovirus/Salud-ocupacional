@@ -13,6 +13,15 @@ import {
   type CompanyAreasItem,
   type InventoryItem,
   type InventoryMovement,
+  WATER_DISPENSER_ASPECTS,
+  type ComplianceCatalogItem,
+  type ComplianceChecklistItem,
+  type ComplianceChoice,
+  type ComplianceInspectionRecord,
+  type WaterDispenserCatalogItem,
+  type WaterDispenserInspection,
+  type WaterDispenserItemEntry,
+  type WaterDispenserScoreChoice,
   type Md19Record,
   type Md19VaccineDetail,
   type PendActivity,
@@ -64,6 +73,9 @@ export const PEND_DATA_DOC_ID = 'pend_DATA';
 export const PEND_NOTES_DOC_ID = 'pend_NOTES';
 export const TEAM_USERS_DOC_ID = 'pend_TEAM_USERS';
 export const BOTIQUINES_META_DOC_ID = 'botiquines_META';
+export const WATER_DISPENSERS_META_DOC_ID = 'dispensadores_META';
+export const KITCHEN_META_DOC_ID = 'cocina_META';
+export const CAMP_META_DOC_ID = 'campamento_META';
 export const INVENTORY_META_DOC_ID = 'inventario_META';
 export const AREAS_DATA_DOC_ID = 'areas_DATA';
 export const SAFETY_DATA_DOC_ID = 'seguridad_INDICADORES';
@@ -72,6 +84,8 @@ export const CLEANUP_NON_DIR_CLOUD_DOC_ID = 'cleanup_non_dir_v1';
 const DM16_CHUNK_SIZE = 250;
 const PG07_CHUNK_SIZE = 250;
 const BOTIQUINES_CHUNK_SIZE = 100;
+const WATER_DISPENSERS_CHUNK_SIZE = 100;
+const COMPLIANCE_CHUNK_SIZE = 80;
 const INVENTORY_CHUNK_SIZE = 150;
 
 export const DEFAULT_PRIORITY_GROUPS: string[] = [
@@ -338,6 +352,7 @@ export interface MorbidityCloudDoc {
   diagnosisCatalog?: string[];
   sections?: unknown[];
   quickNotes?: unknown[];
+  catalog?: unknown[];
   members?: unknown[];
   locations?: unknown[];
   responsables?: unknown[];
@@ -2665,6 +2680,462 @@ export function buildInventoryCloudBatchOps(
 
   return { ops, newChunkCount };
 }
+
+// =============================================================================
+// DISPENSADORES DE AGUA (PECS-SSA-DM-10) — Local + Cloud Sync (morbilidad_mensual)
+// =============================================================================
+const WATER_DISPENSERS_LOCAL_KEY = 'pecs_water_dispensers_v1';
+const WATER_DISPENSERS_CATALOG_KEY = 'pecs_water_dispensers_catalog_v1';
+
+function normalizeWaterDispenserScore(raw: unknown): WaterDispenserScoreChoice {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'SI' || s === 'SÍ') return 'SI';
+  if (s === 'NO') return 'NO';
+  return '';
+}
+
+export function normalizeWaterDispenserInspection(
+  raw: unknown,
+  fallbackIdx = 0
+): WaterDispenserInspection {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items: WaterDispenserItemEntry[] = WATER_DISPENSER_ASPECTS.map((aspect, idx) => {
+    const it = (rawItems[idx] && typeof rawItems[idx] === 'object'
+      ? rawItems[idx]
+      : {}) as Record<string, unknown>;
+    return {
+      item: Number(it.item) || idx + 1,
+      aspect: String(it.aspect || aspect),
+      score: normalizeWaterDispenserScore(it.score),
+      observation: String(it.observation || ''),
+    };
+  });
+  const computedScore = items.reduce((acc, r) => acc + (r.score === 'SI' ? 1 : 0), 0);
+  return {
+    id: String(obj.id || `disp-${Date.now()}-${fallbackIdx}`),
+    dispenserId: obj.dispenserId ? String(obj.dispenserId) : undefined,
+    codigo: obj.codigo ? String(obj.codigo) : undefined,
+    responsable: String(obj.responsable || '').trim(),
+    ubicacion: String(obj.ubicacion || '').trim(),
+    fecha: String(obj.fecha || '').trim(),
+    hora: String(obj.hora || '').trim(),
+    items,
+    score: computedScore,
+    obsGenerales: String(obj.obsGenerales || ''),
+    firmaMedicoDataUrl: obj.firmaMedicoDataUrl ? String(obj.firmaMedicoDataUrl) : undefined,
+    firmaAreaDataUrl: obj.firmaAreaDataUrl ? String(obj.firmaAreaDataUrl) : undefined,
+    updatedAt: obj.updatedAt ? String(obj.updatedAt) : undefined,
+  };
+}
+
+export function normalizeWaterDispenserCatalog(raw: unknown): WaterDispenserCatalogItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const ubicacion = String(obj.ubicacion || '').trim();
+      if (!ubicacion) return null;
+      return {
+        id: String(obj.id || `dcat-${idx}-${ubicacion.slice(0, 8)}`),
+        codigo: obj.codigo ? String(obj.codigo).trim() : undefined,
+        ubicacion,
+        responsable: String(obj.responsable || '').trim(),
+        area: obj.area ? String(obj.area).trim() : undefined,
+      } as WaterDispenserCatalogItem;
+    })
+    .filter((x): x is WaterDispenserCatalogItem => Boolean(x));
+}
+
+export function loadWaterDispensersFromLocal(): WaterDispenserInspection[] {
+  try {
+    const raw = localStorage.getItem(WATER_DISPENSERS_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((r, i) => normalizeWaterDispenserInspection(r, i))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWaterDispensersToLocal(list: WaterDispenserInspection[]): void {
+  try {
+    localStorage.setItem(WATER_DISPENSERS_LOCAL_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadWaterDispenserCatalogFromLocal(): WaterDispenserCatalogItem[] {
+  try {
+    const raw = localStorage.getItem(WATER_DISPENSERS_CATALOG_KEY);
+    if (!raw) return [];
+    return normalizeWaterDispenserCatalog(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveWaterDispenserCatalogToLocal(list: WaterDispenserCatalogItem[]): void {
+  try {
+    localStorage.setItem(WATER_DISPENSERS_CATALOG_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function parseWaterDispensersFromCloudDocs(docs: MorbidityCloudDoc[]): {
+  initialized: boolean;
+  inspections: WaterDispenserInspection[];
+  catalog?: WaterDispenserCatalogItem[];
+  chunkCount: number;
+} {
+  const dDocs = docs.filter((d) => d.id.startsWith('dispensadores_'));
+  if (dDocs.length === 0) {
+    return { initialized: false, inspections: [], chunkCount: 0 };
+  }
+  const metaDoc = dDocs.find((d) => d.id === WATER_DISPENSERS_META_DOC_ID);
+  const chunkDocs = dDocs
+    .filter((d) => d.id.startsWith('dispensadores_CHUNK_'))
+    .sort((a, b) => {
+      const ai = Number(a.chunkIndex ?? a.id.replace('dispensadores_CHUNK_', '')) || 0;
+      const bi = Number(b.chunkIndex ?? b.id.replace('dispensadores_CHUNK_', '')) || 0;
+      return ai - bi;
+    });
+  const activeChunkCount =
+    typeof metaDoc?.chunkCount === 'number' ? metaDoc.chunkCount : chunkDocs.length;
+  const inspections: WaterDispenserInspection[] = [];
+  chunkDocs.forEach((cd, idx) => {
+    const cIdx = Number(cd.chunkIndex ?? cd.id.replace('dispensadores_CHUNK_', '')) ?? idx;
+    if (cIdx >= activeChunkCount) return;
+    if (Array.isArray(cd.records)) {
+      cd.records.forEach((raw, rIdx) => {
+        inspections.push(normalizeWaterDispenserInspection(raw, inspections.length + rIdx));
+      });
+    }
+  });
+  return {
+    initialized: true,
+    inspections,
+    catalog: Array.isArray(metaDoc?.catalog)
+      ? normalizeWaterDispenserCatalog(metaDoc.catalog)
+      : undefined,
+    chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+  };
+}
+
+export function buildWaterDispensersCloudBatchOps(
+  nextInspections: WaterDispenserInspection[],
+  prevChunkCount: number,
+  updatedBy: string,
+  catalog: WaterDispenserCatalogItem[] = []
+): { ops: CloudBatchOp[]; newChunkCount: number } {
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const newChunkCount =
+    nextInspections.length === 0
+      ? 0
+      : Math.ceil(nextInspections.length / WATER_DISPENSERS_CHUNK_SIZE);
+
+  for (let i = 0; i < newChunkCount; i++) {
+    const slice = nextInspections.slice(
+      i * WATER_DISPENSERS_CHUNK_SIZE,
+      (i + 1) * WATER_DISPENSERS_CHUNK_SIZE
+    );
+    ops.push({
+      type: 'set',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `dispensadores_CHUNK_${i}`,
+      data: {
+        chunkIndex: i,
+        records: slice,
+        count: slice.length,
+        updatedAt: now,
+        updatedBy,
+      },
+    });
+  }
+
+  for (let j = newChunkCount; j < prevChunkCount; j++) {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `dispensadores_CHUNK_${j}`,
+    });
+  }
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: WATER_DISPENSERS_META_DOC_ID,
+    data: {
+      initialized: true,
+      chunkCount: newChunkCount,
+      total: nextInspections.length,
+      catalog,
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return { ops, newChunkCount };
+}
+
+// =============================================================================
+// INSPECCIONES DE CUMPLIMIENTO C / NC / NA:
+//   - PECS-RE-SSA-28 (Cocina y Comedor) -> prefix 'cocina_'
+//   - PECS-RE-SSA-27 (Campamento)       -> prefix 'campamento_'
+// Reutiliza morbilidad_mensual (sin cambios en reglas de Firestore).
+// =============================================================================
+type ComplianceFormCode = 'PECS-RE-SSA-28' | 'PECS-RE-SSA-27';
+
+const COMPLIANCE_SYNC_CFG: Record<
+  ComplianceFormCode,
+  {
+    prefix: string;
+    metaDocId: string;
+    localKey: string;
+    catalogKey: string;
+  }
+> = {
+  'PECS-RE-SSA-28': {
+    prefix: 'cocina_',
+    metaDocId: KITCHEN_META_DOC_ID,
+    localKey: 'pecs_kitchen_inspections_v1',
+    catalogKey: 'pecs_kitchen_catalog_v1',
+  },
+  'PECS-RE-SSA-27': {
+    prefix: 'campamento_',
+    metaDocId: CAMP_META_DOC_ID,
+    localKey: 'pecs_camp_inspections_v1',
+    catalogKey: 'pecs_camp_catalog_v1',
+  },
+};
+
+function normalizeComplianceChoice(raw: unknown): ComplianceChoice {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'C') return 'C';
+  if (s === 'NC') return 'NC';
+  if (s === 'NA' || s === 'N/A') return 'NA';
+  return '';
+}
+
+export function normalizeComplianceInspection(
+  raw: unknown,
+  formCode: ComplianceFormCode,
+  fallbackIdx = 0
+): ComplianceInspectionRecord {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items: ComplianceChecklistItem[] = rawItems
+    .map((entry, idx) => {
+      const it = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      return {
+        item: Number(it.item) || idx + 1,
+        aspect: String(it.aspect || ''),
+        section: String(it.section || ''),
+        ...(it.subsection ? { subsection: String(it.subsection) } : {}),
+        status: normalizeComplianceChoice(it.status),
+        observation: String(it.observation || ''),
+      };
+    })
+    .filter((it) => it.aspect !== '' || it.section !== '');
+
+  return {
+    id: String(obj.id || `${COMPLIANCE_SYNC_CFG[formCode].prefix}${Date.now()}-${fallbackIdx}`),
+    formCode,
+    ...(obj.catalogId ? { catalogId: String(obj.catalogId) } : {}),
+    ...(obj.codigo ? { codigo: String(obj.codigo) } : {}),
+    responsable: String(obj.responsable || '').trim(),
+    lugar: String(obj.lugar || '').trim(),
+    fecha: String(obj.fecha || '').trim(),
+    hora: String(obj.hora || '').trim(),
+    items,
+    obsGenerales: String(obj.obsGenerales || ''),
+    ...(obj.firmaMedicoDataUrl ? { firmaMedicoDataUrl: String(obj.firmaMedicoDataUrl) } : {}),
+    ...(obj.firmaSsaDataUrl ? { firmaSsaDataUrl: String(obj.firmaSsaDataUrl) } : {}),
+    ...(obj.firmaAreaDataUrl ? { firmaAreaDataUrl: String(obj.firmaAreaDataUrl) } : {}),
+    ...(obj.updatedAt ? { updatedAt: String(obj.updatedAt) } : {}),
+  };
+}
+
+export function normalizeComplianceCatalog(raw: unknown): ComplianceCatalogItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const lugar = String(obj.lugar || '').trim();
+      if (!lugar) return null;
+      return {
+        id: String(obj.id || `ccat-${idx}-${lugar.slice(0, 8)}`),
+        ...(obj.codigo ? { codigo: String(obj.codigo).trim() } : {}),
+        lugar,
+        responsable: String(obj.responsable || '').trim(),
+        ...(obj.area ? { area: String(obj.area).trim() } : {}),
+      } as ComplianceCatalogItem;
+    })
+    .filter((x): x is ComplianceCatalogItem => Boolean(x));
+}
+
+export function loadComplianceFromLocal(
+  formCode: ComplianceFormCode
+): ComplianceInspectionRecord[] {
+  try {
+    const raw = localStorage.getItem(COMPLIANCE_SYNC_CFG[formCode].localKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((r, i) => normalizeComplianceInspection(r, formCode, i))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveComplianceToLocal(
+  formCode: ComplianceFormCode,
+  list: ComplianceInspectionRecord[]
+): void {
+  try {
+    localStorage.setItem(COMPLIANCE_SYNC_CFG[formCode].localKey, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadComplianceCatalogFromLocal(
+  formCode: ComplianceFormCode
+): ComplianceCatalogItem[] {
+  try {
+    const raw = localStorage.getItem(COMPLIANCE_SYNC_CFG[formCode].catalogKey);
+    if (!raw) return [];
+    return normalizeComplianceCatalog(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveComplianceCatalogToLocal(
+  formCode: ComplianceFormCode,
+  list: ComplianceCatalogItem[]
+): void {
+  try {
+    localStorage.setItem(COMPLIANCE_SYNC_CFG[formCode].catalogKey, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function parseComplianceFromCloudDocs(
+  docs: MorbidityCloudDoc[],
+  formCode: ComplianceFormCode
+): {
+  initialized: boolean;
+  inspections: ComplianceInspectionRecord[];
+  catalog?: ComplianceCatalogItem[];
+  chunkCount: number;
+} {
+  const cfg = COMPLIANCE_SYNC_CFG[formCode];
+  const matchedDocs = docs.filter((d) => d.id.startsWith(cfg.prefix));
+  if (matchedDocs.length === 0) {
+    return { initialized: false, inspections: [], chunkCount: 0 };
+  }
+  const metaDoc = matchedDocs.find((d) => d.id === cfg.metaDocId);
+  const chunkPrefix = `${cfg.prefix}CHUNK_`;
+  const chunkDocs = matchedDocs
+    .filter((d) => d.id.startsWith(chunkPrefix))
+    .sort((a, b) => {
+      const ai = Number(a.chunkIndex ?? a.id.replace(chunkPrefix, '')) || 0;
+      const bi = Number(b.chunkIndex ?? b.id.replace(chunkPrefix, '')) || 0;
+      return ai - bi;
+    });
+  const activeChunkCount =
+    typeof metaDoc?.chunkCount === 'number' ? metaDoc.chunkCount : chunkDocs.length;
+  const inspections: ComplianceInspectionRecord[] = [];
+  chunkDocs.forEach((cd, idx) => {
+    const cIdx = Number(cd.chunkIndex ?? cd.id.replace(chunkPrefix, '')) ?? idx;
+    if (cIdx >= activeChunkCount) return;
+    if (Array.isArray(cd.records)) {
+      cd.records.forEach((raw, rIdx) => {
+        inspections.push(
+          normalizeComplianceInspection(raw, formCode, inspections.length + rIdx)
+        );
+      });
+    }
+  });
+  return {
+    initialized: true,
+    inspections,
+    catalog: Array.isArray(metaDoc?.catalog)
+      ? normalizeComplianceCatalog(metaDoc.catalog)
+      : undefined,
+    chunkCount: Math.max(activeChunkCount, chunkDocs.length),
+  };
+}
+
+export function buildComplianceCloudBatchOps(
+  formCode: ComplianceFormCode,
+  nextInspections: ComplianceInspectionRecord[],
+  prevChunkCount: number,
+  updatedBy: string,
+  catalog: ComplianceCatalogItem[] = []
+): { ops: CloudBatchOp[]; newChunkCount: number } {
+  const cfg = COMPLIANCE_SYNC_CFG[formCode];
+  const chunkPrefix = `${cfg.prefix}CHUNK_`;
+  const ops: CloudBatchOp[] = [];
+  const now = new Date().toISOString();
+  const newChunkCount =
+    nextInspections.length === 0
+      ? 0
+      : Math.ceil(nextInspections.length / COMPLIANCE_CHUNK_SIZE);
+
+  for (let i = 0; i < newChunkCount; i++) {
+    const slice = nextInspections.slice(
+      i * COMPLIANCE_CHUNK_SIZE,
+      (i + 1) * COMPLIANCE_CHUNK_SIZE
+    );
+    ops.push({
+      type: 'set',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `${chunkPrefix}${i}`,
+      data: {
+        chunkIndex: i,
+        records: slice,
+        count: slice.length,
+        updatedAt: now,
+        updatedBy,
+      },
+    });
+  }
+
+  for (let j = newChunkCount; j < prevChunkCount; j++) {
+    ops.push({
+      type: 'delete',
+      colName: COLLECTIONS.MORBIDITY,
+      docId: `${chunkPrefix}${j}`,
+    });
+  }
+
+  ops.push({
+    type: 'set',
+    colName: COLLECTIONS.MORBIDITY,
+    docId: cfg.metaDocId,
+    data: {
+      initialized: true,
+      chunkCount: newChunkCount,
+      total: nextInspections.length,
+      catalog,
+      updatedAt: now,
+      updatedBy,
+    },
+  });
+
+  return { ops, newChunkCount };
+}
+
+
 
 
 

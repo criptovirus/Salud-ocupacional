@@ -2,6 +2,9 @@ import type jsPDF from 'jspdf';
 import type { CellInput, RowInput } from 'jspdf-autotable';
 import {
   calculateAgeFromBirthDate,
+  CONFINED_EVAL_SECTIONS,
+  ELECTRICAL_ACTIVITY_FIELDS,
+  ELECTRICAL_INSPECTION_FIELDS,
   getWorkAreaLabel,
   MD19_AREAS,
   MONTHS,
@@ -23,6 +26,10 @@ import {
   getNowHHMM,
   getTodayISO,
 } from './morbidityHelpers';
+import {
+  generateFormEo2025Excel,
+  generateFormEo2025Pdf,
+} from './formEo2025ClinicalHistory';
 import {
   getBrandConfig,
   getEffectiveLogoDataUrl,
@@ -144,62 +151,134 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
   const { JsPDF, autoTable } = await loadPdfLibs();
   const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const w = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
   const centerX = w / 2;
-  const m = 14;
-  let y = 14;
+
+  const hasConfined = Boolean(c.risks?.includes('confinados') && c.confinedEval);
+  const hasElectrical = Boolean(c.risks?.includes('electrico') && c.electricalEval);
+  const hasVestibular = Boolean(c.vestibular);
+
+  // Count how many logical evaluation items will be rendered to tune vertical density for 1 single A4 page
+  let protoItemCount = 0;
+  let sectionBannerCount = 0;
+  if (hasVestibular) {
+    protoItemCount += 2;
+    sectionBannerCount += 1;
+  }
+  if (c.customProtocols) {
+    (c.risks || []).forEach((rk) => {
+      const len = c.customProtocols?.[rk]?.med?.length || 0;
+      if (len > 0) {
+        protoItemCount += len;
+        sectionBannerCount += 1;
+      }
+    });
+  } else {
+    protoItemCount += Object.keys(c.checks || {}).filter((k) => !k.includes('__sst__')).length;
+  }
+  if (hasConfined) {
+    CONFINED_EVAL_SECTIONS.forEach((sec) => {
+      protoItemCount += sec.fields.length;
+      sectionBannerCount += 1;
+    });
+  }
+  if (hasElectrical) {
+    protoItemCount += ELECTRICAL_INSPECTION_FIELDS.length + ELECTRICAL_ACTIVITY_FIELDS.length;
+    sectionBannerCount += 2;
+  }
+
+  const usePairedLayout = hasConfined || hasElectrical || protoItemCount > 14;
+  const estPairedRows = Math.ceil(protoItemCount / 2) + sectionBannerCount;
+  const isUltraCompact = estPairedRows >= 28;
+  const isCompact = !isUltraCompact && (usePairedLayout || protoItemCount > 10);
+
+  const m = isUltraCompact ? 9 : isCompact ? 10 : 12;
+  const contentW = w - m * 2;
+  const gap = isUltraCompact ? 2.0 : isCompact ? 2.6 : 3.6;
+  let y = isUltraCompact ? 7 : isCompact ? 8.5 : 11;
 
   const dynamicCertTitle = buildDynamicCertificateTitle(c.risks);
-  const titleLines = doc.splitTextToSize(dynamicCertTitle, w - m * 2 - 12);
-  const headerH = titleLines.length > 1 ? 26 : 22;
+  const titleFontSize = isUltraCompact ? 8.2 : isCompact ? 8.6 : 9;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(titleFontSize);
+  const titleLines = doc.splitTextToSize(dynamicCertTitle, contentW - 10);
+  const headerH =
+    titleLines.length > 1
+      ? isUltraCompact
+        ? 18.5
+        : isCompact
+          ? 20.5
+          : 23
+      : isUltraCompact
+        ? 16
+        : isCompact
+          ? 17.5
+          : 20;
 
   doc.setFillColor(11, 37, 69);
-  doc.rect(m, y, w - m * 2, headerH, 'F');
+  doc.rect(m, y, contentW, headerH, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
+  doc.setFontSize(isUltraCompact ? 9.5 : 10);
   const brand = getBrandConfig();
   doc.text(
     `${c.companyName || brand.companyName} — SISTEMA DOCUMENTAL EN SSO`,
     centerX,
-    y + 6.5,
+    y + (isUltraCompact ? 4.8 : 5.5),
     { align: 'center' }
   );
-  doc.setFontSize(9);
+  doc.setFontSize(titleFontSize);
   doc.setTextColor(167, 243, 208);
-  doc.text(titleLines, centerX, y + 12, { align: 'center' });
+  doc.text(titleLines, centerX, y + (isUltraCompact ? 9.0 : 10.2), { align: 'center' });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(isUltraCompact ? 7.0 : 7.5);
   doc.setTextColor(226, 232, 240);
   const validityTag = c.validityType === '1_day' ? ' (Vigencia: 1 Día)' : '';
   doc.text(
     `Registro: ${c.regNumber}  |  Emisión: ${c.issueDate}  |  Vence: ${c.expiryDate}${validityTag}`,
     centerX,
-    y + headerH - 3.5,
+    y + headerH - (isUltraCompact ? 2.2 : 2.8),
     { align: 'center' }
   );
-  y += headerH + 4;
+  y += headerH + gap;
+
+  const baseFs = isUltraCompact ? 6.6 : isCompact ? 7.1 : 7.9;
+  const basePad = isUltraCompact ? 1.0 : isCompact ? 1.35 : 2.0;
 
   autoTable(doc, {
     startY: y,
     margin: { left: m, right: m },
     theme: 'grid',
-    styles: { fontSize: 8.2, cellPadding: 2.3, textColor: [15, 23, 42] },
-    headStyles: { fillColor: [19, 49, 92], textColor: 255, fontStyle: 'bold' },
+    styles: {
+      fontSize: baseFs,
+      cellPadding: basePad,
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: [19, 49, 92],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: isUltraCompact ? 6.8 : 7.4,
+      cellPadding: isUltraCompact ? 1.0 : 1.4,
+    },
     head: [[{ content: '1. DATOS DEL TRABAJADOR Y EVALUACIÓN', colSpan: 4 }]],
     body: [
       [
         {
           content: 'Trabajador:',
-          styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 },
+          styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 26 },
         },
-        { content: sanitizePdfText(c.workerName) || '—', styles: { cellWidth: 63 } },
+        { content: sanitizePdfText(c.workerName) || '—', styles: { cellWidth: contentW / 2 - 26 } },
         {
           content: 'Cédula / Edad:',
-          styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 28 },
+          styles: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 26 },
         },
         {
           content: `${sanitizePdfText(c.workerId) || '—'}  |  ${sanitizePdfText(c.workerAge) || '—'} años`,
-          styles: { cellWidth: 63 },
+          styles: { cellWidth: contentW / 2 - 26 },
         },
       ],
       [
@@ -210,11 +289,9 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
       ],
       [
         { content: 'Especificación:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: sanitizePdfText(c.riskSpec) || 'Estándar operativo', colSpan: 3 },
-      ],
-      [
+        { content: sanitizePdfText(c.riskSpec) || 'Estándar operativo' },
         { content: 'Medicamentos:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
-        { content: sanitizePdfText(c.workerMedications) || 'Ninguno', colSpan: 3 },
+        { content: sanitizePdfText(c.workerMedications) || 'Ninguno' },
       ],
       [
         {
@@ -225,7 +302,7 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
       ],
     ],
   });
-  y = getLastAutoTableY(doc) + 5;
+  y = getLastAutoTableY(doc) + gap;
 
   const vitalHeaders = ['Presión Arterial', 'Frec. Cardíaca', 'Frec. Respiratoria', 'Saturación SpO2'];
   const vitalValues = [
@@ -256,8 +333,21 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     startY: y,
     margin: { left: m, right: m },
     theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 2.2, halign: 'center', textColor: [15, 23, 42] },
-    headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+    styles: {
+      fontSize: baseFs,
+      cellPadding: basePad,
+      halign: 'center',
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [15, 118, 110],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: isUltraCompact ? 6.6 : 7.2,
+      cellPadding: isUltraCompact ? 0.9 : 1.3,
+    },
     head: [
       [
         {
@@ -270,7 +360,7 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     ],
     body: [vitalValues],
   });
-  y = getLastAutoTableY(doc) + 5;
+  y = getLastAutoTableY(doc) + gap;
 
   const cleanRiskLabels: Record<string, string> = {
     electrico: 'RIESGO ELÉCTRICO (BT / MT / AT)',
@@ -278,25 +368,76 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     confinados: 'ESPACIOS CONFINADOS',
   };
 
+  const colSpanCount = usePairedLayout ? 4 : 2;
+  const evalFontSize = isUltraCompact ? 5.9 : isCompact ? 6.4 : 7.7;
+  const evalPad = isUltraCompact ? 0.85 : isCompact ? 1.15 : 1.95;
+  const bannerFontSize = isUltraCompact ? 6.1 : isCompact ? 6.5 : 7.4;
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows: any[] = [];
-  if (c.vestibular) {
+  const pushBanner = (
+    title: string,
+    fillColor: [number, number, number],
+    textColor: [number, number, number]
+  ) => {
     rows.push([
       {
-        content: 'EVALUACIÓN VESTIBULAR ESPECÍFICA — TRABAJO EN ALTURAS',
-        colSpan: 2,
+        content: title,
+        colSpan: colSpanCount,
         styles: {
-          fillColor: [240, 253, 250],
-          textColor: [15, 118, 110],
+          fillColor,
+          textColor,
           fontStyle: 'bold',
-          fontSize: 7.6,
+          fontSize: bannerFontSize,
+          cellPadding: {
+            top: isUltraCompact ? 0.85 : 1.1,
+            bottom: isUltraCompact ? 0.85 : 1.1,
+            left: 2,
+            right: 2,
+          },
         },
       },
     ]);
-    rows.push(['Prueba de Romberg (Equilibrio Estático 30s)', c.vestibular.romberg]);
-    rows.push([
-      'Prueba de Unterberger / Fukuda (Equilibrio Dinámico)',
-      `${c.vestibular.unterberger} (${c.vestibular.angle}°)`,
+  };
+
+  const pushItems = (items: Array<[string, string]>) => {
+    if (!usePairedLayout) {
+      items.forEach(([label, val]) => {
+        rows.push([sanitizePdfText(label), sanitizePdfText(val)]);
+      });
+      return;
+    }
+    for (let i = 0; i < items.length; i += 2) {
+      const [l1, v1] = items[i];
+      const pair2 = items[i + 1];
+      if (pair2) {
+        rows.push([
+          { content: sanitizePdfText(l1), styles: { fillColor: [248, 250, 252] } },
+          sanitizePdfText(v1),
+          { content: sanitizePdfText(pair2[0]), styles: { fillColor: [248, 250, 252] } },
+          sanitizePdfText(pair2[1]),
+        ]);
+      } else {
+        rows.push([
+          { content: sanitizePdfText(l1), styles: { fillColor: [248, 250, 252] } },
+          { content: sanitizePdfText(v1), colSpan: 3 },
+        ]);
+      }
+    }
+  };
+
+  if (c.vestibular) {
+    pushBanner(
+      'EVALUACIÓN VESTIBULAR ESPECÍFICA — TRABAJO EN ALTURAS',
+      [240, 253, 250],
+      [15, 118, 110]
+    );
+    pushItems([
+      ['Prueba de Romberg (Equilibrio Estático 30s)', c.vestibular.romberg],
+      [
+        'Unterberger / Fukuda (Dinámico)',
+        `${c.vestibular.unterberger} (${c.vestibular.angle}°)`,
+      ],
     ]);
   }
 
@@ -304,64 +445,118 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     (c.risks || []).forEach((rk) => {
       const group = c.customProtocols?.[rk];
       if (!group || !group.med || group.med.length === 0) return;
-      rows.push([
-        {
-          content: cleanRiskLabels[rk] || rk.toUpperCase(),
-          colSpan: 2,
-          styles: {
-            fillColor: [241, 245, 249],
-            textColor: [11, 37, 69],
-            fontStyle: 'bold',
-            fontSize: 7.6,
-          },
-        },
-      ]);
-      group.med.forEach((item) =>
-        rows.push([sanitizePdfText(item.label), sanitizePdfText(item.result)])
-      );
+      pushBanner(cleanRiskLabels[rk] || rk.toUpperCase(), [241, 245, 249], [11, 37, 69]);
+      pushItems(group.med.map((item) => [item.label, item.result] as [string, string]));
     });
   } else {
+    const legacyItems: Array<[string, string]> = [];
     Object.entries(c.checks || {}).forEach(([k, v]) => {
       if (k.includes('__sst__')) return;
       const cleanLabel = k.includes('__') ? k.split('__').pop() || k : k;
-      rows.push([sanitizePdfText(cleanLabel), sanitizePdfText(v)]);
+      legacyItems.push([cleanLabel, v]);
+    });
+    if (legacyItems.length > 0) {
+      pushItems(legacyItems);
+    }
+  }
+
+  if (hasConfined && c.confinedEval) {
+    CONFINED_EVAL_SECTIONS.forEach((sec) => {
+      pushBanner(
+        `ESPACIOS CONFINADOS — ${sec.title}`,
+        [240, 253, 250],
+        [15, 118, 110]
+      );
+      pushItems(
+        sec.fields.map((field) => {
+          const rawVal =
+            (c.confinedEval?.[sec.sectionKey] as Record<string, string> | undefined)?.[
+              field.key
+            ] || '';
+          return [field.label, rawVal || '—'] as [string, string];
+        })
+      );
     });
   }
+
+  if (hasElectrical && c.electricalEval) {
+    pushBanner('TRABAJOS ELÉCTRICOS — INSPECCIÓN', [255, 251, 235], [146, 64, 14]);
+    pushItems(
+      ELECTRICAL_INSPECTION_FIELDS.map((field) => [
+        field.label,
+        c.electricalEval?.inspeccion?.[field.key] || '—',
+      ])
+    );
+    pushBanner(
+      'ACTIVIDAD ELÉCTRICA PARA LA CUAL SE EVALÚA',
+      [255, 251, 235],
+      [146, 64, 14]
+    );
+    pushItems(
+      ELECTRICAL_ACTIVITY_FIELDS.map((act) => [
+        act.label,
+        c.electricalEval?.actividades?.[act.key] ? '( X )' : '(    )',
+      ])
+    );
+  }
+
+  const pairLabelW = contentW * 0.285;
+  const pairValW = contentW * 0.215;
 
   autoTable(doc, {
     startY: y,
     margin: { left: m, right: m },
     theme: 'grid',
     styles: {
-      fontSize: 7.9,
-      cellPadding: 2.3,
+      fontSize: evalFontSize,
+      cellPadding: evalPad,
       lineColor: [203, 213, 225],
-      lineWidth: 0.25,
+      lineWidth: 0.2,
       overflow: 'linebreak',
       valign: 'middle',
+      textColor: [15, 23, 42],
     },
-    headStyles: { fillColor: [11, 37, 69], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+    headStyles: {
+      fillColor: [11, 37, 69],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: isUltraCompact ? 6.8 : 7.4,
+      cellPadding: isUltraCompact ? 1.0 : 1.4,
+    },
     head: [
-      [
-        { content: '3. EVALUACIONES MÉDICAS OCUPACIONALES' },
-        { content: 'CALIFICACIÓN', styles: { halign: 'center' } },
-      ],
+      usePairedLayout
+        ? [
+            { content: '3. EVALUACIONES MÉDICAS OCUPACIONALES' },
+            { content: 'RESULTADO', styles: { halign: 'center' } },
+            { content: 'EVALUACIÓN / HALLAZGO' },
+            { content: 'RESULTADO', styles: { halign: 'center' } },
+          ]
+        : [
+            { content: '3. EVALUACIONES MÉDICAS OCUPACIONALES' },
+            { content: 'CALIFICACIÓN', styles: { halign: 'center' } },
+          ],
     ],
-    columnStyles: {
-      0: { cellWidth: 146, textColor: [15, 23, 42] },
-      1: { cellWidth: 36, halign: 'center', fontStyle: 'bold' },
-    },
+    columnStyles: usePairedLayout
+      ? {
+          0: { cellWidth: pairLabelW, textColor: [15, 23, 42] },
+          1: { cellWidth: pairValW, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: pairLabelW, textColor: [15, 23, 42] },
+          3: { cellWidth: pairValW, halign: 'center', fontStyle: 'bold' },
+        }
+      : {
+          0: { cellWidth: contentW - 36, textColor: [15, 23, 42] },
+          1: { cellWidth: 36, halign: 'center', fontStyle: 'bold' },
+        },
     didParseCell(data) {
-      if (
-        data.section === 'body' &&
-        data.column.index === 1 &&
-        typeof data.cell.raw === 'string'
-      ) {
-        const val = data.cell.raw.toUpperCase();
-        if (val.includes('NO APTO') || val.includes('POSITIVO')) {
+      const isValueCol = usePairedLayout
+        ? data.column.index === 1 || data.column.index === 3
+        : data.column.index === 1;
+      if (data.section === 'body' && isValueCol && typeof data.cell.raw === 'string') {
+        const val = data.cell.raw.trim().toUpperCase();
+        if (val.startsWith('NO APTO') || val.includes('POSITIVO')) {
           data.cell.styles.textColor = [185, 28, 28];
           data.cell.styles.fillColor = [254, 242, 242];
-        } else if (val.includes('APTO')) {
+        } else if (val.startsWith('APTO')) {
           data.cell.styles.textColor = [6, 95, 70];
           data.cell.styles.fillColor = [236, 253, 245];
         }
@@ -369,12 +564,7 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     },
     body: rows,
   });
-  y = getLastAutoTableY(doc) + 5;
-
-  if (y > 218) {
-    doc.addPage();
-    y = 16;
-  }
+  y = getLastAutoTableY(doc) + gap;
 
   const aptTheme = getAptitudeTheme(c.aptitude);
   const recText = sanitizePdfText(
@@ -387,12 +577,19 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
     startY: y,
     margin: { left: m, right: m },
     theme: 'grid',
-    styles: { fontSize: 8.2, cellPadding: 2.8, lineColor: aptTheme.border, lineWidth: 0.35 },
+    styles: {
+      fontSize: isUltraCompact ? 6.6 : isCompact ? 7.1 : 7.9,
+      cellPadding: isUltraCompact ? 1.4 : isCompact ? 1.8 : 2.5,
+      lineColor: aptTheme.border,
+      lineWidth: 0.3,
+    },
     headStyles: {
       fillColor: [19, 49, 92],
       textColor: 255,
       fontStyle: 'bold',
       halign: 'left',
+      fontSize: isUltraCompact ? 6.8 : 7.4,
+      cellPadding: isUltraCompact ? 1.0 : 1.4,
     },
     head: [[{ content: '4. CONCEPTO DE APTITUD MÉDICA OCUPACIONAL', colSpan: 2 }]],
     body: [
@@ -403,120 +600,155 @@ async function buildCertificatePdfDoc(c: CertificateRecord) {
             fillColor: aptTheme.badgeBg,
             textColor: [255, 255, 255],
             fontStyle: 'bold',
-            fontSize: 9,
+            fontSize: isUltraCompact ? 7.6 : 8.4,
             halign: 'center',
             valign: 'middle',
-            cellWidth: 56,
+            cellWidth: isUltraCompact ? 46 : 52,
           },
         },
         {
-          content: `${aptTheme.subtitle}\n\nRecomendaciones / Restricciones: ${recText}`,
+          content: `${aptTheme.subtitle}\nRecomendaciones / Restricciones: ${recText}`,
           styles: {
             fillColor: aptTheme.bg,
             textColor: aptTheme.titleColor,
-            fontSize: 7.9,
+            fontSize: isUltraCompact ? 6.4 : isCompact ? 6.9 : 7.6,
             valign: 'middle',
           },
         },
       ],
     ],
   });
-  y = getLastAutoTableY(doc) + 6;
+  y = getLastAutoTableY(doc) + (isUltraCompact ? 2.5 : 3.5);
 
   const showSso = Boolean(c.sigSso || c.includeSsoInPdf);
   const showDoctor = Boolean(c.sigDoctor || c.includeDoctorInPdf);
+  const qrEnabled = getBrandConfig().qrEnabled !== false;
+  const qrSize = isUltraCompact ? 16 : 18;
+  const availForFooter = pageH - y - 5;
+  const sigH = Math.max(17, Math.min(isUltraCompact ? 21 : 25, availForFooter));
+  const sigAreaW = qrEnabled ? contentW - qrSize - 4 : contentW;
 
   if (showSso && showDoctor) {
-    const boxW = (w - m * 2 - 6) / 2;
+    const sigGap = 4;
+    const boxW = (sigAreaW - sigGap) / 2;
+    const imgW = Math.min(36, boxW - 10);
+    const imgH = Math.max(8, sigH - 10);
     doc.setDrawColor(203, 213, 225);
-    doc.rect(m, y, boxW, 28);
-    doc.rect(m + boxW + 6, y, boxW, 28);
+    doc.rect(m, y, boxW, sigH);
+    doc.rect(m + boxW + sigGap, y, boxW, sigH);
     if (c.sigSso) {
       try {
-        doc.addImage(c.sigSso, 'PNG', m + 15, y + 2, 42, 14);
+        doc.addImage(c.sigSso, 'PNG', m + (boxW - imgW) / 2, y + 1.2, imgW, imgH);
       } catch {
         // ignore invalid image
       }
     }
     if (c.sigDoctor) {
       try {
-        doc.addImage(c.sigDoctor, 'PNG', m + boxW + 21, y + 2, 42, 14);
+        doc.addImage(
+          c.sigDoctor,
+          'PNG',
+          m + boxW + sigGap + (boxW - imgW) / 2,
+          y + 1.2,
+          imgW,
+          imgH
+        );
       } catch {
         // ignore invalid image
       }
     }
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(isUltraCompact ? 6.8 : 7.5);
     doc.setTextColor(11, 37, 69);
-    doc.text(c.ssoOfficer || 'Evaluador SSO', m + boxW / 2, y + 21, { align: 'center' });
-    doc.text(c.doctorName || 'Dr. Andres Rivero', m + boxW + 6 + boxW / 2, y + 21, {
+    doc.text(c.ssoOfficer || 'Evaluador SSO', m + boxW / 2, y + sigH - 5.2, {
       align: 'center',
     });
+    doc.text(
+      c.doctorName || 'Dr. Andres Rivero',
+      m + boxW + sigGap + boxW / 2,
+      y + sigH - 5.2,
+      { align: 'center' }
+    );
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.text('Atención Prehospitalaria / SSO', m + boxW / 2, y + 25.5, { align: 'center' });
-    doc.text('Médico Ocupacional Aprobador', m + boxW + 6 + boxW / 2, y + 25.5, {
+    doc.setFontSize(isUltraCompact ? 6.0 : 6.6);
+    doc.text('Atención Prehospitalaria / SSO', m + boxW / 2, y + sigH - 1.8, {
       align: 'center',
     });
+    doc.text(
+      'Médico Ocupacional Aprobador',
+      m + boxW + sigGap + boxW / 2,
+      y + sigH - 1.8,
+      { align: 'center' }
+    );
   } else if (showSso || showDoctor) {
-    const singleW = 88;
-    const startX = (w - singleW) / 2;
+    const singleW = Math.min(86, sigAreaW);
+    const startX = m + (sigAreaW - singleW) / 2;
+    const imgW = 36;
+    const imgH = Math.max(8, sigH - 10);
     doc.setDrawColor(203, 213, 225);
-    doc.rect(startX, y, singleW, 28);
+    doc.rect(startX, y, singleW, sigH);
     if (showSso) {
       if (c.sigSso) {
         try {
-          doc.addImage(c.sigSso, 'PNG', startX + 23, y + 2, 42, 14);
+          doc.addImage(c.sigSso, 'PNG', startX + (singleW - imgW) / 2, y + 1.2, imgW, imgH);
         } catch {
           // ignore
         }
       }
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
+      doc.setFontSize(isUltraCompact ? 7.0 : 7.8);
       doc.setTextColor(11, 37, 69);
-      doc.text(c.ssoOfficer || 'Evaluador SSO', startX + singleW / 2, y + 21, {
+      doc.text(c.ssoOfficer || 'Evaluador SSO', startX + singleW / 2, y + sigH - 5.2, {
         align: 'center',
       });
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.text('Atención Prehospitalaria / SSO', startX + singleW / 2, y + 25.5, {
+      doc.setFontSize(isUltraCompact ? 6.2 : 6.8);
+      doc.text('Atención Prehospitalaria / SSO', startX + singleW / 2, y + sigH - 1.8, {
         align: 'center',
       });
     } else {
       if (c.sigDoctor) {
         try {
-          doc.addImage(c.sigDoctor, 'PNG', startX + 23, y + 2, 42, 14);
+          doc.addImage(
+            c.sigDoctor,
+            'PNG',
+            startX + (singleW - imgW) / 2,
+            y + 1.2,
+            imgW,
+            imgH
+          );
         } catch {
           // ignore
         }
       }
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
+      doc.setFontSize(isUltraCompact ? 7.0 : 7.8);
       doc.setTextColor(11, 37, 69);
-      doc.text(c.doctorName || 'Dr. Andres Rivero', startX + singleW / 2, y + 21, {
-        align: 'center',
-      });
+      doc.text(
+        c.doctorName || 'Dr. Andres Rivero',
+        startX + singleW / 2,
+        y + sigH - 5.2,
+        { align: 'center' }
+      );
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.text('Médico Ocupacional Aprobador', startX + singleW / 2, y + 25.5, {
+      doc.setFontSize(isUltraCompact ? 6.2 : 6.8);
+      doc.text('Médico Ocupacional Aprobador', startX + singleW / 2, y + sigH - 1.8, {
         align: 'center',
       });
     }
   }
-  if (getBrandConfig().qrEnabled !== false) {
+
+  if (qrEnabled) {
     try {
       const { buildCertificateQrUrl, generateQrDataUrl } = await import('./qrCodeHelper');
       const qrDataUrl = await generateQrDataUrl(buildCertificateQrUrl(c), 180);
-      const pageH = doc.internal.pageSize.getHeight();
-      const pageW = doc.internal.pageSize.getWidth();
-      const qrSize = 18;
-      const qrX = pageW - m - qrSize;
-      const qrY = pageH - qrSize - 8;
+      const qrX = w - m - qrSize;
+      const qrY = Math.min(pageH - qrSize - 5.5, y + Math.max(0, (sigH - qrSize) / 2));
       doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.8);
+      doc.setFontSize(5.5);
       doc.setTextColor(71, 85, 105);
-      doc.text('Verificación QR', qrX + qrSize / 2, qrY + qrSize + 2.5, {
+      doc.text('Verificación QR', qrX + qrSize / 2, qrY + qrSize + 2.4, {
         align: 'center',
       });
     } catch {
@@ -785,383 +1017,21 @@ export async function generateWorkerClinicalHistoryPdf(
     vaccineScheme?: VaccineCatalogItem[];
   }
 ): Promise<void> {
-  const { JsPDF, autoTable } = await loadPdfLibs();
-  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const w = doc.internal.pageSize.getWidth();
-  const m = 14;
+  await generateFormEo2025Pdf(worker, data);
+}
 
-  const companyLabel = (worker.company || 'PECSAMBIENTE').toUpperCase();
-  const ageVal = calculateAgeFromBirthDate(worker.birthDate) || worker.workerAge || '—';
-  const birthDisplay = formatDateToDDMMYYYY(normalizeBirthDateToISO(worker.birthDate)) || 'Sin registrar';
-  const ingresoDisplay = formatDateToDDMMYYYY(normalizeBirthDateToISO(worker.fechaInicio)) || 'Sin registrar';
-  const areaLabel = getWorkAreaLabel(worker) || 'Sin área asignada';
-  const sexoLabel =
-    worker.sexo === 'F' ? 'Femenino' : worker.sexo === 'M' ? 'Masculino' : 'Sin especificar';
-
-  // Banner Header
-  doc.setFillColor(11, 37, 69);
-  doc.roundedRect(m, 12, w - m * 2, 23, 2, 2, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(255, 255, 255);
-  doc.text('HISTORIA CLÍNICA OCUPACIONAL E HISTORIAL MÉDICO INDIVIDUAL', m + 5, 20.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text(
-    sanitizePdfText(
-      `Empresa: ${companyLabel}   |   Emisión: ${formatDateToDDMMYYYY(getTodayISO())} ${getNowHHMM()}`
-    ),
-    m + 5,
-    27
-  );
-  doc.text(
-    sanitizePdfText(`Trabajador: ${worker.workerName}   |   C.I.: ${worker.workerId}`),
-    m + 5,
-    31.5
-  );
-
-  // 1. Datos Maestros del Trabajador
-  let currentY = 41;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text('1. Datos Personales y Ficha Ocupacional', m, currentY);
-
-  const latestCertVitals = data.certificates[0]?.vitals;
-  const effPeso =
-    parseMetricNumber(worker.peso) ??
-    parseMetricNumber(data.priorityRecord?.peso) ??
-    parseMetricNumber(latestCertVitals?.weight);
-  const effTallaCm =
-    normalizeHeightToCm(worker.talla) ??
-    normalizeHeightToCm(data.priorityRecord?.talla) ??
-    normalizeHeightToCm(latestCertVitals?.height);
-  const effCinturaCm =
-    normalizeWaistToCm(worker.cintura) ??
-    normalizeWaistToCm(data.priorityRecord?.cintura) ??
-    normalizeWaistToCm(latestCertVitals?.waist);
-  const bmi = calculateBMIValue(effPeso, effTallaCm);
-  const cardioRisk = calculateWaistToHeightRisk(effCinturaCm, effTallaCm);
-
-  autoTable(doc, {
-    startY: currentY + 2.5,
-    margin: { left: m, right: m },
-    theme: 'grid',
-    styles: { fontSize: 8.2, cellPadding: 2.2 },
-    columnStyles: {
-      0: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 38 },
-      1: { cellWidth: 53 },
-      2: { fontStyle: 'bold', fillColor: [241, 245, 249], cellWidth: 38 },
-      3: { cellWidth: 'auto' },
-    },
-    body: [
-      ['Apellidos y Nombres:', sanitizePdfText(worker.workerName), 'Cédula / ID:', worker.workerId],
-      ['Empresa:', sanitizePdfText(companyLabel), 'Área Operativa:', sanitizePdfText(areaLabel)],
-      ['Cargo:', sanitizePdfText(worker.workerRole || '—'), 'Estado Laboral:', worker.estado === 'Retirado' ? `RETIRADO (${worker.fechaRetiro || ''})` : 'ACTIVO'],
-      ['Fecha Nacimiento:', `${birthDisplay} (${ageVal} años)`, 'Sexo:', sexoLabel],
-      ['Tipo de Sangre:', worker.bloodType || 'Sin registrar', 'Fecha de Ingreso:', ingresoDisplay],
-      ['Peso / Talla / IMC:', `${effPeso !== null ? `${effPeso} kg` : '—'} | ${effTallaCm !== null ? `${effTallaCm} cm` : '—'}${bmi.label ? ` | IMC ${bmi.label}` : ''}`, 'Cintura Abdominal:', effCinturaCm !== null ? `${effCinturaCm} cm` : 'Sin registrar'],
-      ['Índice Cintura/Talla:', cardioRisk.ratio !== null ? cardioRisk.ratioLabel : '—', 'Riesgo Cardiometabólico:', sanitizePdfText(cardioRisk.title)],
-      ['Alergias Conocidas:', sanitizePdfText(worker.allergies || 'Ninguna reportada'), 'Teléfono / Emerg.:', sanitizePdfText(worker.phone || 'Sin registrar')],
-    ],
-  });
-
-  // 2. Exámenes Médicos Ocupacionales (EMO)
-  currentY = getLastAutoTableY(doc) + 7;
-  if (currentY > 250) {
-    doc.addPage();
-    currentY = 16;
+export async function generateWorkerClinicalHistoryExcel(
+  worker: WorkerProfile,
+  data: {
+    certificates: CertificateRecord[];
+    morbidityRecords: Md19Record[];
+    immunizationRecord: VaccineWorkerRecord | null;
+    priorityRecord: PriorityWorkerRecord | null;
+    operationalAreas?: string[];
+    vaccineScheme?: VaccineCatalogItem[];
   }
-  const workerEmos = Array.isArray(worker.emoRecords)
-    ? [...worker.emoRecords].sort((a, b) =>
-        (b.examDate || '').localeCompare(a.examDate || '')
-      )
-    : [];
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text(
-    `2. Exámenes Médicos Ocupacionales — EMO (${workerEmos.length})`,
-    m,
-    currentY
-  );
-
-  if (workerEmos.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Sin exámenes médicos ocupacionales registrados.', m, currentY + 5);
-    currentY += 8;
-  } else {
-    autoTable(doc, {
-      startY: currentY + 2.5,
-      margin: { left: m, right: m },
-      theme: 'grid',
-      headStyles: { fillColor: [67, 56, 202], textColor: 255, fontSize: 7.8 },
-      bodyStyles: { fontSize: 7.5 },
-      head: [['Tipo EMO', 'Fecha', 'Próx. EMO', 'Entidad / Médico', 'Aptitud', 'Hallazgos / Restricciones']],
-      body: workerEmos.map((emo) => {
-        const notes = [emo.findings, emo.restrictions].filter(Boolean).join(' | ');
-        return [
-          sanitizePdfText(emo.examType),
-          formatDateToDDMMYYYY(emo.examDate) || emo.examDate || '—',
-          emo.nextExamDate
-            ? formatDateToDDMMYYYY(emo.nextExamDate) || emo.nextExamDate
-            : '—',
-          sanitizePdfText([emo.entity, emo.physician].filter(Boolean).join(' · ') || '—'),
-          sanitizePdfText(emo.aptitude),
-          sanitizePdfText(notes || '—'),
-        ];
-      }),
-    });
-    currentY = getLastAutoTableY(doc);
-  }
-
-  // 3. Certificados de Alto Riesgo
-  currentY = currentY + 7;
-  if (currentY > 250) {
-    doc.addPage();
-    currentY = 16;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text(`3. Certificados Médicos de Alto Riesgo (${data.certificates.length})`, m, currentY);
-
-  if (data.certificates.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Sin certificados de alto riesgo emitidos.', m, currentY + 5);
-    currentY += 8;
-  } else {
-    autoTable(doc, {
-      startY: currentY + 2.5,
-      margin: { left: m, right: m },
-      theme: 'grid',
-      headStyles: { fillColor: [11, 37, 69], textColor: 255, fontSize: 8 },
-      bodyStyles: { fontSize: 7.8 },
-      head: [['N° Reg.', 'Emisión', 'Vigencia', 'Riesgos Evaluados', 'Actividad', 'Aptitud']],
-      body: data.certificates.map((c) => [
-        c.regNumber || '—',
-        formatDateToDDMMYYYY(c.issueDate) || c.issueDate,
-        formatDateToDDMMYYYY(c.expiryDate) || c.expiryDate,
-        sanitizePdfText((c.risks || []).map((r) => r.toUpperCase()).join(', ')),
-        sanitizePdfText(c.activityToPerform || c.projectArea || '—'),
-        c.aptitude,
-      ]),
-    });
-    currentY = getLastAutoTableY(doc);
-  }
-
-  // 3. Grupos Prioritarios y Evoluciones
-  currentY += 7;
-  if (currentY > 245) {
-    doc.addPage();
-    currentY = 16;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text('4. Vigilancia en Grupos Prioritarios', m, currentY);
-
-  if (!data.priorityRecord) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Trabajador no incluido en seguimiento de grupos prioritarios.', m, currentY + 5);
-    currentY += 8;
-  } else {
-    const pr = data.priorityRecord;
-    autoTable(doc, {
-      startY: currentY + 2.5,
-      margin: { left: m, right: m },
-      theme: 'grid',
-      styles: { fontSize: 8, cellPadding: 2 },
-      columnStyles: {
-        0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 42 },
-      },
-      body: [
-        ['Grupos Prioritarios:', sanitizePdfText(pr.grupos.join(', ') || 'Sin asignar')],
-        ['Nivel de Prioridad:', pr.prioridad],
-        ['Signos Base (Peso/Talla/Cintura/IMC/PA):', sanitizePdfText(`${pr.peso || '—'} kg | ${normalizeHeightToCm(pr.talla) ?? (pr.talla || '—')} cm | Cint. ${normalizeWaistToCm(pr.cintura) ?? (pr.cintura || '—')} cm | IMC ${pr.imc || '—'} | PA ${pr.pa || '—'}`)],
-        ['Antecedentes Personales:', sanitizePdfText(pr.antPersonales || 'Ninguno registrado')],
-        ['Antecedentes Familiares:', sanitizePdfText(pr.antFamiliares || 'Ninguno registrado')],
-        ['Medicación Habitual:', sanitizePdfText(pr.medicacion || worker.workerMedications || 'Ninguna')],
-        ['Próxima Cita Médica:', sanitizePdfText(pr.proximaCita ? `${formatDateToDDMMYYYY(pr.proximaCita)}${pr.proximaCitaNota ? ' — ' + pr.proximaCitaNota : ''}` : 'Sin cita programada')],
-      ],
-    });
-    currentY = getLastAutoTableY(doc);
-
-    if (pr.evoluciones.length > 0) {
-      currentY += 5;
-      if (currentY > 245) {
-        doc.addPage();
-        currentY = 16;
-      }
-      autoTable(doc, {
-        startY: currentY,
-        margin: { left: m, right: m },
-        theme: 'grid',
-        headStyles: { fillColor: [180, 83, 9], textColor: 255, fontSize: 7.8 },
-        bodyStyles: { fontSize: 7.5 },
-        head: [['Fecha', 'Motivo', 'Diagnósticos', 'Tratamiento', 'Reposo', 'Próx. Cita']],
-        body: [...pr.evoluciones]
-          .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
-          .map((ev) => [
-            formatDateToDDMMYYYY(ev.fecha) || ev.fecha,
-            sanitizePdfText(ev.motivo || '—'),
-            sanitizePdfText(
-              (ev.diagnosticos && ev.diagnosticos.length > 0
-                ? ev.diagnosticos.join(' | ')
-                : ev.diagnostico) || '—'
-            ),
-            sanitizePdfText(ev.tratamiento || '—'),
-            `${ev.diasIncapacidad || 0}d`,
-            ev.proximaCita ? formatDateToDDMMYYYY(ev.proximaCita) : '—',
-          ]),
-      });
-      currentY = getLastAutoTableY(doc);
-    }
-  }
-
-  // 4. Esquema de Inmunizaciones
-  currentY += 7;
-  if (currentY > 245) {
-    doc.addPage();
-    currentY = 16;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text('5. Registro de Inmunizaciones (Vacunación Ocupacional)', m, currentY);
-
-  if (!data.immunizationRecord) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Sin ficha de vacunación registrada.', m, currentY + 5);
-    currentY += 8;
-  } else {
-    const imm = data.immunizationRecord;
-    const breakdown = buildVaccineBreakdown(imm, data.vaccineScheme);
-    autoTable(doc, {
-      startY: currentY + 2.5,
-      margin: { left: m, right: m },
-      theme: 'grid',
-      headStyles: { fillColor: [15, 118, 110], textColor: 255, fontSize: 7.8 },
-      bodyStyles: { fontSize: 7.3 },
-      columnStyles: {
-        0: { fontStyle: 'bold', cellWidth: 34 },
-        1: { cellWidth: 32 },
-      },
-      head: [['Vacuna', 'Resumen', 'Dosis Aplicadas / Programadas', 'Dosis Faltantes']],
-      body: [
-        ...breakdown.map((vac) => {
-          const registeredText = vac.slots
-            .filter((s) => s.status !== 'missing')
-            .map((s) => {
-              const base =
-                s.status === 'scheduled'
-                  ? `${s.label}: Prog. ${s.displayDate}`
-                  : `${s.label}: ${s.displayDate}`;
-              const extraParts = [
-                s.lote ? `Lote ${s.lote}` : '',
-                s.aplicadoPor ? `Aplicó: ${s.aplicadoPor}` : '',
-                s.institucion ? `Inst.: ${s.institucion}` : '',
-              ].filter(Boolean);
-              return extraParts.length > 0 ? `${base} (${extraParts.join(' · ')})` : base;
-            })
-            .join(' | ');
-          const missingText = vac.slots
-            .filter((s) => s.status === 'missing')
-            .map((s) => s.label)
-            .join(' | ');
-          const summaryParts: string[] = [];
-          summaryParts.push(`${vac.appliedCount} aplic.`);
-          if (vac.scheduledCount > 0) summaryParts.push(`${vac.scheduledCount} prog.`);
-          summaryParts.push(
-            vac.missingCount > 0 ? `${vac.missingCount} falta(n)` : 'Completo'
-          );
-          return [
-            sanitizePdfText(vac.name),
-            sanitizePdfText(summaryParts.join(' · ')),
-            sanitizePdfText(registeredText || 'Sin dosis registradas'),
-            sanitizePdfText(missingText || 'Ninguna (Esquema completo)'),
-          ];
-        }),
-        [
-          'Estado Documental',
-          sanitizePdfText(imm.estadoDoc || '—'),
-          '',
-          '',
-        ],
-      ],
-    });
-    currentY = getLastAutoTableY(doc);
-  }
-
-  // 5. Atenciones Médicas MD-19
-  currentY += 7;
-  if (currentY > 245) {
-    doc.addPage();
-    currentY = 16;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(11, 37, 69);
-  doc.text(`6. Historial de Atenciones Médicas MD-19 (${data.morbidityRecords.length})`, m, currentY);
-
-  if (data.morbidityRecords.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Sin atenciones médicas registradas en Morbilidad MD-19.', m, currentY + 5);
-  } else {
-    const areas = data.operationalAreas && data.operationalAreas.length > 0 ? data.operationalAreas : [...MD19_AREAS];
-    const sortedMorb = [...data.morbidityRecords].sort((a, b) =>
-      `${b.fecha || ''}${b.hora || ''}`.localeCompare(`${a.fecha || ''}${a.hora || ''}`)
-    );
-    autoTable(doc, {
-      startY: currentY + 2.5,
-      margin: { left: m, right: m },
-      theme: 'grid',
-      headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 7.8 },
-      bodyStyles: { fontSize: 7.4 },
-      head: [['Fecha', 'Mes', 'Área', 'Diagnóstico CIE-10', 'Reposo', 'Medicación']],
-      body: sortedMorb.map((r) => {
-        const areaStr = r.area || areas[r.areaIdx] || MD19_AREAS[r.areaIdx] || '—';
-        const reposo = (r.enf?.[2] || 0) + (r.acc?.[2] || 0);
-        return [
-          formatDateToDDMMYYYY(r.fecha) || r.fecha || '—',
-          r.mes || '—',
-          sanitizePdfText(areaStr),
-          sanitizePdfText(r.dx || '—'),
-          reposo > 0 ? `${reposo}d` : '0d',
-          sanitizePdfText(r.med || '—'),
-        ];
-      }),
-    });
-  }
-
-  const pageCount = doc.getNumberOfPages();
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      sanitizePdfText(
-        `${companyLabel} · Historia Clínica Individual: ${worker.workerName} (${worker.workerId}) · Página ${i} de ${pageCount}`
-      ),
-      m,
-      290
-    );
-  }
-
-  const safeFile = worker.workerName.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_]/g, '');
-  doc.save(`Historia_Clinica_${safeFile}_${worker.workerId}.pdf`);
+): Promise<void> {
+  await generateFormEo2025Excel(worker, data);
 }
 
 function splitEcuadorianFullName(fullName: string): {
@@ -1260,442 +1130,8 @@ export async function generateWorkerVaccinationPdf(
     vaccineScheme?: VaccineCatalogItem[];
   }
 ): Promise<void> {
-  const { JsPDF, autoTable } = await loadPdfLibs();
-  const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const pageW = doc.internal.pageSize.getWidth();
-  const pageH = doc.internal.pageSize.getHeight();
-  const m = 11;
-  const contentW = pageW - m * 2; // 275mm
-
-  const profile = options?.workerProfile || null;
-  const brandImm = getBrandConfig();
-  const isRetired = !workerImm.activo || workerImm.empresa === 'RETIRADOS';
-  const companyLabel = (
-    (!isRetired ? workerImm.empresa : workerImm.empresaOrigen) ||
-    profile?.company ||
-    brandImm.companyName ||
-    ''
-  ).toUpperCase();
-  const rucLabel = brandImm.ruc || getExtraColMatch(workerImm.extraCols, [/\bruc\b/]) || '';
-  const ciiuLabel = getExtraColMatch(workerImm.extraCols, [/\bciiu\b/]) || '';
-  const healthFacilityLabel =
-    getExtraColMatch(workerImm.extraCols, [/establecimiento.*salud/, /\bestablecimiento\b/]) ||
-    '';
-  const cedulaLabel = (workerImm.cedula || profile?.workerId || '').trim();
-  const archivoLabel =
-    getExtraColMatch(workerImm.extraCols, [/numero.*archivo/, /\barchivo\b/, /\bnro.*arch/]) ||
-    '';
-  const roleLabel = (workerImm.cargo || profile?.workerRole || '').toUpperCase();
-  const sexoLabel = (profile?.sexo || '').toUpperCase();
-  const nameParts = splitEcuadorianFullName(workerImm.nombre);
-
-  // Paleta exacta del formato Excel MSP
-  const COLOR_SECTION_BAR: [number, number, number] = [204, 204, 255]; // #CCCCFF
-  const COLOR_HEADER_GREEN: [number, number, number] = [204, 255, 204]; // #CCFFCC
-  const COLOR_VACCINE_CYAN: [number, number, number] = [204, 255, 255]; // #CCFFFF
-  const BORDER_COLOR: [number, number, number] = [75, 85, 99];
-  const TEXT_BLACK: [number, number, number] = [15, 23, 42];
-
-  const drawSectionBar = (y: number, title: string, rightNote?: string, h = 5.8) => {
-    doc.setFillColor(...COLOR_SECTION_BAR);
-    doc.setDrawColor(...BORDER_COLOR);
-    doc.setLineWidth(0.3);
-    doc.rect(m, y, contentW, h, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(0, 0, 0);
-    doc.text(sanitizePdfText(title), m + 2, y + h / 2 + 0.9);
-    if (rightNote) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
-      doc.setTextColor(30, 41, 59);
-      doc.text(sanitizePdfText(rightNote), m + contentW - 2, y + h / 2 + 0.8, {
-        align: 'right',
-      });
-    }
-    return y + h;
-  };
-
-  // =========================================================================
-  // SECCIÓN A. DATOS DEL ESTABLECIMIENTO - EMPRESA Y USUARIO
-  // =========================================================================
-  let currentY = 8;
-  const retiredTag = isRetired
-    ? `RETIRADO${workerImm.fechaRetiro ? ` (${formatDateToDDMMYYYY(workerImm.fechaRetiro) || workerImm.fechaRetiro})` : ''}`
-    : undefined;
-  currentY = drawSectionBar(
-    currentY,
-    'A. DATOS DEL ESTABLECIMIENTO - EMPRESA Y USUARIO',
-    retiredTag
-  );
-
-  // Fila 1: Empresa, RUC, CIIU, Establecimiento de Salud, HCU, Archivo (total = 275mm)
-  autoTable(doc, {
-    startY: currentY,
-    margin: { left: m, right: m },
-    tableWidth: contentW,
-    theme: 'grid',
-    styles: {
-      fontSize: 6.7,
-      cellPadding: { top: 1.4, right: 1.6, bottom: 1.4, left: 1.6 },
-      lineColor: BORDER_COLOR,
-      lineWidth: 0.25,
-      textColor: TEXT_BLACK,
-      halign: 'center',
-      valign: 'middle',
-      overflow: 'linebreak',
-    },
-    columnStyles: {
-      0: { cellWidth: 74 },
-      1: { cellWidth: 42 },
-      2: { cellWidth: 30 },
-      3: { cellWidth: 57 },
-      4: { cellWidth: 39 },
-      5: { cellWidth: 33 },
-    },
-    body: [
-      [
-        {
-          content: 'INSTITUCIÓN DEL SISTEMA O NOMBRE DE LA\nEMPRESA',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-        {
-          content: 'RUC',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-        {
-          content: 'CIIU',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-        {
-          content: 'ESTABLECIMIENTO DE SALUD',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-        {
-          content: 'NÚMERO DE\nHISTORIA CLÍNICA',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-        {
-          content: 'NÚMERO DE\nARCHIVO',
-          styles: { fillColor: COLOR_HEADER_GREEN, fontStyle: 'normal', minCellHeight: 8.2 },
-        },
-      ],
-      [
-        {
-          content: sanitizePdfText(companyLabel),
-          styles: { fontStyle: 'bold', fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(rucLabel),
-          styles: { fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(ciiuLabel),
-          styles: { fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(healthFacilityLabel),
-          styles: { fontSize: 7.2, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(cedulaLabel),
-          styles: { fontStyle: 'bold', fontSize: 7.6, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(archivoLabel),
-          styles: { fontSize: 7.2, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-      ],
-    ],
-  });
-
-  // Fila 2: Apellidos, Nombres, Sexo, Cargo/Ocupación (total = 275mm)
-  currentY = getLastAutoTableY(doc);
-  autoTable(doc, {
-    startY: currentY,
-    margin: { left: m, right: m },
-    tableWidth: contentW,
-    theme: 'grid',
-    styles: {
-      fontSize: 6.7,
-      cellPadding: { top: 1.4, right: 1.6, bottom: 1.4, left: 1.6 },
-      lineColor: BORDER_COLOR,
-      lineWidth: 0.25,
-      textColor: TEXT_BLACK,
-      halign: 'center',
-      valign: 'middle',
-      overflow: 'linebreak',
-    },
-    columnStyles: {
-      0: { cellWidth: 52 },
-      1: { cellWidth: 52 },
-      2: { cellWidth: 52 },
-      3: { cellWidth: 52 },
-      4: { cellWidth: 17 },
-      5: { cellWidth: 50 },
-    },
-    body: [
-      [
-        { content: 'PRIMER APELLIDO', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-        { content: 'SEGUNDO APELLIDO', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-        { content: 'PRIMER NOMBRE', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-        { content: 'SEGUNDO NOMBRE', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-        { content: 'SEXO', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-        { content: 'CARGO / OCUPACIÓN', styles: { fillColor: COLOR_HEADER_GREEN, minCellHeight: 6.8 } },
-      ],
-      [
-        {
-          content: sanitizePdfText(nameParts.apellido1.toUpperCase()),
-          styles: { fontStyle: 'bold', fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(nameParts.apellido2.toUpperCase()),
-          styles: { fontStyle: 'bold', fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(nameParts.nombre1.toUpperCase()),
-          styles: { fontStyle: 'bold', fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(nameParts.nombre2.toUpperCase()),
-          styles: { fontStyle: 'bold', fontSize: 7.4, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(sexoLabel),
-          styles: { fontStyle: 'bold', fontSize: 7.6, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-        {
-          content: sanitizePdfText(roleLabel),
-          styles: { fontSize: 7, minCellHeight: 6.8, fillColor: [255, 255, 255] },
-        },
-      ],
-    ],
-  });
-
-  // =========================================================================
-  // SECCIÓN B. INMUNIZACIONES
-  // =========================================================================
-  currentY = getLastAutoTableY(doc) + 3.2;
-  currentY = drawSectionBar(currentY, 'B. INMUNIZACIONES');
-
-  const rawScheme =
-    options?.vaccineScheme && options.vaccineScheme.length > 0
-      ? options.vaccineScheme
-      : DEFAULT_VACCINE_SCHEME;
-
-  // Ordenar igual que el formato Excel: Tétanos-Difteria, Hepatitis A/B, Fiebre Tifoidea y luego las demás
-  const orderedScheme = [...rawScheme].sort((a, b) => {
-    const pa = EXCEL_VACCINE_PRIORITY[a.key] ?? 99;
-    const pb = EXCEL_VACCINE_PRIORITY[b.key] ?? 99;
-    if (pa !== pb) return pa - pb;
-    return 0;
-  });
-
-  const breakdown = buildVaccineBreakdown(workerImm, orderedScheme);
-  const schemeMap = new Map(orderedScheme.map((v) => [v.key, v]));
-
-  const tableRows: RowInput[] = [];
-  breakdown.forEach((vac) => {
-    const vacConfig = schemeMap.get(vac.key);
-    const displayVacName = EXCEL_VACCINE_LABELS[vac.key] || vac.name;
-    const slotCount = vac.slots.length;
-
-    // Determinar si el esquema primario (dosis no refuerzo) está completo
-    const primaryIndices: number[] = [];
-    const boosterFlags: boolean[] = [];
-    vac.slots.forEach((slot, idx) => {
-      const doseCfg = vacConfig?.doses[idx];
-      const isBooster = isBoosterDoseConfig(doseCfg || { label: slot.label });
-      boosterFlags.push(isBooster);
-      if (!isBooster) primaryIndices.push(idx);
-    });
-
-    const primaryComplete =
-      primaryIndices.length > 0 &&
-      primaryIndices.every((idx) => vac.slots[idx]?.status === 'applied');
-    const completionRowIdx = primaryComplete
-      ? primaryIndices[primaryIndices.length - 1]
-      : -1;
-
-    vac.slots.forEach((slot, slotIdx) => {
-      const isBooster = boosterFlags[slotIdx];
-      const doseShort = formatExcelDoseLabel(slot.label, slotIdx, isBooster);
-
-      // Fecha en formato aaaa/mm/dd únicamente para dosis aplicadas
-      let fechaCell = '';
-      if (slot.status === 'applied') {
-        fechaCell = slot.isoDate
-          ? formatIsoToYYYYMMDD(slot.isoDate)
-          : slot.rawValue;
-      }
-
-      // Observaciones: si está programada a futuro, o si hay texto no-estándar en celda vacía
-      let obsCell = '';
-      if (slot.status === 'scheduled') {
-        const progDate = slot.isoDate
-          ? formatIsoToYYYYMMDD(slot.isoDate)
-          : slot.rawValue;
-        obsCell = progDate ? `Programada: ${progDate}` : 'Programada';
-      } else if (slot.status === 'missing' && slot.rawValue) {
-        const up = slot.rawValue.toUpperCase();
-        if (up !== 'FALTA' && up !== 'PENDIENTE' && up !== 'SIN DOSIS' && up !== 'N/A' && up !== '-') {
-          obsCell = slot.rawValue;
-        }
-      }
-
-      const rowCells: CellInput[] = [
-        {
-          content: sanitizePdfText(doseShort),
-          styles: {
-            fillColor: COLOR_VACCINE_CYAN,
-            halign: 'center',
-            valign: 'middle',
-            fontSize: 6.9,
-          },
-        },
-        {
-          content: sanitizePdfText(fechaCell),
-          styles: { halign: 'center', valign: 'middle', fontSize: 6.9 },
-        },
-        {
-          content: sanitizePdfText(slot.lote || ''),
-          styles: { halign: 'center', valign: 'middle', fontSize: 6.8 },
-        },
-        {
-          content: slotIdx === completionRowIdx ? 'X' : '',
-          styles: {
-            halign: 'center',
-            valign: 'middle',
-            fontStyle: 'bold',
-            fontSize: 8.4,
-          },
-        },
-        {
-          content: sanitizePdfText(slot.aplicadoPor || ''),
-          styles: { halign: 'left', valign: 'middle', fontSize: 6.7 },
-        },
-        {
-          content: sanitizePdfText(slot.institucion || ''),
-          styles: { halign: 'left', valign: 'middle', fontSize: 6.7 },
-        },
-        {
-          content: sanitizePdfText(obsCell),
-          styles: {
-            halign: 'left',
-            valign: 'middle',
-            fontSize: 6.6,
-            textColor: slot.status === 'scheduled' ? [71, 85, 105] : TEXT_BLACK,
-          },
-        },
-      ];
-
-      if (slotIdx === 0) {
-        const vaccineCell: CellInput = {
-          content: sanitizePdfText(displayVacName),
-          rowSpan: slotCount,
-          styles: {
-            fillColor: COLOR_VACCINE_CYAN,
-            halign: 'center',
-            valign: 'middle',
-            fontSize: 7.2,
-            fontStyle: 'normal',
-            textColor: TEXT_BLACK,
-          },
-        };
-        tableRows.push([vaccineCell, ...rowCells]);
-      } else {
-        tableRows.push(rowCells);
-      }
-    });
-  });
-
-  // Calcular altura mínima de fila para aprovechar limpiamente la hoja A4 horizontal
-  const totalDoseRows = tableRows.length;
-  const headerEstH = 10.5;
-  const footerReserveH = 10;
-  const remainingH = Math.max(0, pageH - currentY - headerEstH - footerReserveH);
-  const dynamicRowH =
-    totalDoseRows > 0
-      ? Math.max(4.7, Math.min(6.4, remainingH / totalDoseRows))
-      : 5.8;
-
-  autoTable(doc, {
-    startY: currentY,
-    margin: { left: m, right: m, bottom: footerReserveH },
-    tableWidth: contentW,
-    theme: 'grid',
-    styles: {
-      fontSize: 6.8,
-      cellPadding: { top: 0.9, right: 1.4, bottom: 0.9, left: 1.4 },
-      minCellHeight: dynamicRowH,
-      lineColor: BORDER_COLOR,
-      lineWidth: 0.25,
-      valign: 'middle',
-      overflow: 'linebreak',
-      textColor: TEXT_BLACK,
-      fillColor: [255, 255, 255],
-    },
-    headStyles: {
-      fillColor: COLOR_HEADER_GREEN,
-      textColor: TEXT_BLACK,
-      fontStyle: 'normal',
-      fontSize: 6.6,
-      halign: 'center',
-      valign: 'middle',
-      lineColor: BORDER_COLOR,
-      lineWidth: 0.25,
-      cellPadding: { top: 1.4, right: 1.2, bottom: 1.4, left: 1.2 },
-    },
-    columnStyles: {
-      0: { cellWidth: 42 }, // VACUNAS
-      1: { cellWidth: 16 }, // DOSIS
-      2: { cellWidth: 25 }, // FECHA (aaaa/mm/dd)
-      3: { cellWidth: 26 }, // LOTE
-      4: { cellWidth: 22 }, // ESQUEMA COMPLETO (marcar X)
-      5: { cellWidth: 50 }, // NOMBRES COMPLETOS DEL RESPONSABLE
-      6: { cellWidth: 44 }, // ESTABLECIMIENTO DONDE SE COLOCÓ
-      7: { cellWidth: 50 }, // OBSERVACIONES
-    },
-    head: [
-      [
-        'VACUNAS',
-        'DOSIS',
-        'FECHA\n( aaaa/mm/dd )',
-        'LOTE',
-        'ESQUEMA\nCOMPLETO\n(marcar X)',
-        'NOMBRES COMPLETOS DEL\nRESPONSABLE DE LA\nVACUNACIÓN',
-        'ESTABLECIMIENTO DE\nSALUD DONDE SE\nCOLOCÓ LA VACUNA.',
-        'OBSERVACIONES',
-      ],
-    ],
-    body: tableRows,
-  });
-
-  // Pie de página discreto
-  const pageCount = doc.getNumberOfPages();
-  const emissionStr = `${formatIsoToYYYYMMDD(getTodayISO())} ${getNowHHMM()}`;
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.6);
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      sanitizePdfText(
-        `${brandImm.codes.dm16} · Ficha Individual de Inmunizaciones · ${workerImm.nombre}${cedulaLabel ? ` (C.I.: ${cedulaLabel})` : ''} · Emisión: ${emissionStr}`
-      ),
-      m,
-      pageH - 4.5
-    );
-    doc.text(`Página ${i} de ${pageCount}`, pageW - m, pageH - 4.5, {
-      align: 'right',
-    });
-  }
-
-  const safeName = (workerImm.nombre || 'Paciente')
-    .replace(/\s+/g, '_')
-    .replace(/[^a-zA-Z0-9_]/g, '');
-  const safeId = (workerImm.cedula || 'SN').replace(/[^a-zA-Z0-9_-]/g, '');
-  doc.save(`Ficha_Vacunacion_${safeName}_${safeId}.pdf`);
+  const { generateHcu083VaccinationPdf } = await import('./hcu083VaccinationForm');
+  await generateHcu083VaccinationPdf(workerImm, options);
 }
 
 export type InventoryPdfSection = 'stock' | 'movements' | 'destinations' | 'all';

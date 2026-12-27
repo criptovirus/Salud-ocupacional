@@ -84,6 +84,12 @@ import {
   normalizeBotiquinClass,
   normalizeBotiquinInspection,
 } from '../utils/clinicalCloudSync';
+import {
+  adaptItemsToClass,
+  buildMatchedBotiquinRows,
+  createDefaultItemsForClass,
+  getBotiquinFormSpec,
+} from '../utils/botiquinesExactForms';
 
 Chart.register(...registerables);
 
@@ -1055,14 +1061,13 @@ export function BotiquinesView({
         return;
       }
     }
+    const initialClass: BotiquinClass = presetKit
+      ? getEffectiveClass(presetKit.clasificacion)
+      : dashClass !== 'ALL'
+        ? dashClass
+        : 'BOTIQUINES FIJOS';
     setEditingId('');
-    setClasificacion(
-      presetKit
-        ? getEffectiveClass(presetKit.clasificacion)
-        : dashClass !== 'ALL'
-          ? dashClass
-          : 'BOTIQUINES FIJOS'
-    );
+    setClasificacion(initialClass);
     setRegistroPlaca(presetKit?.registroPlaca || '');
     setResponsable(presetKit?.responsable || '');
     setUbicacion(presetKit?.ubicacion || '');
@@ -1071,7 +1076,7 @@ export function BotiquinesView({
     setObsGenerales('');
     setRevisadoPor(currentUser.fullName || 'Lcdo. Jeferson Catota');
     setFirmaDataUrl('');
-    setFormItems(createDefaultItems());
+    setFormItems(createDefaultItemsForClass(initialClass));
     setSubTab('form');
   };
 
@@ -1118,6 +1123,9 @@ export function BotiquinesView({
       return;
     }
     setClasificacion(foundClass);
+    if (!editingId) {
+      setFormItems((prev) => adaptItemsToClass(prev, foundClass));
+    }
     setRegistroPlaca(found.registroPlaca);
     if (found.ubicacion) setUbicacion(found.ubicacion);
     if (found.responsable) setResponsable(found.responsable);
@@ -1349,7 +1357,7 @@ export function BotiquinesView({
       setIsExporting(true);
       try {
         await exportBotiquinInspectionExcel(record);
-        onNotify(`Archivo Excel ${getBrandConfig().codes.botiquines} generado.`, 'success');
+        onNotify(`Archivo Excel ${getBotiquinFormSpec(record).docCode} generado.`, 'success');
       } finally {
         setIsExporting(false);
       }
@@ -1389,7 +1397,7 @@ export function BotiquinesView({
     setIsExporting(true);
     try {
       await exportBotiquinInspectionExcel(record);
-      onNotify(`Archivo Excel ${getBrandConfig().codes.botiquines} generado.`, 'success');
+      onNotify(`Archivo Excel ${getBotiquinFormSpec(record).docCode} generado.`, 'success');
     } catch {
       onNotify('Error al generar el archivo Excel.', 'error');
     } finally {
@@ -1417,7 +1425,7 @@ export function BotiquinesView({
     setIsExporting(true);
     try {
       await generateBotiquinOfficialPdf(record);
-      onNotify(`PDF oficial ${getBrandConfig().codes.botiquines} descargado.`, 'success');
+      onNotify(`PDF oficial ${getBotiquinFormSpec(record).docCode} descargado.`, 'success');
     } catch {
       onNotify('Error al generar el PDF oficial.', 'error');
     } finally {
@@ -2574,7 +2582,21 @@ export function BotiquinesView({
               </label>
               <select
                 value={clasificacion}
-                onChange={(e) => setClasificacion(e.target.value as BotiquinClass)}
+                onChange={(e) => {
+                  const nextCls = e.target.value as BotiquinClass;
+                  setClasificacion(nextCls);
+                  if (!editingId) {
+                    const prevSpec = getBotiquinFormSpec(clasificacion);
+                    const nextSpec = getBotiquinFormSpec(nextCls);
+                    if (prevSpec.variant !== nextSpec.variant) {
+                      setFormItems((prev) => adaptItemsToClass(prev, nextCls));
+                      onNotify(
+                        `Lista ajustada al formato ${nextSpec.docCode} (${nextSpec.shortLabel}, ${nextSpec.templateItems.length} ítems).`,
+                        'info'
+                      );
+                    }
+                  }
+                }}
                 className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/30 px-3 py-2 text-sm font-bold focus:outline-none focus:border-emerald-500"
               >
                 {BOTIQUIN_CLASSES.map((cls) => (
@@ -2583,6 +2605,9 @@ export function BotiquinesView({
                   </option>
                 ))}
               </select>
+              <p className="text-[10.5px] font-medium text-emerald-800/80 dark:text-emerald-300/80 mt-1">
+                Formato oficial: {getBotiquinFormSpec(clasificacion).docCode} ({getBotiquinFormSpec(clasificacion).shortLabel} · {getBotiquinFormSpec(clasificacion).templateItems.length} ítems)
+              </p>
             </div>
 
             <div>
@@ -3658,361 +3683,380 @@ export function BotiquinesView({
         </div>
       )}
 
-      {/* ==================== MODAL VISTA OFICIAL A4 / PDF (FORMATO EXCEL EXACTO) ==================== */}
-      {officialModalRecord && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto p-3 sm:p-5">
-          <div className="max-w-4xl mx-auto bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2 no-print">
-              <span className="font-bold text-sm">
-                Formato Original Excel · PECS-RE-SSA-09 A (Hoja &quot;Fijo&quot;)
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {qrEnabled && modalQrDataUrl && (
-                  <img
-                    src={modalQrDataUrl}
-                    alt="QR botiquín"
-                    className="w-8 h-8 rounded bg-white p-0.5"
-                    title="Código QR de consulta rápida"
-                  />
-                )}
-                {qrEnabled && (
+      {/* ==================== MODAL VISTA OFICIAL A4 / PDF / EXCEL EXACTO (09 A / 09 B) ==================== */}
+      {officialModalRecord && (() => {
+        const spec = getBotiquinFormSpec(officialModalRecord);
+        const matchedRows = buildMatchedBotiquinRows(officialModalRecord, spec);
+        const logoUrl = getEffectiveLogoDataUrl(getBrandConfig(), true);
+        const colPcts = spec.colWidthsPt.map(
+          (w) => `${((w / spec.totalWidthPt) * 100).toFixed(3)}%`
+        );
+        const totalCols = spec.colWidthsPt.length;
+        const spanLen = ([s, e]: [number, number]) => e - s;
+        const loc09A = (() => {
+          const loc = (officialModalRecord.ubicacion || '').trim();
+          const placa = (officialModalRecord.registroPlaca || '').trim();
+          if (!placa) return loc;
+          if (!loc) return placa;
+          if (loc.toLowerCase().includes(placa.toLowerCase())) return loc;
+          return `${loc} (${placa})`;
+        })();
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto p-3 sm:p-5">
+            <div className="max-w-4xl mx-auto bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden">
+              <div className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2 no-print">
+                <span className="font-bold text-sm">
+                  Formato Oficial · {spec.docCode} ({spec.shortLabel})
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {qrEnabled && modalQrDataUrl && (
+                    <img
+                      src={modalQrDataUrl}
+                      alt="QR botiquín"
+                      className="w-8 h-8 rounded bg-white p-0.5"
+                      title="Código QR de consulta rápida"
+                    />
+                  )}
+                  {qrEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePrintSingleBotiquinQr(officialModalRecord)}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Etiqueta QR</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => void handlePrintSingleBotiquinQr(officialModalRecord)}
-                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    disabled={isExporting}
+                    onClick={() =>
+                      void handleExportSingleExcel(officialModalRecord)
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>Etiqueta QR</span>
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Descargar Excel</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() =>
-                    void handleDownloadOfficialPdf(officialModalRecord)
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Descargar PDF (Formato Excel)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintOfficial}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Imprimir A4</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOfficialModalRecord(null)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Cerrar</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() =>
+                      void handleDownloadOfficialPdf(officialModalRecord)
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintOfficial}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Imprimir A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOfficialModalRecord(null)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cerrar</span>
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <div id="botiquines-print-area" className="p-4 sm:p-6 bg-white">
-              <div className="excel-sheet">
-                <table className="excel-grid">
-                  <colgroup>
-                    <col style={{ width: '10.5%' }} />
-                    <col style={{ width: '11.0%' }} />
-                    <col style={{ width: '19.5%' }} />
-                    <col style={{ width: '13.5%' }} />
-                    <col style={{ width: '14.0%' }} />
-                    <col style={{ width: '14.0%' }} />
-                    <col style={{ width: '9.5%' }} />
-                    <col style={{ width: '8.0%' }} />
-                  </colgroup>
+              <div id="botiquines-print-area" className="p-4 sm:p-6 bg-white">
+                <div className="excel-sheet">
+                  <table className="excel-grid">
+                    <colgroup>
+                      {colPcts.map((pct, i) => (
+                        <col key={i} style={{ width: pct }} />
+                      ))}
+                    </colgroup>
 
-                  <tbody>
-                    {/* Filas 1 a 3: Encabezado Institucional */}
-                    <tr style={{ height: '24px' }}>
-                      <td
-                        colSpan={3}
-                        rowSpan={3}
-                        className="b-med-t b-med-b b-med-l b-med-r text-center align-middle"
-                        style={{ padding: '3px' }}
+                    <tbody>
+                      {/* Filas 1 a 3: Encabezado Institucional exacto */}
+                      <tr style={{ height: `${Math.round(spec.rowHeightsPt.hdr1 * 1.333)}px` }}>
+                        <td
+                          colSpan={spanLen(spec.cols.logo)}
+                          rowSpan={3}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center align-middle"
+                          style={{ padding: '4px' }}
+                        >
+                          {logoUrl ? (
+                            <img
+                              src={logoUrl}
+                              alt={getBrandConfig().companyName}
+                              style={{
+                                maxHeight: spec.variant === '09B' ? '64px' : '50px',
+                                width: 'auto',
+                                maxWidth: '94%',
+                                margin: '0 auto',
+                                display: 'block',
+                              }}
+                            />
+                          ) : (
+                            <div className="font-bold text-[10px] text-slate-700">
+                              {getBrandConfig().companyName}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          colSpan={spanLen(spec.cols.title)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[13px]"
+                        >
+                          {spec.title}
+                        </td>
+                      </tr>
+                      <tr style={{ height: `${Math.round(spec.rowHeightsPt.hdr2 * 1.333)}px` }}>
+                        <td
+                          colSpan={spanLen(spec.cols.docNo)}
+                          rowSpan={2}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center align-middle text-[9.5px] leading-snug"
+                        >
+                          <div className="font-bold">Documento No.</div>
+                          <div>{spec.docCode}</div>
+                        </td>
+                        <td
+                          colSpan={spanLen(spec.cols.lastUpdateLabel)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[8.8px] whitespace-nowrap"
+                        >
+                          Última Actualización:
+                        </td>
+                        <td
+                          colSpan={spanLen(spec.cols.lastUpdateVal)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center text-[9px] whitespace-nowrap"
+                        >
+                          {spec.lastUpdated}
+                        </td>
+                      </tr>
+                      <tr style={{ height: `${Math.round(spec.rowHeightsPt.hdr3 * 1.333)}px` }}>
+                        <td
+                          colSpan={spanLen(spec.cols.lastUpdateLabel)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[9px] whitespace-nowrap"
+                        >
+                          Revisión:&nbsp;&nbsp;&nbsp;{spec.revision}
+                        </td>
+                        <td
+                          colSpan={spanLen(spec.cols.lastUpdateVal)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center text-[9px] whitespace-nowrap"
+                        >
+                          Página: 1 de 1
+                        </td>
+                      </tr>
+
+                      {/* Metadatos exactos: 3 líneas en 09 A vs 2x2 en 09 B */}
+                      {spec.variant === '09A' ? (
+                        <>
+                          <tr style={{ height: '32px' }}>
+                            <td colSpan={spanLen(spec.cols.metaLeftLabel)} className="text-[9.5px] b-none align-bottom pb-0.5">
+                              Responsable:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaLeftVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {officialModalRecord.responsable || ''}
+                            </td>
+                            <td colSpan={totalCols - spec.cols.metaLeftVal[1]} className="b-none" />
+                          </tr>
+                          <tr style={{ height: '23px' }}>
+                            <td colSpan={spanLen(spec.cols.metaLeftLabel)} className="text-[9.5px] b-none align-bottom pb-0.5">
+                              Ubicación botiquín:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaLeftVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {loc09A}
+                            </td>
+                            <td colSpan={totalCols - spec.cols.metaLeftVal[1]} className="b-none" />
+                          </tr>
+                          <tr style={{ height: '23px' }}>
+                            <td colSpan={spanLen(spec.cols.metaLeftLabel)} className="text-[9.5px] b-none align-bottom pb-0.5">
+                              Fecha inspección:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaLeftVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {formatBotiquinDateDMY(officialModalRecord.fecha)}
+                            </td>
+                            <td colSpan={totalCols - spec.cols.metaLeftVal[1]} className="b-none" />
+                          </tr>
+                        </>
+                      ) : (
+                        <>
+                          <tr style={{ height: '36px' }}>
+                            <td colSpan={spanLen(spec.cols.metaLeftLabel)} className="text-[9.5px] b-none align-bottom pb-0.5 whitespace-nowrap">
+                              Responsable:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaLeftVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {officialModalRecord.responsable || ''}
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaRightLabel)} className="text-[9px] b-none align-bottom pb-0.5 pl-1.5 whitespace-nowrap">
+                              Fecha inspección:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaRightVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {formatBotiquinDateDMY(officialModalRecord.fecha)}
+                            </td>
+                          </tr>
+                          <tr style={{ height: '23px' }}>
+                            <td colSpan={spanLen(spec.cols.metaLeftLabel)} className="text-[9.5px] b-none align-bottom pb-0.5 whitespace-nowrap">
+                              Ubicación botiquín:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaLeftVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {officialModalRecord.ubicacion || ''}
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaRightLabel)} className="text-[9px] b-none align-bottom pb-0.5 pl-1.5 whitespace-nowrap">
+                              N° Registro/Placa:
+                            </td>
+                            <td colSpan={spanLen(spec.cols.metaRightVal)} className="b-thin-b text-center text-[9.5px] align-bottom pb-0.5">
+                              {(officialModalRecord.registroPlaca || '').trim()}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+
+                      {/* Separador exacto */}
+                      <tr style={{ height: `${Math.round(spec.rowHeightsPt.spacer * 1.15)}px` }}>
+                        <td colSpan={totalCols} className="b-none" />
+                      </tr>
+
+                      {/* Cabecera de tabla */}
+                      <tr
+                        style={{
+                          height: '32px',
+                          backgroundColor: spec.headerFillHex,
+                        }}
+                        className="font-bold text-[9.2px] text-center"
                       >
-                        {getEffectiveLogoDataUrl(getBrandConfig(), true) ? (
-                          <img
-                            src={getEffectiveLogoDataUrl(getBrandConfig(), true)}
-                            alt={getBrandConfig().companyName}
-                            style={{
-                              maxHeight: '46px',
-                              width: 'auto',
-                              maxWidth: '100%',
-                              margin: '0 auto',
-                              display: 'block',
-                            }}
-                          />
-                        ) : (
-                          <div className="font-bold text-[10px] text-slate-700">
-                            {getBrandConfig().companyName}
+                        <td colSpan={spanLen(spec.cols.cantidad)} className="b-med-t b-med-b b-med-l b-med-r">
+                          Cantidad
+                        </td>
+                        <td colSpan={spanLen(spec.cols.contenido)} className="b-med-t b-med-b b-med-l b-med-r">
+                          Contenido
+                        </td>
+                        <td colSpan={spanLen(spec.cols.revision)} className="b-med-t b-med-b b-med-l b-med-r leading-tight">
+                          Revisión<br />Mensual *
+                        </td>
+                        <td colSpan={spanLen(spec.cols.vencimiento)} className="b-med-t b-med-b b-med-l b-med-r leading-tight">
+                          Fecha<br />Vencimiento
+                        </td>
+                        <td colSpan={spanLen(spec.cols.observacion)} className="b-med-t b-med-b b-med-l b-med-r">
+                          Observación
+                        </td>
+                      </tr>
+
+                      {/* Filas exactas (25 en 09 A, 31 en 09 B, o más si hay extras) */}
+                      {matchedRows.map((row, idx) => {
+                        const topClass = idx === 0 ? 'b-med-t' : 'b-thin-t';
+                        const botClass = idx === matchedRows.length - 1 ? 'b-med-b' : 'b-thin-b';
+                        const hlStyle = row.isHighlight
+                          ? {
+                              backgroundColor: '#fee2e2',
+                              color: '#991b1b',
+                              fontWeight: 700,
+                            }
+                          : undefined;
+
+                        return (
+                          <tr key={idx} style={{ height: '20px' }}>
+                            <td
+                              colSpan={spanLen(spec.cols.cantidad)}
+                              className={`${topClass} ${botClass} b-med-l b-thin-r text-center text-[9px]`}
+                            >
+                              {row.isEmpty ? '' : row.minQty}
+                            </td>
+                            <td
+                              colSpan={spanLen(spec.cols.contenido)}
+                              className={`${topClass} ${botClass} b-thin-l b-thin-r text-left text-[9px] px-1.5`}
+                            >
+                              {row.name}
+                            </td>
+                            <td
+                              colSpan={spanLen(spec.cols.revision)}
+                              className={`${topClass} ${botClass} b-thin-l b-thin-r text-center text-[8.5px]`}
+                              style={hlStyle}
+                            >
+                              {row.status}
+                            </td>
+                            <td
+                              colSpan={spanLen(spec.cols.vencimiento)}
+                              className={`${topClass} ${botClass} b-thin-l b-thin-r text-center text-[8.2px]`}
+                              style={hlStyle}
+                            >
+                              {row.expiryDate}
+                            </td>
+                            <td
+                              colSpan={spanLen(spec.cols.observacion)}
+                              className={`${topClass} ${botClass} b-thin-l b-med-r text-left text-[8.2px] px-1.5`}
+                              style={hlStyle}
+                            >
+                              {row.observation}
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {/* Nota normativa */}
+                      <tr style={{ height: '42px' }}>
+                        <td
+                          colSpan={totalCols}
+                          className="b-med-t b-med-b b-med-l b-med-r text-[8.8px] px-1.5"
+                        >
+                          {spec.footnoteText}
+                        </td>
+                      </tr>
+
+                      {/* Estado general + Revisado por + Firma */}
+                      <tr style={{ height: '82px' }}>
+                        <td
+                          colSpan={spanLen(spec.cols.footerLeft)}
+                          rowSpan={2}
+                          className="b-med-t b-med-b b-med-l b-med-r align-top text-[9px] p-1.5"
+                        >
+                          <div>
+                            <span className="font-bold">Estado general del botiquín</span>{' '}
+                            (requiere mantenimiento):{' '}
+                            <span className="font-bold">
+                              {officialModalRecord.mantenimiento || 'NO'}
+                            </span>
                           </div>
-                        )}
-                      </td>
-                      <td
-                        colSpan={5}
-                        className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[12px]"
-                      >
-                        Inspección mensual de botiquín fijo
-                      </td>
-                    </tr>
-                    <tr style={{ height: '22px' }}>
-                      <td
-                        colSpan={3}
-                        className="b-med-t b-med-l b-med-r text-center font-bold text-[8.8px]"
-                      >
-                        Documento No.
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[8px]">
-                        Última Actualización:
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r text-center text-[8.5px]">
-                        25/01/2022
-                      </td>
-                    </tr>
-                    <tr style={{ height: '22px' }}>
-                      <td
-                        colSpan={3}
-                        className="b-med-b b-med-l b-med-r text-center font-bold text-[9.5px]"
-                      >
-                        {getBrandConfig().codes.botiquines}
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[8.5px]">
-                        {getBrandConfig().codes.botiquinesRev || 'Revisión: —'}
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r text-center text-[8.2px]">
-                        Página: 1 de 1
-                      </td>
-                    </tr>
-
-                    {/* Fila 4: Separador */}
-                    <tr className="row-spacer">
-                      <td colSpan={8} />
-                    </tr>
-
-                    {/* Filas 5 y 6: Datos generales (2 columnas: Responsable/Fecha y Ubicación/N° Registro/Placa) */}
-                    <tr style={{ height: '21px' }}>
-                      <td colSpan={2} className="font-bold text-[9px] b-none">
-                        Responsable:
-                      </td>
-                      <td
-                        colSpan={3}
-                        className="b-thin-b text-center font-semibold text-[9px]"
-                      >
-                        {officialModalRecord.responsable || ''}
-                      </td>
-                      <td className="font-bold text-[8.5px] b-none pl-2 whitespace-nowrap">
-                        Fecha inspección:
-                      </td>
-                      <td
-                        colSpan={2}
-                        className="b-thin-b text-center font-semibold text-[9px]"
-                      >
-                        {formatBotiquinDateDMY(officialModalRecord.fecha)}
-                      </td>
-                    </tr>
-                    <tr style={{ height: '21px' }}>
-                      <td colSpan={2} className="font-bold text-[9px] b-none">
-                        Ubicación botiquín:
-                      </td>
-                      <td
-                        colSpan={3}
-                        className="b-thin-b b-thin-t text-center font-semibold text-[9px]"
-                      >
-                        {officialModalRecord.ubicacion || ''}
-                      </td>
-                      <td className="font-bold text-[8.5px] b-none pl-2 whitespace-nowrap">
-                        N° Registro/Placa:
-                      </td>
-                      <td
-                        colSpan={2}
-                        className="b-thin-b b-thin-t text-center font-semibold text-[8.5px]"
-                      >
-                        {(officialModalRecord.registroPlaca || '').trim()}
-                      </td>
-                    </tr>
-
-                    {/* Fila 7-8: Separador */}
-                    <tr className="row-spacer">
-                      <td colSpan={8} />
-                    </tr>
-
-                    {/* Fila 9: Cabecera de tabla */}
-                    <tr
-                      style={{ height: '28px' }}
-                      className="font-bold text-[8.8px] text-center"
-                    >
-                      <td className="b-med-t b-med-b b-med-l b-med-r">
-                        Cantidad
-                      </td>
-                      <td
-                        colSpan={3}
-                        className="b-med-t b-med-b b-med-l b-med-r"
-                      >
-                        Contenido
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r">
-                        Revisión Mensual *
-                      </td>
-                      <td className="b-med-t b-med-b b-med-l b-med-r">
-                        Fecha Vencimiento
-                      </td>
-                      <td
-                        colSpan={2}
-                        className="b-med-t b-med-b b-med-l b-med-r"
-                      >
-                        Observación
-                      </td>
-                    </tr>
-
-                    {/* Filas 10 a 34 (25 filas exactas) */}
-                    {Array.from({ length: 25 }).map((_, idx) => {
-                      const item = officialModalRecord.items[idx];
-                      const topClass = idx === 0 ? 'b-med-t' : 'b-thin-t';
-                      const botClass = idx === 24 ? 'b-med-b' : 'b-thin-b';
-                      const qtyVal = item ? item.minQty : '';
-                      const nameVal = item ? item.name : '';
-                      const statusVal = item ? item.status : '';
-                      const expVal =
-                        item && item.expiryDate ? item.expiryDate : '';
-                      const hasPhysicalNote =
-                        item && /f[ií]sico:/i.test(item.observation || '');
-                      const qtyNote =
-                        item && item.actualQty !== item.minQty && !hasPhysicalNote
-                          ? `[Físico: ${item.actualQty}] `
-                          : '';
-                      const obsVal = item
-                        ? `${qtyNote}${item.observation || ''}`.trim()
-                        : '';
-                      const expState = item
-                        ? evaluateBotiquinExpiry(
-                            item.expiryDate,
-                            officialModalRecord.fecha
-                          )
-                        : 'VALID';
-                      const isHighlight =
-                        statusVal === 'NO OK' || expState === 'EXPIRED';
-                      const hlStyle = isHighlight
-                        ? {
-                            backgroundColor: '#fee2e2',
-                            color: '#991b1b',
-                            fontWeight: 700,
-                          }
-                        : undefined;
-
-                      return (
-                        <tr key={idx} style={{ height: '17.5px' }}>
-                          <td
-                            className={`${topClass} ${botClass} b-med-l b-thin-r text-center font-semibold`}
-                          >
-                            {qtyVal}
-                          </td>
-                          <td
-                            colSpan={3}
-                            className={`${topClass} ${botClass} b-thin-l b-thin-r text-left`}
-                          >
-                            {nameVal}
-                          </td>
-                          <td
-                            className={`${topClass} ${botClass} b-thin-l b-thin-r text-center`}
-                            style={hlStyle}
-                          >
-                            {statusVal}
-                          </td>
-                          <td
-                            className={`${topClass} ${botClass} b-thin-l b-thin-r text-center`}
-                            style={hlStyle}
-                          >
-                            {expVal}
-                          </td>
-                          <td
-                            colSpan={2}
-                            className={`${topClass} ${botClass} b-thin-l b-med-r text-left`}
-                            style={hlStyle}
-                          >
-                            {obsVal}
-                          </td>
-                        </tr>
-                      );
-                    })}
-
-                    {/* Fila 35: Nota normativa */}
-                    <tr style={{ height: '30px' }}>
-                      <td
-                        colSpan={8}
-                        className="b-thin-t b-med-b b-med-l b-med-r text-[8px] italic"
-                      >
-                        * Marcar &quot;OK&quot; si la cantidad disponible es igual o mayor al inventario mínimo requerido, que no estén caducados y se encuentren en buen estado (limpieza, sellado).
-                      </td>
-                    </tr>
-
-                    {/* Filas 36 a 41: Estado general, Revisado por, Firma */}
-                    <tr style={{ height: '17px' }}>
-                      <td
-                        colSpan={5}
-                        className="b-med-l b-med-r font-bold text-[8.5px]"
-                      >
-                        Estado general del botiquín (requiere mantenimiento):{' '}
-                        <span className="underline">
-                          {officialModalRecord.mantenimiento || 'NO'}
-                        </span>
-                      </td>
-                      <td
-                        colSpan={3}
-                        className="b-med-l b-med-r font-bold text-[8.5px]"
-                      >
-                        Revisado por:{' '}
-                        <span className="font-normal">
-                          {officialModalRecord.revisadoPor || ''}
-                        </span>
-                      </td>
-                    </tr>
-                    <tr style={{ height: '17px' }}>
-                      <td
-                        colSpan={5}
-                        rowSpan={4}
-                        className="b-med-b b-med-l b-med-r align-top text-[8.5px] pt-1"
-                      >
-                        {officialModalRecord.obsGenerales || ''}
-                      </td>
-                      <td
-                        colSpan={3}
-                        rowSpan={3}
-                        className="b-med-l b-med-r b-thin-b text-center align-middle relative"
-                      >
-                        {officialModalRecord.firmaDataUrl && (
-                          <img
-                            src={officialModalRecord.firmaDataUrl}
-                            alt="Firma inspector"
-                            className="max-h-11 mx-auto"
-                          />
-                        )}
-                      </td>
-                    </tr>
-                    <tr style={{ height: '17px' }} />
-                    <tr style={{ height: '17px' }} />
-                    <tr style={{ height: '18px' }}>
-                      <td
-                        colSpan={3}
-                        className="b-med-b b-med-l b-med-r text-center font-bold text-[8.5px]"
-                      >
-                        Firma
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                          {officialModalRecord.obsGenerales && (
+                            <div className="mt-2 whitespace-pre-wrap text-[8.8px]">
+                              {officialModalRecord.obsGenerales}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          colSpan={spanLen(spec.cols.footerRight)}
+                          className="b-med-t b-med-l b-med-r b-med-b align-top text-[9px] p-1.5 relative"
+                        >
+                          <div>
+                            <span className="font-bold">Revisado por:</span>{' '}
+                            <span>{officialModalRecord.revisadoPor || ''}</span>
+                          </div>
+                          {officialModalRecord.firmaDataUrl && (
+                            <img
+                              src={officialModalRecord.firmaDataUrl}
+                              alt="Firma inspector"
+                              className="max-h-12 mx-auto mt-1"
+                            />
+                          )}
+                        </td>
+                      </tr>
+                      <tr style={{ height: '18px' }}>
+                        <td
+                          colSpan={spanLen(spec.cols.footerRight)}
+                          className="b-med-t b-med-b b-med-l b-med-r text-center font-bold text-[9px]"
+                        >
+                          Firma
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {onReplenishFromInventory && (
         <BotiquinReplenishModal

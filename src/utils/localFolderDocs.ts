@@ -567,10 +567,19 @@ export async function queryDirectoryPermission(
   }
 }
 
-export async function ensureDirectoryPermission(
+export type DirectoryPermissionResult =
+  | { granted: true; status: 'granted' }
+  | {
+      granted: false;
+      status: 'denied' | 'prompt' | 'not-allowed' | 'security-error' | 'error';
+      message: string;
+    };
+
+export async function ensureDirectoryPermissionDetailed(
   handle: FileSystemDirectoryHandle,
   mode: 'read' | 'readwrite'
-): Promise<boolean> {
+): Promise<DirectoryPermissionResult> {
+  const folderName = handle?.name || 'la carpeta';
   try {
     const h = handle as unknown as {
       queryPermission?: (opts: { mode: string }) => Promise<string>;
@@ -578,16 +587,54 @@ export async function ensureDirectoryPermission(
     };
     if (typeof h.queryPermission === 'function') {
       const cur = await h.queryPermission({ mode });
-      if (cur === 'granted') return true;
+      if (cur === 'granted') return { granted: true, status: 'granted' };
     }
     if (typeof h.requestPermission === 'function') {
       const req = await h.requestPermission({ mode });
-      return req === 'granted';
+      if (req === 'granted') return { granted: true, status: 'granted' };
+      return {
+        granted: false,
+        status: req === 'prompt' ? 'prompt' : 'denied',
+        message:
+          mode === 'readwrite'
+            ? `Permiso de escritura denegado para "${folderName}". Acepta "Editar archivos" en el aviso del navegador o vuelve a conectar la Carpeta Maestra.`
+            : `Permiso de lectura denegado para "${folderName}".`,
+      };
     }
-    return true;
-  } catch {
-    return false;
+    return { granted: true, status: 'granted' };
+  } catch (err) {
+    const domName = err instanceof DOMException ? err.name : '';
+    if (domName === 'SecurityError') {
+      return {
+        granted: false,
+        status: 'security-error',
+        message: `El navegador bloqueó el acceso de escritura a "${folderName}" (si estás en vista integrada, abre la aplicación en una pestaña directa de Chrome o Edge).`,
+      };
+    }
+    if (domName === 'NotAllowedError') {
+      return {
+        granted: false,
+        status: 'not-allowed',
+        message: `El navegador rechazó el permiso de escritura para "${folderName}". Haz clic en "Guardar PDF + Excel en carpeta" o vuelve a conectar la Carpeta Maestra.`,
+      };
+    }
+    return {
+      granted: false,
+      status: 'error',
+      message:
+        err instanceof Error
+          ? err.message
+          : `No se pudo verificar el permiso de "${folderName}".`,
+    };
   }
+}
+
+export async function ensureDirectoryPermission(
+  handle: FileSystemDirectoryHandle,
+  mode: 'read' | 'readwrite'
+): Promise<boolean> {
+  const res = await ensureDirectoryPermissionDetailed(handle, mode);
+  return res.granted;
 }
 
 function normalizeRelFolderPath(raw: string): string {
@@ -1233,12 +1280,12 @@ export async function saveFileDirectlyIntoDirectory(
   error?: string;
 }> {
   try {
-    const canWrite = await ensureDirectoryPermission(rootHandle, 'readwrite');
-    if (!canWrite) {
+    const perm = await ensureDirectoryPermissionDetailed(rootHandle, 'readwrite');
+    if (!perm.granted) {
       return {
         ok: false,
         savedPath: '',
-        error: 'Permiso de escritura denegado en la carpeta local.',
+        error: perm.message,
       };
     }
 
