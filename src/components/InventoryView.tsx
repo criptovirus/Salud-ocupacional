@@ -35,6 +35,7 @@ import {
   INVENTORY_UNITS,
   type BotiquinCatalogItem,
   type BotiquinInspection,
+  type InventoryBatch,
   type InventoryItem,
   type InventoryMovement,
   type InventoryMovementType,
@@ -97,6 +98,78 @@ function getExpiryStatus(
   if (diffDays < 0) return 'expired';
   if (diffDays <= 45) return 'soon';
   return 'ok';
+}
+
+function sortBatchesByExpiry(batches: InventoryBatch[]): InventoryBatch[] {
+  return [...batches].sort((a, b) => {
+    if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+    if (a.expiryDate) return -1;
+    if (b.expiryDate) return 1;
+    return 0;
+  });
+}
+
+function getItemActiveBatches(item: InventoryItem): InventoryBatch[] {
+  if (Array.isArray(item.batches) && item.batches.length > 0) {
+    return sortBatchesByExpiry(item.batches.filter((b) => (Number(b.quantity) || 0) > 0));
+  }
+  if (item.stock > 0 && (item.lote || item.expiryDate)) {
+    return [
+      {
+        id: `legacy_${item.id}`,
+        quantity: item.stock,
+        ...(item.lote ? { lote: item.lote } : {}),
+        ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+      },
+    ];
+  }
+  return [];
+}
+
+function getItemWorstExpiryStatus(
+  item: InventoryItem,
+  refDate = getTodayISO()
+): 'none' | 'ok' | 'soon' | 'expired' {
+  const active = getItemActiveBatches(item);
+  if (active.length === 0) return getExpiryStatus(item.expiryDate, refDate);
+  let hasSoon = false;
+  let hasOk = false;
+  for (const b of active) {
+    const st = getExpiryStatus(b.expiryDate, refDate);
+    if (st === 'expired') return 'expired';
+    if (st === 'soon') hasSoon = true;
+    else if (st === 'ok') hasOk = true;
+  }
+  if (hasSoon) return 'soon';
+  if (hasOk) return 'ok';
+  return 'none';
+}
+
+function applyBatchesToItem(
+  item: InventoryItem,
+  rawBatches: InventoryBatch[],
+  nextStock: number,
+  updatedAt: string
+): InventoryItem {
+  const cleaned = sortBatchesByExpiry(
+    rawBatches
+      .map((b) => ({
+        id: b.id,
+        quantity: Math.max(0, Number(b.quantity) || 0),
+        ...(b.lote && b.lote.trim() ? { lote: b.lote.trim() } : {}),
+        ...(b.expiryDate ? { expiryDate: b.expiryDate.slice(0, 10) } : {}),
+      }))
+      .filter((b) => b.quantity > 0)
+  );
+  const nearest = cleaned[0];
+  return {
+    ...item,
+    stock: nextStock,
+    batches: cleaned.length > 0 ? cleaned : undefined,
+    lote: nearest?.lote,
+    expiryDate: nearest?.expiryDate,
+    updatedAt,
+  };
 }
 
 function normalizeDestinationSearchKey(raw?: string): string {
@@ -492,6 +565,9 @@ export function InventoryView({
     location: 'Dispensario Médico / Bodega SSO',
     notes: '',
   });
+  const [itemBatchesDraft, setItemBatchesDraft] = useState<
+    Array<{ id: string; quantity: string; lote: string; expiryDate: string }>
+  >([]);
 
   // Modal: Registrar Entrada o Salida
   const [movModalOpen, setMovModalOpen] = useState(false);
@@ -509,6 +585,7 @@ export function InventoryView({
     reference: '',
     lote: '',
     expiryDate: '',
+    batchId: '',
     notes: '',
   });
   const [manualPlacaMode, setManualPlacaMode] = useState(false);
@@ -787,7 +864,7 @@ export function InventoryView({
       totalUnits += it.stock;
       if (it.stock <= 0) outOfStockCount += 1;
       else if (it.minStock > 0 && it.stock <= it.minStock) lowStockCount += 1;
-      const exp = getExpiryStatus(it.expiryDate);
+      const exp = getItemWorstExpiryStatus(it);
       if (exp === 'expired' || exp === 'soon') expiringCount += 1;
     });
 
@@ -828,7 +905,7 @@ export function InventoryView({
         } else if (stockAlertFilter === 'available') {
           if (it.stock <= 0) return false;
         } else if (stockAlertFilter === 'expiring') {
-          const exp = getExpiryStatus(it.expiryDate);
+          const exp = getItemWorstExpiryStatus(it);
           if (exp !== 'expired' && exp !== 'soon') return false;
         }
         if (!q) return true;
@@ -837,6 +914,11 @@ export function InventoryView({
           (it.code || '').toLowerCase().includes(q) ||
           it.category.toLowerCase().includes(q) ||
           (it.lote || '').toLowerCase().includes(q) ||
+          (it.batches || []).some(
+            (b) =>
+              (b.lote || '').toLowerCase().includes(q) ||
+              (b.expiryDate || '').includes(q)
+          ) ||
           (it.location || '').toLowerCase().includes(q)
         );
       })
@@ -957,6 +1039,7 @@ export function InventoryView({
       location: 'Dispensario Médico / Bodega SSO',
       notes: '',
     });
+    setItemBatchesDraft([]);
     setItemModalOpen(true);
   };
 
@@ -974,6 +1057,15 @@ export function InventoryView({
       location: item.location || '',
       notes: item.notes || '',
     });
+    const active = getItemActiveBatches(item);
+    setItemBatchesDraft(
+      active.map((b) => ({
+        id: b.id,
+        quantity: String(b.quantity),
+        lote: b.lote || '',
+        expiryDate: b.expiryDate || '',
+      }))
+    );
     setItemModalOpen(true);
   };
 
@@ -990,7 +1082,6 @@ export function InventoryView({
       return;
     }
     const chosenId = preselectedItemId || items[0]?.id || '';
-    const chosenItem = items.find((i) => i.id === chosenId);
     setMovForm({
       type,
       itemId: chosenId,
@@ -1003,8 +1094,9 @@ export function InventoryView({
       originOrSupplier: '',
       responsible: currentUser.fullName || '',
       reference: '',
-      lote: chosenItem?.lote || '',
-      expiryDate: chosenItem?.expiryDate || '',
+      lote: '',
+      expiryDate: '',
+      batchId: '',
       notes: '',
     });
     setManualPlacaMode(false);
@@ -1047,6 +1139,26 @@ export function InventoryView({
       let nextItems: InventoryItem[];
       let nextMovements = [...movements];
 
+      const cleanedDraftBatches: InventoryBatch[] = sortBatchesByExpiry(
+        itemBatchesDraft
+          .map((b) => ({
+            id: b.id || `LOT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            quantity: Math.max(0, Number(b.quantity) || 0),
+            ...(b.lote.trim() ? { lote: b.lote.trim() } : {}),
+            ...(b.expiryDate ? { expiryDate: b.expiryDate } : {}),
+          }))
+          .filter((b) => b.quantity > 0 || b.lote || b.expiryDate)
+      );
+      const useBatches = cleanedDraftBatches.length > 0;
+      const batchesTotalQty = cleanedDraftBatches.reduce((sum, b) => sum + b.quantity, 0);
+      const finalStock = useBatches ? batchesTotalQty : parsedStock;
+      const nearestBatch =
+        cleanedDraftBatches.find((b) => b.quantity > 0) || cleanedDraftBatches[0];
+      const finalLote = useBatches ? nearestBatch?.lote : itemForm.lote.trim() || undefined;
+      const finalExpiry = useBatches
+        ? nearestBatch?.expiryDate
+        : itemForm.expiryDate || undefined;
+
       if (editingItemId) {
         nextItems = items.map((it) =>
           it.id === editingItemId
@@ -1056,10 +1168,13 @@ export function InventoryView({
                 name: cleanName,
                 category: itemForm.category.trim() || 'Insumos Médicos',
                 unit: itemForm.unit.trim() || 'Unidad',
-                stock: parsedStock,
+                stock: finalStock,
                 minStock: parsedMin,
-                ...(itemForm.lote.trim() ? { lote: itemForm.lote.trim() } : { lote: undefined }),
-                ...(itemForm.expiryDate ? { expiryDate: itemForm.expiryDate } : { expiryDate: undefined }),
+                lote: finalLote,
+                expiryDate: finalExpiry,
+                batches: useBatches
+                  ? cleanedDraftBatches.filter((b) => b.quantity > 0)
+                  : undefined,
                 ...(itemForm.location.trim()
                   ? { location: itemForm.location.trim() }
                   : { location: undefined }),
@@ -1076,10 +1191,13 @@ export function InventoryView({
           name: cleanName,
           category: itemForm.category.trim() || 'Insumos Médicos',
           unit: itemForm.unit.trim() || 'Unidad',
-          stock: parsedStock,
+          stock: finalStock,
           minStock: parsedMin,
-          ...(itemForm.lote.trim() ? { lote: itemForm.lote.trim() } : {}),
-          ...(itemForm.expiryDate ? { expiryDate: itemForm.expiryDate } : {}),
+          ...(finalLote ? { lote: finalLote } : {}),
+          ...(finalExpiry ? { expiryDate: finalExpiry } : {}),
+          ...(useBatches
+            ? { batches: cleanedDraftBatches.filter((b) => b.quantity > 0) }
+            : {}),
           ...(itemForm.location.trim() ? { location: itemForm.location.trim() } : {}),
           ...(itemForm.notes.trim() ? { notes: itemForm.notes.trim() } : {}),
           updatedAt: nowIso,
@@ -1087,19 +1205,21 @@ export function InventoryView({
         nextItems = [newItem, ...items];
 
         // Si inicia con stock > 0, registra automáticamente el movimiento de entrada inicial
-        if (parsedStock > 0) {
+        if (finalStock > 0) {
           const initialMov: InventoryMovement = {
             id: `INV-MOV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             itemId: newId,
             itemName: cleanName,
             unit: newItem.unit,
             type: 'entrada',
-            quantity: parsedStock,
+            quantity: finalStock,
             stockBefore: 0,
-            stockAfter: parsedStock,
+            stockAfter: finalStock,
             fecha: getTodayISO(),
             hora: getNowHHMM(),
             originOrSupplier: itemForm.location.trim() || 'Ingreso inicial',
+            ...(finalLote ? { lote: finalLote } : {}),
+            ...(finalExpiry ? { expiryDate: finalExpiry } : {}),
             responsible: currentUser.fullName || '',
             reference: 'Saldo inicial de inventario',
             createdBy: currentUser.email || currentUser.fullName,
@@ -1175,6 +1295,62 @@ export function InventoryView({
       const stockAfter =
         movForm.type === 'entrada' ? stockBefore + qty : stockBefore - qty;
 
+      const movLoteInput = movForm.lote.trim();
+      const movExpiryInput = movForm.expiryDate || '';
+      let loggedLote = movLoteInput || undefined;
+      let loggedExpiry = movExpiryInput || undefined;
+
+      const existingBatches = getItemActiveBatches(targetItem);
+      let nextBatches: InventoryBatch[] = [...existingBatches];
+
+      if (movForm.type === 'entrada') {
+        if (movLoteInput || movExpiryInput || existingBatches.length > 0) {
+          const matchIdx = nextBatches.findIndex(
+            (b) =>
+              (b.lote || '').trim().toLowerCase() === movLoteInput.toLowerCase() &&
+              (b.expiryDate || '') === movExpiryInput
+          );
+          if (matchIdx >= 0) {
+            nextBatches[matchIdx] = {
+              ...nextBatches[matchIdx],
+              quantity: nextBatches[matchIdx].quantity + qty,
+            };
+          } else {
+            nextBatches.push({
+              id: `LOT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              quantity: qty,
+              ...(movLoteInput ? { lote: movLoteInput } : {}),
+              ...(movExpiryInput ? { expiryDate: movExpiryInput } : {}),
+            });
+          }
+        }
+      } else if (nextBatches.length > 0) {
+        let remaining = qty;
+        if (movForm.batchId) {
+          const targetIdx = nextBatches.findIndex((b) => b.id === movForm.batchId);
+          if (targetIdx >= 0) {
+            const chosen = nextBatches[targetIdx];
+            loggedLote = chosen.lote;
+            loggedExpiry = chosen.expiryDate;
+            const take = Math.min(remaining, chosen.quantity);
+            nextBatches[targetIdx] = { ...chosen, quantity: chosen.quantity - take };
+            remaining -= take;
+          }
+        }
+        // FEFO automático para el resto (sale primero lo más próximo a vencer)
+        nextBatches = sortBatchesByExpiry(nextBatches);
+        for (let i = 0; i < nextBatches.length && remaining > 0; i += 1) {
+          if (nextBatches[i].quantity <= 0) continue;
+          if (!loggedLote && nextBatches[i].lote) loggedLote = nextBatches[i].lote;
+          if (!loggedExpiry && nextBatches[i].expiryDate) {
+            loggedExpiry = nextBatches[i].expiryDate;
+          }
+          const take = Math.min(remaining, nextBatches[i].quantity);
+          nextBatches[i] = { ...nextBatches[i], quantity: nextBatches[i].quantity - take };
+          remaining -= take;
+        }
+      }
+
       const movement: InventoryMovement = {
         id: `INV-MOV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         itemId: targetItem.id,
@@ -1192,6 +1368,8 @@ export function InventoryView({
         ...(movForm.type === 'entrada' && movForm.originOrSupplier.trim()
           ? { originOrSupplier: movForm.originOrSupplier.trim() }
           : {}),
+        ...(loggedLote ? { lote: loggedLote } : {}),
+        ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
         ...(movForm.responsible.trim()
           ? { responsible: movForm.responsible.trim() }
           : {}),
@@ -1203,21 +1381,21 @@ export function InventoryView({
         createdAt: nowIso,
       };
 
-      const nextItems = items.map((it) =>
-        it.id === targetItem.id
-          ? {
-              ...it,
-              stock: stockAfter,
-              ...(movForm.type === 'entrada' && movForm.lote.trim()
-                ? { lote: movForm.lote.trim() }
-                : {}),
-              ...(movForm.type === 'entrada' && movForm.expiryDate
-                ? { expiryDate: movForm.expiryDate }
-                : {}),
-              updatedAt: nowIso,
-            }
-          : it
-      );
+      const nextItems = items.map((it) => {
+        if (it.id !== targetItem.id) return it;
+        if (nextBatches.length > 0 || (it.batches && it.batches.length > 0)) {
+          return applyBatchesToItem(it, nextBatches, stockAfter, nowIso);
+        }
+        return {
+          ...it,
+          stock: stockAfter,
+          ...(movForm.type === 'entrada' && movLoteInput ? { lote: movLoteInput } : {}),
+          ...(movForm.type === 'entrada' && movExpiryInput
+            ? { expiryDate: movExpiryInput }
+            : {}),
+          updatedAt: nowIso,
+        };
+      });
 
       const nextDestinations =
         movForm.type === 'salida' &&
@@ -1366,11 +1544,32 @@ export function InventoryView({
         : mv
     );
 
+  const buildItemsForExport = () =>
+    filteredItems.map((it) => {
+      const active = getItemActiveBatches(it);
+      if (active.length <= 1) return it;
+      const summaryLabel = active
+        .map((b) => {
+          const parts = [
+            b.lote || 'S/L',
+            `${b.quantity}u`,
+            b.expiryDate ? formatDateDMY(b.expiryDate) : 'Sin cad.',
+          ];
+          return parts.join(' ');
+        })
+        .join(' | ');
+      return {
+        ...it,
+        lote: summaryLabel,
+        expiryDate: active[0]?.expiryDate || it.expiryDate,
+      };
+    });
+
   const handleExportExcel = async (section: InventoryPdfSection = 'all') => {
     const { generateInventoryExcel } = await import('../utils/inventoryExport');
     await generateInventoryExcel({
       section,
-      items: filteredItems,
+      items: buildItemsForExport(),
       movements: buildMovementsForExport(),
       exitsByDestination,
       generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
@@ -1391,7 +1590,7 @@ export function InventoryView({
     const { generateInventoryPdf } = await import('../utils/pdfGenerators');
     await generateInventoryPdf({
       section,
-      items: filteredItems,
+      items: buildItemsForExport(),
       movements: buildMovementsForExport(),
       exitsByDestination,
       generatedBy: currentUser.fullName || currentUser.email || 'Usuario SSO',
@@ -2027,29 +2226,68 @@ export function InventoryView({
                           )}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="text-slate-700 dark:text-slate-200 tabular-nums">
-                            {item.lote ? `Lote ${item.lote}` : 'Sin lote'}
-                          </div>
-                          {item.expiryDate ? (
-                            <div
-                              className={`text-[11px] tabular-nums font-semibold ${
-                                expState === 'expired'
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : expState === 'soon'
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-500 dark:text-slate-400'
-                              }`}
-                            >
-                              Cad: {formatDateDMY(item.expiryDate)}
-                              {expState === 'expired'
-                                ? ' (Caducado)'
-                                : expState === 'soon'
-                                  ? ' (Por vencer)'
-                                  : ''}
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-slate-400">Sin caducidad</div>
-                          )}
+                          {(() => {
+                            const activeBatches = getItemActiveBatches(item);
+                            if (activeBatches.length > 1) {
+                              return (
+                                <div className="space-y-1">
+                                  {activeBatches.map((batch) => {
+                                    const bState = getExpiryStatus(batch.expiryDate);
+                                    return (
+                                      <div
+                                        key={batch.id}
+                                        className={`text-[11px] tabular-nums leading-tight ${
+                                          bState === 'expired'
+                                            ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                            : bState === 'soon'
+                                              ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                              : 'text-slate-600 dark:text-slate-300'
+                                        }`}
+                                      >
+                                        <span className="font-bold">{batch.quantity}</span>{' '}
+                                        {batch.lote ? `· Lote ${batch.lote}` : '· S/L'} ·{' '}
+                                        {batch.expiryDate
+                                          ? `Cad: ${formatDateDMY(batch.expiryDate)}`
+                                          : 'Sin cad.'}
+                                        {bState === 'expired'
+                                          ? ' (Cad.)'
+                                          : bState === 'soon'
+                                            ? ' (Próx.)'
+                                            : ''}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            }
+                            return (
+                              <>
+                                <div className="text-slate-700 dark:text-slate-200 tabular-nums">
+                                  {item.lote ? `Lote ${item.lote}` : 'Sin lote'}
+                                </div>
+                                {item.expiryDate ? (
+                                  <div
+                                    className={`text-[11px] tabular-nums font-semibold ${
+                                      expState === 'expired'
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : expState === 'soon'
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    Cad: {formatDateDMY(item.expiryDate)}
+                                    {expState === 'expired'
+                                      ? ' (Caducado)'
+                                      : expState === 'soon'
+                                        ? ' (Por vencer)'
+                                        : ''}
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] text-slate-400">Sin caducidad</div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         {canEdit && (
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -2497,17 +2735,20 @@ export function InventoryView({
                   <input
                     type="number"
                     min={0}
+                    disabled={itemBatchesDraft.length > 0}
                     value={itemForm.stock}
                     onChange={(e) =>
                       setItemForm((prev) => ({ ...prev, stock: e.target.value }))
                     }
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums disabled:opacity-50"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Stock mínimo
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                      Stock mínimo
+                    </label>
+                  </div>
                   <input
                     type="number"
                     min={0}
@@ -2524,12 +2765,13 @@ export function InventoryView({
                   </label>
                   <input
                     type="text"
+                    disabled={itemBatchesDraft.length > 0}
                     value={itemForm.lote}
                     onChange={(e) =>
                       setItemForm((prev) => ({ ...prev, lote: e.target.value }))
                     }
-                    placeholder="Ej. L2026-04"
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    placeholder={itemBatchesDraft.length > 0 ? 'Por lotes abajo' : 'Ej. L2026-04'}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -2538,13 +2780,154 @@ export function InventoryView({
                   </label>
                   <input
                     type="date"
+                    disabled={itemBatchesDraft.length > 0}
                     value={itemForm.expiryDate}
                     onChange={(e) =>
                       setItemForm((prev) => ({ ...prev, expiryDate: e.target.value }))
                     }
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white tabular-nums disabled:opacity-50"
                   />
                 </div>
+              </div>
+
+              {/* Lotes y múltiples fechas de caducidad */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                      Lotes y fechas de caducidad
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Agrega varias fechas de vencimiento para este mismo insumo.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItemBatchesDraft((prev) => {
+                        if (prev.length === 0 && (itemForm.stock || itemForm.lote || itemForm.expiryDate)) {
+                          const existingQty = Math.max(0, Number(itemForm.stock) || 0);
+                          return [
+                            {
+                              id: `LOT-${Date.now()}-1`,
+                              quantity: String(existingQty || 1),
+                              lote: itemForm.lote || '',
+                              expiryDate: itemForm.expiryDate || '',
+                            },
+                            {
+                              id: `LOT-${Date.now()}-2`,
+                              quantity: '1',
+                              lote: '',
+                              expiryDate: '',
+                            },
+                          ];
+                        }
+                        return [
+                          ...prev,
+                          {
+                            id: `LOT-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                            quantity: '1',
+                            lote: '',
+                            expiryDate: '',
+                          },
+                        ];
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Agregar fecha / lote</span>
+                  </button>
+                </div>
+
+                {itemBatchesDraft.length > 0 && (
+                  <div className="space-y-2">
+                    {itemBatchesDraft.map((batch, bIdx) => (
+                      <div
+                        key={batch.id}
+                        className="grid grid-cols-12 gap-2 items-center"
+                      >
+                        <input
+                          type="number"
+                          min={0}
+                          value={batch.quantity}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setItemBatchesDraft((prev) => {
+                              const next = prev.map((row, idx) =>
+                                idx === bIdx ? { ...row, quantity: val } : row
+                              );
+                              const total = next.reduce(
+                                (sum, row) => sum + Math.max(0, Number(row.quantity) || 0),
+                                0
+                              );
+                              setItemForm((f) => ({ ...f, stock: String(total) }));
+                              return next;
+                            });
+                          }}
+                          placeholder="Cant."
+                          title="Cantidad en este lote"
+                          className="col-span-3 sm:col-span-2 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold tabular-nums text-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          value={batch.lote}
+                          onChange={(e) =>
+                            setItemBatchesDraft((prev) =>
+                              prev.map((row, idx) =>
+                                idx === bIdx ? { ...row, lote: e.target.value } : row
+                              )
+                            )
+                          }
+                          placeholder="Lote (opc.)"
+                          className="col-span-4 sm:col-span-4 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="date"
+                          value={batch.expiryDate}
+                          onChange={(e) =>
+                            setItemBatchesDraft((prev) =>
+                              prev.map((row, idx) =>
+                                idx === bIdx ? { ...row, expiryDate: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="col-span-4 sm:col-span-5 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs tabular-nums text-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItemBatchesDraft((prev) => {
+                              const next = prev.filter((_, idx) => idx !== bIdx);
+                              if (next.length > 0) {
+                                const total = next.reduce(
+                                  (sum, row) => sum + Math.max(0, Number(row.quantity) || 0),
+                                  0
+                                );
+                                setItemForm((f) => ({ ...f, stock: String(total) }));
+                              }
+                              return next;
+                            })
+                          }
+                          className="col-span-1 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center cursor-pointer"
+                          title="Quitar lote"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums pt-0.5">
+                      Total sumado de lotes:{' '}
+                      <strong>
+                        {itemBatchesDraft.reduce(
+                          (sum, row) => sum + Math.max(0, Number(row.quantity) || 0),
+                          0
+                        )}{' '}
+                        {itemForm.unit}
+                      </strong>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2926,6 +3309,33 @@ export function InventoryView({
                       )}
                     </div>
                   </div>
+                  {selectedMovItem && getItemActiveBatches(selectedMovItem).length > 1 && (
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Lote / Fecha de caducidad a descontar
+                      </label>
+                      <select
+                        value={movForm.batchId}
+                        onChange={(e) =>
+                          setMovForm((prev) => ({ ...prev, batchId: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      >
+                        <option value="">
+                          Automático (primero lo más próximo a vencer)
+                        </option>
+                        {getItemActiveBatches(selectedMovItem).map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.quantity} {selectedMovItem.unit} ·{' '}
+                            {b.lote ? `Lote ${b.lote}` : 'Sin lote'} ·{' '}
+                            {b.expiryDate
+                              ? `Cad: ${formatDateDMY(b.expiryDate)}`
+                              : 'Sin caducidad'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2948,7 +3358,7 @@ export function InventoryView({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Lote (actualizar)
+                      Lote (nuevo o existente)
                     </label>
                     <input
                       type="text"
@@ -2962,7 +3372,7 @@ export function InventoryView({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Caducidad (actualizar)
+                      Caducidad (de este lote)
                     </label>
                     <input
                       type="date"

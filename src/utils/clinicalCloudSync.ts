@@ -2424,6 +2424,38 @@ export function normalizeInventoryItem(raw: unknown, idx: number): InventoryItem
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<InventoryItem>;
   const stockNum = Number(r.stock);
   const minNum = Number(r.minStock);
+  const rawBatches = Array.isArray(r.batches) ? r.batches : [];
+  const batches = rawBatches
+    .map((b, bIdx) => {
+      const obj = (b && typeof b === 'object' ? b : {}) as {
+        id?: unknown;
+        quantity?: unknown;
+        lote?: unknown;
+        expiryDate?: unknown;
+      };
+      const q = Number(obj.quantity);
+      const lote = obj.lote ? String(obj.lote).trim() : '';
+      const expiryDate = obj.expiryDate ? String(obj.expiryDate).slice(0, 10) : '';
+      return {
+        id: String(obj.id || `LOT-${Date.now()}-${idx}-${bIdx}`),
+        quantity: Number.isFinite(q) && q >= 0 ? q : 0,
+        ...(lote ? { lote } : {}),
+        ...(expiryDate ? { expiryDate } : {}),
+      };
+    })
+    .filter((b) => b.quantity > 0 || b.lote || b.expiryDate)
+    .sort((a, b) => {
+      if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+      if (a.expiryDate) return -1;
+      if (b.expiryDate) return 1;
+      return 0;
+    });
+
+  const nearestBatch = batches.find((b) => b.quantity > 0) || batches[0];
+  const resolvedLote = nearestBatch?.lote || (r.lote ? String(r.lote).trim() : '');
+  const resolvedExpiry =
+    nearestBatch?.expiryDate || (r.expiryDate ? String(r.expiryDate).slice(0, 10) : '');
+
   return {
     id: String(r.id || `INV-ITEM-${Date.now()}-${idx}`),
     ...(r.code ? { code: String(r.code).trim() } : {}),
@@ -2432,8 +2464,9 @@ export function normalizeInventoryItem(raw: unknown, idx: number): InventoryItem
     unit: String(r.unit || 'Unidad').trim() || 'Unidad',
     stock: Number.isFinite(stockNum) && stockNum >= 0 ? stockNum : 0,
     minStock: Number.isFinite(minNum) && minNum >= 0 ? minNum : 0,
-    ...(r.lote ? { lote: String(r.lote).trim() } : {}),
-    ...(r.expiryDate ? { expiryDate: String(r.expiryDate).slice(0, 10) } : {}),
+    ...(resolvedLote ? { lote: resolvedLote } : {}),
+    ...(resolvedExpiry ? { expiryDate: resolvedExpiry } : {}),
+    ...(batches.length > 0 ? { batches } : {}),
     ...(r.location ? { location: String(r.location).trim() } : {}),
     ...(r.notes ? { notes: String(r.notes).trim() } : {}),
     updatedAt: String(r.updatedAt || new Date().toISOString()),
@@ -2466,6 +2499,8 @@ export function normalizeInventoryMovement(
     ...(r.originOrSupplier
       ? { originOrSupplier: String(r.originOrSupplier).trim() }
       : {}),
+    ...(r.lote ? { lote: String(r.lote).trim() } : {}),
+    ...(r.expiryDate ? { expiryDate: String(r.expiryDate).slice(0, 10) } : {}),
     ...(r.responsible ? { responsible: String(r.responsible).trim() } : {}),
     ...(r.reference ? { reference: String(r.reference).trim() } : {}),
     ...(r.notes ? { notes: String(r.notes).trim() } : {}),

@@ -1215,6 +1215,13 @@ export const INVENTORY_UNITS = [
   'Litro',
 ] as const;
 
+export interface InventoryBatch {
+  id: string;
+  quantity: number;
+  lote?: string;
+  expiryDate?: string;
+}
+
 export interface InventoryItem {
   id: string;
   code?: string;
@@ -1225,6 +1232,7 @@ export interface InventoryItem {
   minStock: number;
   lote?: string;
   expiryDate?: string;
+  batches?: InventoryBatch[];
   location?: string;
   notes?: string;
   updatedAt: string;
@@ -1245,6 +1253,8 @@ export interface InventoryMovement {
   botiquinPlaca?: string;
   botiquinClase?: string;
   originOrSupplier?: string;
+  lote?: string;
+  expiryDate?: string;
   responsible?: string;
   reference?: string;
   notes?: string;
