@@ -2461,6 +2461,8 @@ export function normalizeInventoryMovement(
     fecha: String(r.fecha || today).slice(0, 10) || today,
     ...(r.hora ? { hora: String(r.hora).slice(0, 5) } : {}),
     ...(r.destination ? { destination: String(r.destination).trim() } : {}),
+    ...(r.botiquinPlaca ? { botiquinPlaca: String(r.botiquinPlaca).trim() } : {}),
+    ...(r.botiquinClase ? { botiquinClase: String(r.botiquinClase).trim() } : {}),
     ...(r.originOrSupplier
       ? { originOrSupplier: String(r.originOrSupplier).trim() }
       : {}),

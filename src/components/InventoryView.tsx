@@ -30,6 +30,7 @@ import {
 } from '../utils/clinicalCloudSync';
 import type { InventoryPdfSection } from '../utils/pdfGenerators';
 import {
+  BOTIQUIN_CLASSES,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
   type BotiquinCatalogItem,
@@ -501,6 +502,8 @@ export function InventoryView({
     fecha: getTodayISO(),
     hora: getNowHHMM(),
     destination: '',
+    botiquinPlaca: '',
+    botiquinClase: '',
     originOrSupplier: '',
     responsible: currentUser.fullName || '',
     reference: '',
@@ -508,6 +511,7 @@ export function InventoryView({
     expiryDate: '',
     notes: '',
   });
+  const [manualPlacaMode, setManualPlacaMode] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const destinationSuggestions = useMemo<DestinationSuggestionOption[]>(() => {
@@ -667,6 +671,35 @@ export function InventoryView({
     botiquinInspections,
   ]);
 
+  const registeredKitsList = useMemo(() => {
+    const map = new Map<string, { placa: string; clase: string; ubicacion: string }>();
+    [...botiquinCatalog, ...botiquinInspections].forEach((kit) => {
+      const placa = String(kit.registroPlaca || '').trim();
+      const clase = String(kit.clasificacion || '').trim();
+      const ubicacion = String(kit.ubicacion || '').trim();
+      if (!placa) return;
+      const key = normalizeDestinationSearchKey(placa);
+      if (!key) return;
+      const prev = map.get(key);
+      map.set(key, {
+        placa: prev?.placa || placa,
+        clase: clase || prev?.clase || '',
+        ubicacion: ubicacion || prev?.ubicacion || '',
+      });
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      a.placa.localeCompare(b.placa, 'es', { sensitivity: 'base' })
+    );
+  }, [botiquinCatalog, botiquinInspections]);
+
+  const filteredKitsBySelectedClass = useMemo(() => {
+    const selectedClassNorm = normalizeDestinationSearchKey(movForm.botiquinClase);
+    if (!selectedClassNorm) return registeredKitsList;
+    return registeredKitsList.filter(
+      (kit) => normalizeDestinationSearchKey(kit.clase) === selectedClassNorm
+    );
+  }, [registeredKitsList, movForm.botiquinClase]);
+
   const kitPlatesByLocation = useMemo(() => {
     const map = new Map<string, Set<string>>();
     [...botiquinCatalog, ...botiquinInspections].forEach((kit) => {
@@ -684,32 +717,56 @@ export function InventoryView({
 
   const resolveDestinationWithKitPlate = (
     rawDestination: string | undefined,
-    reference?: string
+    reference?: string,
+    explicitPlaca?: string,
+    explicitClase?: string
   ): string => {
     const dest = String(rawDestination || '').trim();
-    if (!dest) return '';
-    const destNorm = normalizeDestinationSearchKey(dest);
+    const placa = String(explicitPlaca || '').trim();
+    const clase = String(explicitClase || '').trim();
 
-    const refMatch = String(reference || '').match(/reposici[oó]n autom[aá]tica\s*\(([^)]+)\)/i);
-    if (refMatch && refMatch[1]) {
-      const refKit = refMatch[1].trim();
-      const refNorm = normalizeDestinationSearchKey(refKit);
-      if (refNorm && !destNorm.includes(refNorm)) {
-        return `${dest} (Placa: ${refKit})`;
+    let base = dest;
+    if (!base && placa) {
+      base = `Botiquín ${placa}`;
+    }
+    if (!base) return '';
+
+    const extras: string[] = [];
+    const baseNorm = normalizeDestinationSearchKey(base);
+
+    if (placa) {
+      if (!baseNorm.includes(normalizeDestinationSearchKey(placa))) {
+        extras.push(`Placa: ${placa}`);
+      }
+    } else {
+      const refMatch = String(reference || '').match(/reposici[oó]n autom[aá]tica\s*\(([^)]+)\)/i);
+      if (refMatch && refMatch[1]) {
+        const refKit = refMatch[1].trim();
+        const refNorm = normalizeDestinationSearchKey(refKit);
+        if (refNorm && !baseNorm.includes(refNorm)) {
+          extras.push(`Placa: ${refKit}`);
+        }
+      } else {
+        const strippedDest = base.replace(/^botiqu[ií]n\s*[-:·]?\s*/i, '').trim();
+        const lookupKey = normalizeDestinationSearchKey(strippedDest);
+        const plates = kitPlatesByLocation.get(lookupKey) || kitPlatesByLocation.get(baseNorm);
+        if (plates && plates.size > 0) {
+          const missingPlates = Array.from(plates).filter(
+            (p) => !baseNorm.includes(normalizeDestinationSearchKey(p))
+          );
+          if (missingPlates.length > 0) {
+            const labelPrefix = missingPlates.length === 1 ? 'Placa' : 'Placas';
+            extras.push(`${labelPrefix}: ${missingPlates.join(', ')}`);
+          }
+        }
       }
     }
 
-    const strippedDest = dest.replace(/^botiqu[ií]n\s*[-:·]?\s*/i, '').trim();
-    const lookupKey = normalizeDestinationSearchKey(strippedDest);
-    const plates = kitPlatesByLocation.get(lookupKey) || kitPlatesByLocation.get(destNorm);
-    if (!plates || plates.size === 0) return dest;
+    if (clase && !baseNorm.includes(normalizeDestinationSearchKey(clase))) {
+      extras.push(`Clase: ${clase}`);
+    }
 
-    const missingPlates = Array.from(plates).filter(
-      (plate) => !destNorm.includes(normalizeDestinationSearchKey(plate))
-    );
-    if (missingPlates.length === 0) return dest;
-    const labelPrefix = missingPlates.length === 1 ? 'Placa' : 'Placas';
-    return `${dest} (${labelPrefix}: ${missingPlates.join(', ')})`;
+    return extras.length > 0 ? `${base} (${extras.join(' · ')})` : base;
   };
 
   const categoriesList = useMemo(() => {
@@ -834,8 +891,12 @@ export function InventoryView({
     movements.forEach((m) => {
       if (m.type !== 'salida') return;
       const destName =
-        resolveDestinationWithKitPlate(m.destination, m.reference) ||
-        'Destino sin especificar';
+        resolveDestinationWithKitPlate(
+          m.destination,
+          m.reference,
+          m.botiquinPlaca,
+          m.botiquinClase
+        ) || 'Destino sin especificar';
       const key = destName.toUpperCase();
       const entry = map.get(key) || {
         destination: destName,
@@ -937,6 +998,8 @@ export function InventoryView({
       fecha: getTodayISO(),
       hora: getNowHHMM(),
       destination: '',
+      botiquinPlaca: '',
+      botiquinClase: '',
       originOrSupplier: '',
       responsible: currentUser.fullName || '',
       reference: '',
@@ -944,6 +1007,7 @@ export function InventoryView({
       expiryDate: chosenItem?.expiryDate || '',
       notes: '',
     });
+    setManualPlacaMode(false);
     setMovModalOpen(true);
   };
 
@@ -1076,14 +1140,21 @@ export function InventoryView({
       return;
     }
 
+    const cleanPlaca = movForm.botiquinPlaca.trim();
+    const cleanClase = movForm.botiquinClase.trim();
     const rawDestInput = movForm.destination.trim();
     const cleanDest =
-      movForm.type === 'salida' && rawDestInput
-        ? resolveDestinationWithKitPlate(rawDestInput, movForm.reference)
+      movForm.type === 'salida'
+        ? resolveDestinationWithKitPlate(
+            rawDestInput,
+            movForm.reference,
+            cleanPlaca,
+            cleanClase
+          )
         : rawDestInput;
     if (movForm.type === 'salida' && !cleanDest) {
       onNotify(
-        'Indica a qué lugar se dirige el insumo (área, botiquín o destino).',
+        'Indica a qué lugar o placa de botiquín se dirige el insumo.',
         'error'
       );
       return;
@@ -1116,6 +1187,8 @@ export function InventoryView({
         fecha: movForm.fecha,
         ...(movForm.hora ? { hora: movForm.hora } : {}),
         ...(movForm.type === 'salida' && cleanDest ? { destination: cleanDest } : {}),
+        ...(movForm.type === 'salida' && cleanPlaca ? { botiquinPlaca: cleanPlaca } : {}),
+        ...(movForm.type === 'salida' && cleanClase ? { botiquinClase: cleanClase } : {}),
         ...(movForm.type === 'entrada' && movForm.originOrSupplier.trim()
           ? { originOrSupplier: movForm.originOrSupplier.trim() }
           : {}),
@@ -1283,8 +1356,12 @@ export function InventoryView({
         ? {
             ...mv,
             destination:
-              resolveDestinationWithKitPlate(mv.destination, mv.reference) ||
-              mv.destination,
+              resolveDestinationWithKitPlate(
+                mv.destination,
+                mv.reference,
+                mv.botiquinPlaca,
+                mv.botiquinClase
+              ) || mv.destination,
           }
         : mv
     );
@@ -2189,8 +2266,12 @@ export function InventoryView({
                             <div className="font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                               <span>
-                                {resolveDestinationWithKitPlate(mov.destination, mov.reference) ||
-                                  'Destino no indicado'}
+                                {resolveDestinationWithKitPlate(
+                                  mov.destination,
+                                  mov.reference,
+                                  mov.botiquinPlaca,
+                                  mov.botiquinClase
+                                ) || 'Destino no indicado'}
                               </span>
                             </div>
                           )}
@@ -2674,18 +2755,177 @@ export function InventoryView({
               </div>
 
               {movForm.type === 'salida' ? (
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Lugar de destino (¿A qué lugar se dirige?) *
-                  </label>
-                  <InventoryDestinationInput
-                    value={movForm.destination}
-                    onChange={(val) =>
-                      setMovForm((prev) => ({ ...prev, destination: val }))
-                    }
-                    options={destinationSuggestions}
-                    placeholder="Escribe para buscar botiquín registrado, placa, área o destino..."
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Lugar de destino (¿A qué lugar se dirige?) *
+                    </label>
+                    <InventoryDestinationInput
+                      value={movForm.destination}
+                      onChange={(val) => {
+                        const valNorm = normalizeDestinationSearchKey(val);
+                        const matchedKit = registeredKitsList.find((k) => {
+                          const pNorm = normalizeDestinationSearchKey(k.placa);
+                          return pNorm && valNorm.includes(pNorm);
+                        });
+                        setMovForm((prev) => ({
+                          ...prev,
+                          destination: val,
+                          ...(matchedKit
+                            ? {
+                                botiquinPlaca: matchedKit.placa,
+                                botiquinClase: matchedKit.clase || prev.botiquinClase,
+                              }
+                            : {}),
+                        }));
+                      }}
+                      options={destinationSuggestions}
+                      placeholder="Escribe para buscar botiquín registrado, placa, área o destino..."
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Clase de botiquín
+                      </label>
+                      <select
+                        value={movForm.botiquinClase}
+                        onChange={(e) => {
+                          const nextClass = e.target.value;
+                          const nextClassNorm = normalizeDestinationSearchKey(nextClass);
+                          setManualPlacaMode(false);
+                          setMovForm((prev) => {
+                            const currentPlacaNorm = normalizeDestinationSearchKey(
+                              prev.botiquinPlaca
+                            );
+                            const stillValid =
+                              !nextClassNorm ||
+                              registeredKitsList.some(
+                                (k) =>
+                                  normalizeDestinationSearchKey(k.clase) === nextClassNorm &&
+                                  normalizeDestinationSearchKey(k.placa) === currentPlacaNorm
+                              );
+                            return {
+                              ...prev,
+                              botiquinClase: nextClass,
+                              botiquinPlaca: stillValid ? prev.botiquinPlaca : '',
+                            };
+                          });
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      >
+                        <option value="">No aplica / Todas las clases...</option>
+                        {BOTIQUIN_CLASSES.map((cls) => (
+                          <option key={cls} value={cls}>
+                            {cls}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                          Placa del botiquín
+                          {movForm.botiquinClase && (
+                            <span className="ml-1.5 text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                              ({filteredKitsBySelectedClass.length})
+                            </span>
+                          )}
+                        </label>
+                        {manualPlacaMode && filteredKitsBySelectedClass.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setManualPlacaMode(false)}
+                            className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                          >
+                            Ver lista
+                          </button>
+                        )}
+                      </div>
+                      {!manualPlacaMode && filteredKitsBySelectedClass.length > 0 ? (
+                        <select
+                          value={movForm.botiquinPlaca}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '__MANUAL__') {
+                              setManualPlacaMode(true);
+                              setMovForm((prev) => ({ ...prev, botiquinPlaca: '' }));
+                              return;
+                            }
+                            const matchedKit = filteredKitsBySelectedClass.find(
+                              (k) => k.placa === val
+                            );
+                            setMovForm((prev) => ({
+                              ...prev,
+                              botiquinPlaca: val,
+                              ...(matchedKit?.clase ? { botiquinClase: matchedKit.clase } : {}),
+                              ...(matchedKit &&
+                              (!prev.destination.trim() ||
+                                /^botiqu[ií]n\b/i.test(prev.destination.trim()))
+                                ? {
+                                    destination: `Botiquín ${[
+                                      matchedKit.placa,
+                                      matchedKit.ubicacion,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' - ')}`,
+                                  }
+                                : {}),
+                            }));
+                          }}
+                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                        >
+                          <option value="">
+                            {movForm.botiquinClase
+                              ? 'Seleccionar placa de esta clase...'
+                              : 'Seleccionar placa registrada...'}
+                          </option>
+                          {filteredKitsBySelectedClass.map((kit) => (
+                            <option key={`${kit.clase}-${kit.placa}`} value={kit.placa}>
+                              {[kit.placa, kit.ubicacion].filter(Boolean).join(' — ')}
+                            </option>
+                          ))}
+                          <option value="__MANUAL__">+ Otra placa (escribir manualmente)</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={movForm.botiquinPlaca}
+                          onChange={(e) => {
+                            const placaVal = e.target.value;
+                            const matchedKit = registeredKitsList.find(
+                              (k) =>
+                                normalizeDestinationSearchKey(k.placa) ===
+                                normalizeDestinationSearchKey(placaVal)
+                            );
+                            setMovForm((prev) => ({
+                              ...prev,
+                              botiquinPlaca: placaVal,
+                              ...(matchedKit?.clase ? { botiquinClase: matchedKit.clase } : {}),
+                              ...(matchedKit &&
+                              (!prev.destination.trim() ||
+                                /^botiqu[ií]n\b/i.test(prev.destination.trim()))
+                                ? {
+                                    destination: `Botiquín ${[
+                                      matchedKit.placa,
+                                      matchedKit.ubicacion,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' - ')}`,
+                                  }
+                                : {}),
+                            }));
+                          }}
+                          placeholder={
+                            movForm.botiquinClase && filteredKitsBySelectedClass.length === 0
+                              ? 'Sin placas registradas — escribe una...'
+                              : 'Ej. PBA-1234 / BOT-01 (opcional)'
+                          }
+                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                        />
+                      )}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

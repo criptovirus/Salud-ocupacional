@@ -3697,6 +3697,10 @@ export default function App() {
           fecha: today,
           hora: hhmm,
           destination: destLabel,
+          ...(resolvedPlaca ? { botiquinPlaca: resolvedPlaca } : {}),
+          ...(inspection.clasificacion || catalogMatch?.clasificacion
+            ? { botiquinClase: inspection.clasificacion || catalogMatch?.clasificacion }
+            : {}),
           responsible: currentUser?.fullName || currentUser?.email || 'SSO',
           reference: `Reposición automática (${kitLabel})`,
           notes: `Reposición de "${req.botiquinItemName}" desde inspección ${inspection.fecha}`,

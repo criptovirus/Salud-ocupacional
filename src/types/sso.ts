@@ -1242,6 +1242,8 @@ export interface InventoryMovement {
   fecha: string;
   hora?: string;
   destination?: string;
+  botiquinPlaca?: string;
+  botiquinClase?: string;
   originOrSupplier?: string;
   responsible?: string;
   reference?: string;
