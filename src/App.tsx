@@ -1222,7 +1222,7 @@ export default function App() {
   });
   const [clinicalHistoryModeRequest, setClinicalHistoryModeRequest] = useState<{
     key: number;
-    mode: 'individual' | 'dm18';
+    mode: 'individual' | 'dm18' | 'eo2025' | 'certificado_aptitud';
   } | null>(null);
   const [editingUserModal, setEditingUserModal] = useState<UserAccount | null>(
     null

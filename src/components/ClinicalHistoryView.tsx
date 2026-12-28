@@ -107,6 +107,7 @@ import {
   Dm18OccupationalExamsPanel,
 } from './Dm18OccupationalExamsPanel';
 import { FormEo2025Dashboard } from './FormEo2025Dashboard';
+import { AptitudCertificadoDashboard } from './AptitudCertificadoDashboard';
 import {
   buildWorkerUpdateFromDm18Row,
   workerAndEmoToDm18Row,
@@ -190,7 +191,10 @@ interface ClinicalHistoryViewProps {
   vaccineScheme?: VaccineCatalogItem[];
   diagnosisCatalog?: string[];
   selectedWorkerId?: string | null;
-  workspaceModeRequest?: { key: number; mode: 'individual' | 'dm18' | 'eo2025' } | null;
+  workspaceModeRequest?: {
+    key: number;
+    mode: 'individual' | 'dm18' | 'eo2025' | 'certificado_aptitud';
+  } | null;
   canEdit: boolean;
   onSelectWorkerId?: (workerId: string) => void;
   onUpdateWorker?: (
@@ -322,9 +326,9 @@ export function ClinicalHistoryView({
     () => Boolean(selectedWorkerId)
   );
   const [selectionAnimTick, setSelectionAnimTick] = useState(0);
-  const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<'individual' | 'dm18' | 'eo2025'>(
-    () => workspaceModeRequest?.mode || 'individual'
-  );
+  const [historyWorkspaceMode, setHistoryWorkspaceMode] = useState<
+    'individual' | 'dm18' | 'eo2025' | 'certificado_aptitud'
+  >(() => workspaceModeRequest?.mode || 'individual');
   useEffect(() => {
     if (workspaceModeRequest?.mode) {
       setHistoryWorkspaceMode(workspaceModeRequest.mode);
@@ -3289,16 +3293,23 @@ export function ClinicalHistoryView({
     [workers]
   );
 
+  const totalWorkersWithCertAptitud = useMemo(
+    () =>
+      workers.filter((item) => Boolean(item.certificadoAptitud?.updatedAt))
+        .length,
+    [workers]
+  );
+
   return (
     <div className="history-view-enter space-y-4">
-      {/* Selector superior de Vista en Historia Clínica: Ficha Individual vs Exámenes Ocupacionales vs Form. E.O. 2025 */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2 no-print">
+      {/* Selector superior de Vista en Historia Clínica: Ficha Individual vs Exámenes Ocupacionales vs F.E.M.O. vs Certificado de Aptitud Médica */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2 no-print">
         <SegmentedTabs
           ariaLabel="Modo de Historia Clínica"
           value={historyWorkspaceMode}
           onChange={setHistoryWorkspaceMode}
-          gridClassName="grid-cols-1 sm:grid-cols-3"
-          className="w-full lg:w-auto lg:min-w-[660px]"
+          gridClassName="grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+          className="w-full xl:w-auto xl:min-w-[880px]"
           items={[
             {
               id: 'individual',
@@ -3317,15 +3328,23 @@ export function ClinicalHistoryView({
               count: totalWorkersWithEo2025,
               icon: <FileText className="w-4 h-4" />,
             },
+            {
+              id: 'certificado_aptitud',
+              label: 'Certificado de Aptitud Médica',
+              count: totalWorkersWithCertAptitud,
+              icon: <Award className="w-4 h-4" />,
+            },
           ]}
         />
 
-        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1.5 hidden xl:inline">
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1.5 hidden 2xl:inline">
           {historyWorkspaceMode === 'dm18'
             ? 'Exámenes ocupacionales, gráficos y carga de plantilla Excel'
             : historyWorkspaceMode === 'eo2025'
               ? 'F.E.M.O. · SNS-MSP Form. E.O / 2025 (A–O) con autoguardado PDF y Excel'
-              : 'Expediente individual, carpeta y seguimiento clínico'}
+              : historyWorkspaceMode === 'certificado_aptitud'
+                ? 'Certificado oficial de Evaluación Médica Ocupacional (A–F) con autoguardado PDF y Excel'
+                : 'Expediente individual, carpeta y seguimiento clínico'}
         </span>
       </div>
 
@@ -3356,6 +3375,23 @@ export function ClinicalHistoryView({
             operationalAreas={operationalAreas}
             vaccineScheme={vaccineScheme}
             diagnosisCatalog={diagnosisCatalog}
+            initialWorkerId={selectedWorker?.workerId}
+            canEdit={canEdit}
+            getWorkerFolderLabel={getWorkerFolderLabel}
+            isWorkerFolderReadOnly={isFolderReadOnlyForWorker}
+            onEnsureFolderWritePermission={ensureWritePermissionForWorker}
+            onSaveFilesToWorkerFolder={handleSaveFilesForWorker}
+            onConnectWorkerFolder={handleConnectFolderForWorker}
+            onUpdateWorker={onUpdateWorker}
+            onNotify={onNotify}
+          />
+        </div>
+      ) : historyWorkspaceMode === 'certificado_aptitud' ? (
+        <div className="history-worker-content-enter">
+          <AptitudCertificadoDashboard
+            workers={workers}
+            certificates={certificates}
+            morbidityRecords={morbidityRecords}
             initialWorkerId={selectedWorker?.workerId}
             canEdit={canEdit}
             getWorkerFolderLabel={getWorkerFolderLabel}

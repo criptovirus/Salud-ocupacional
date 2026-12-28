@@ -357,6 +357,35 @@ export interface FormEo2025Data {
   updatedAt?: string;
 }
 
+export interface AptitudCertificadoData {
+  // Sección A: Datos del establecimiento - Datos del usuario
+  institucion?: string;
+  ruc?: string;
+  ciiu?: string;
+  establecimiento?: string;
+  numeroFormulario?: string;
+  numeroArchivo?: string;
+  primerApellido?: string;
+  segundoApellido?: string;
+  primerNombre?: string;
+  segundoNombre?: string;
+  sexo?: 'M' | 'F' | '';
+  puestoCiuo?: string;
+  // Sección B: Datos generales
+  fechaEmision?: string;
+  evaluacion?: 'INGRESO' | 'PERIODICO' | 'REINTEGRO' | 'RETIRO' | '';
+  // Sección C: Aptitud médica para el trabajo
+  aptitud?: 'APTO' | 'OBSERVACION' | 'LIMITACIONES' | 'NO_APTO' | '';
+  detalleObservaciones?: string;
+  // Sección D: Recomendaciones / Observaciones
+  recomendaciones?: string;
+  observacion?: string;
+  // Sección E: Datos del profesional
+  medicoNombre?: string;
+  medicoCodigo?: string;
+  updatedAt?: string;
+}
+
 export interface WorkerProfile {
   workerId: string;
   workerName: string;
@@ -381,6 +410,7 @@ export interface WorkerProfile {
   emoRecords?: OccupationalExamRecord[];
   immunizationData?: WorkerImmunizationData;
   formEo2025?: FormEo2025Data;
+  certificadoAptitud?: AptitudCertificadoData;
   updatedAt: string;
 }
 

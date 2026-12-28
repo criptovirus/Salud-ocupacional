@@ -569,8 +569,12 @@ export function buildInitialFormEo2025Data(
     retiroRealiza: motivoTipo === 'RETIRO' ? 'SI' : 'NA',
     retiroRelacionada: motivoTipo === 'RETIRO' ? '' : 'NA',
     retiroObs: motivoTipo === 'RETIRO' ? '' : 'N/A',
-    medicoNombre: (latestEmo?.physician || latestCert?.doctorName || '').trim(),
-    medicoCodigo: '',
+    medicoNombre: (
+      latestEmo?.physician ||
+      latestCert?.doctorName ||
+      'DR. ANDRÉS JESUS RIVERO NARANJO'
+    ).trim(),
+    medicoCodigo: '1758472334',
   };
 }
 
@@ -766,8 +770,8 @@ function buildResolvedPayload(
         ? saved.retiroRelacionada
         : auto.retiroRelacionada || 'NA',
     retiroObs: saved.retiroObs !== undefined ? saved.retiroObs : auto.retiroObs || 'N/A',
-    medicoNombre: pick(saved.medicoNombre, auto.medicoNombre),
-    medicoCodigo: saved.medicoCodigo || '',
+    medicoNombre: pick(saved.medicoNombre, auto.medicoNombre || 'DR. ANDRÉS JESUS RIVERO NARANJO'),
+    medicoCodigo: pick(saved.medicoCodigo, auto.medicoCodigo || '1758472334'),
     sigDoctor: latestCert?.sigDoctor || null,
   };
 }

@@ -371,6 +371,8 @@ export function MorbidityMatrixView({
     loadFieldHistory()
   );
   const [invPickerItemId, setInvPickerItemId] = useState<string>('');
+  const [invPickerQuery, setInvPickerQuery] = useState<string>('');
+  const [invPickerDropdownOpen, setInvPickerDropdownOpen] = useState<boolean>(false);
   const [invPickerBatchId, setInvPickerBatchId] = useState<string>('');
   const [invPickerQty, setInvPickerQty] = useState<string>('1');
 
@@ -381,6 +383,7 @@ export function MorbidityMatrixView({
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const dataMenuRef = useRef<HTMLDivElement | null>(null);
+  const invPickerRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const persistRecords = (nextRecords: Md19Record[], forceAllMonths = false) => {
@@ -399,6 +402,9 @@ export function MorbidityMatrixView({
     const onDocClick = (ev: MouseEvent) => {
       if (dataMenuRef.current && !dataMenuRef.current.contains(ev.target as Node)) {
         setDataMenuOpen(false);
+      }
+      if (invPickerRef.current && !invPickerRef.current.contains(ev.target as Node)) {
+        setInvPickerDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -1416,6 +1422,8 @@ export function MorbidityMatrixView({
   const openNewRecordModal = () => {
     setFormState(createEmptyFormState(monthFilter));
     setInvPickerItemId('');
+    setInvPickerQuery('');
+    setInvPickerDropdownOpen(false);
     setInvPickerBatchId('');
     setInvPickerQty('1');
     setModalOpen(true);
@@ -1459,6 +1467,8 @@ export function MorbidityMatrixView({
         : [],
     });
     setInvPickerItemId('');
+    setInvPickerQuery('');
+    setInvPickerDropdownOpen(false);
     setInvPickerBatchId('');
     setInvPickerQty('1');
     setModalOpen(true);
@@ -2935,31 +2945,67 @@ export function MorbidityMatrixView({
                 </div>
 
                 {onDeductInventoryFromMorbidity && inventoryItems.length > 0 && (() => {
-                  const selectedInv = inventoryItems.find((i) => i.id === invPickerItemId);
-                  const selectedBatches = selectedInv && Array.isArray(selectedInv.batches)
-                    ? selectedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
-                    : [];
+                  const normalizeSearch = (str: string) =>
+                    str
+                      .normalize('NFD')
+                      .replace(/[\u0300-\u036f]/g, '')
+                      .toLowerCase()
+                      .trim();
+                  const inStockItems = inventoryItems.filter((it) => it.stock > 0);
+                  const queryNorm = normalizeSearch(invPickerQuery);
+                  const matchingItems = queryNorm
+                    ? inStockItems.filter(
+                        (it) =>
+                          normalizeSearch(it.name).includes(queryNorm) ||
+                          (it.category ? normalizeSearch(it.category).includes(queryNorm) : false)
+                      )
+                    : inStockItems;
+                  const exactMatch = queryNorm
+                    ? inStockItems.find((it) => normalizeSearch(it.name) === queryNorm)
+                    : undefined;
+                  const selectedInv =
+                    inventoryItems.find((i) => i.id === invPickerItemId) || exactMatch;
+                  const selectedBatches =
+                    selectedInv && Array.isArray(selectedInv.batches)
+                      ? selectedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
+                      : [];
+                  const handleSelectInvItem = (item: InventoryItem) => {
+                    setInvPickerItemId(item.id);
+                    setInvPickerQuery(item.name);
+                    setInvPickerBatchId('');
+                    setInvPickerDropdownOpen(false);
+                  };
                   const handleAddInventoryUsage = () => {
-                    if (!selectedInv) {
-                      onNotify('Selecciona un medicamento o insumo del inventario.', 'info');
+                    const resolvedInv =
+                      selectedInv || (matchingItems.length === 1 ? matchingItems[0] : undefined);
+                    if (!resolvedInv) {
+                      onNotify(
+                        invPickerQuery.trim()
+                          ? `"${invPickerQuery.trim()}" no coincide con ningún insumo con stock en Inventario.`
+                          : 'Escribe o selecciona un medicamento o insumo del inventario.',
+                        'info'
+                      );
                       return;
                     }
                     const qty = Math.max(1, Number(invPickerQty) || 1);
                     const alreadyQueued = formState.inventoryUsed
-                      .filter((u) => !u.deducted && u.itemId === selectedInv.id)
+                      .filter((u) => !u.deducted && u.itemId === resolvedInv.id)
                       .reduce((s, u) => s + u.quantity, 0);
-                    if (alreadyQueued + qty > selectedInv.stock) {
+                    if (alreadyQueued + qty > resolvedInv.stock) {
                       onNotify(
-                        `Stock insuficiente de "${selectedInv.name}" (disponible: ${selectedInv.stock} ${selectedInv.unit}).`,
+                        `Stock insuficiente de "${resolvedInv.name}" (disponible: ${resolvedInv.stock} ${resolvedInv.unit}).`,
                         'error'
                       );
                       return;
                     }
-                    const chosenBatch = selectedBatches.find((b) => b.id === invPickerBatchId);
+                    const resolvedBatches = Array.isArray(resolvedInv.batches)
+                      ? resolvedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
+                      : [];
+                    const chosenBatch = resolvedBatches.find((b) => b.id === invPickerBatchId);
                     const newUsage: Md19InventoryUsage = {
-                      itemId: selectedInv.id,
-                      itemName: selectedInv.name,
-                      unit: selectedInv.unit,
+                      itemId: resolvedInv.id,
+                      itemName: resolvedInv.name,
+                      unit: resolvedInv.unit,
                       quantity: qty,
                       ...(chosenBatch
                         ? {
@@ -2974,10 +3020,10 @@ export function MorbidityMatrixView({
                     };
                     setFormState((p) => {
                       const medUpper = p.med.trim().toUpperCase();
-                      const tag = `${selectedInv.name.toUpperCase()} (${qty})`;
+                      const tag = `${resolvedInv.name.toUpperCase()} (${qty})`;
                       const nextMed = !medUpper
                         ? tag
-                        : medUpper.includes(selectedInv.name.toUpperCase())
+                        : medUpper.includes(resolvedInv.name.toUpperCase())
                           ? p.med
                           : `${p.med.trim()} + ${tag}`;
                       return {
@@ -2986,6 +3032,9 @@ export function MorbidityMatrixView({
                         inventoryUsed: [...p.inventoryUsed, newUsage],
                       };
                     });
+                    setInvPickerItemId('');
+                    setInvPickerQuery('');
+                    setInvPickerDropdownOpen(false);
                     setInvPickerQty('1');
                     setInvPickerBatchId('');
                   };
@@ -2997,28 +3046,89 @@ export function MorbidityMatrixView({
                         <span>Descontar medicamentos / insumos del Inventario</span>
                       </div>
                       <div className="grid grid-cols-12 gap-1.5 items-center">
-                        <select
-                          value={invPickerItemId}
-                          onChange={(e) => {
-                            setInvPickerItemId(e.target.value);
-                            setInvPickerBatchId('');
-                          }}
-                          className="col-span-7 sm:col-span-7 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
-                        >
-                          <option value="">Seleccionar insumo...</option>
-                          {inventoryItems
-                            .filter((it) => it.stock > 0)
-                            .map((it) => (
-                              <option key={it.id} value={it.id}>
-                                {it.name} (Stock: {it.stock} {it.unit})
-                              </option>
-                            ))}
-                        </select>
+                        <div ref={invPickerRef} className="relative col-span-7 sm:col-span-7">
+                          <input
+                            type="text"
+                            value={invPickerQuery}
+                            onFocus={() => setInvPickerDropdownOpen(true)}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setInvPickerQuery(nextVal);
+                              setInvPickerItemId('');
+                              setInvPickerBatchId('');
+                              setInvPickerDropdownOpen(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddInventoryUsage();
+                              } else if (e.key === 'Escape') {
+                                setInvPickerDropdownOpen(false);
+                              }
+                            }}
+                            placeholder="Escribe o busca el insumo..."
+                            className="w-full pl-2.5 pr-7 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
+                            autoComplete="off"
+                          />
+                          {invPickerQuery && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInvPickerQuery('');
+                                setInvPickerItemId('');
+                                setInvPickerBatchId('');
+                                setInvPickerDropdownOpen(true);
+                              }}
+                              title="Limpiar"
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {invPickerDropdownOpen && (
+                            <div className="absolute z-30 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-lg divide-y divide-slate-100 dark:divide-slate-800">
+                              {matchingItems.length === 0 ? (
+                                <div className="px-2.5 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                  Sin coincidencias con stock disponible en Inventario.
+                                </div>
+                              ) : (
+                                matchingItems.slice(0, 40).map((it) => (
+                                  <button
+                                    key={it.id}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      handleSelectInvItem(it);
+                                    }}
+                                    className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 cursor-pointer transition hover:bg-emerald-50 dark:hover:bg-emerald-950/40 ${
+                                      selectedInv?.id === it.id
+                                        ? 'bg-emerald-50/80 dark:bg-emerald-950/50 font-semibold'
+                                        : ''
+                                    }`}
+                                  >
+                                    <span className="truncate text-slate-800 dark:text-slate-100">
+                                      {it.name}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      {it.stock} {it.unit}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
                         <input
                           type="number"
                           min={1}
                           value={invPickerQty}
                           onChange={(e) => setInvPickerQty(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddInventoryUsage();
+                            }
+                          }}
                           title="Cantidad entregada"
                           className="col-span-2 sm:col-span-2 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-right tabular-nums"
                         />

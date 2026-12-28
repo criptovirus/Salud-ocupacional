@@ -66,6 +66,7 @@ import {
   type FemoRecommendationPreset,
   type FemoRiskPreset,
 } from '../utils/formEo2025Presets';
+import { splitSpanishFullName } from '../utils/aptitudCertificado';
 
 interface FormEo2025DashboardProps {
   workers: WorkerProfile[];
@@ -186,38 +187,18 @@ const INPUT_CLS =
 const LABEL_CLS =
   'block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1';
 
-function SectionCard({
-  code,
-  title,
-  subtitle,
-  children,
-}: {
-  code: string;
-  title: string;
-  subtitle?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-      <div className="px-4 py-2.5 bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900/50 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-indigo-600 text-white text-[11px] font-black shrink-0">
-            {code}
-          </span>
-          <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
-            {title}
-          </h3>
-        </div>
-        {subtitle && (
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {subtitle}
-          </span>
-        )}
-      </div>
-      <div className="p-4 space-y-3">{children}</div>
-    </section>
-  );
-}
+const PAPER_CELL_INPUT =
+  'w-full bg-transparent text-slate-900 dark:text-slate-100 text-[11px] font-medium text-center px-1.5 py-1 focus:outline-none focus:bg-indigo-50/50 dark:focus:bg-indigo-950/30 disabled:opacity-60';
+
+const PAPER_CELL_INPUT_LEFT =
+  'w-full bg-transparent text-slate-900 dark:text-slate-100 text-[11px] font-medium text-left px-2 py-1 focus:outline-none focus:bg-indigo-50/50 dark:focus:bg-indigo-950/30 disabled:opacity-60';
+
+const PAPER_SEC_BAR =
+  'bg-[#CCCCFF] dark:bg-indigo-950/70 border-b border-slate-800 dark:border-slate-500 px-2.5 py-1 font-extrabold text-[11px] tracking-wide text-slate-900 dark:text-indigo-100';
+
+const PAPER_GREEN = 'bg-[#CCFFCC] dark:bg-emerald-950/60';
+const PAPER_CYAN = 'bg-[#CCFFFF] dark:bg-cyan-950/50';
+const PAPER_BLOCK = 'border-2 border-slate-800 dark:border-slate-500';
 
 export function FormEo2025Dashboard({
   workers,
@@ -1361,180 +1342,255 @@ export function FormEo2025Dashboard({
         </div>
       </div>
 
-      {/* ===================== PÁGINA 1: SECCIONES A–F ===================== */}
-      {showP1 && (
-        <div className="space-y-4">
-          {/* A */}
-          <SectionCard
-            code="A"
-            title="Datos del Establecimiento - Datos del Usuario"
-            subtitle="SNS-MSP / Form. E.O / 2025 · Pág. 1"
-          >
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-3 py-2 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-              <span><strong>Trabajador:</strong> {selectedWorker.workerName}</span>
-              <span><strong>Sexo:</strong> {selectedWorker.sexo === 'M' ? 'Hombre' : selectedWorker.sexo === 'F' ? 'Mujer' : '—'}</span>
-              <span><strong>F. Nac.:</strong> {selectedWorker.birthDate || '—'}</span>
-              <span><strong>Edad:</strong> {workerAge || '—'}</span>
-              <span><strong>Grupo Sanguíneo:</strong> {selectedWorker.bloodType || '—'}</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Nombre de la Empresa</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.empresa || ''}
-                  onChange={(e) => patch('empresa', e.target.value)}
-                />
+      {/* ===================== PÁGINA 1: SECCIONES A–F (FORMATO OFICIAL) ===================== */}
+      {showP1 && (() => {
+        const nameParts = splitSpanishFullName(selectedWorker.workerName);
+        const sexoUpper = (selectedWorker.sexo || '').toUpperCase();
+        const regionByNum = new Map(FORM_EO_PHYSICAL_REGIONS.map((r) => [r.num, r]));
+        const renderRegionGroup = (num: string, compact = false) => {
+          const region = regionByNum.get(num);
+          if (!region) return null;
+          return (
+            <div key={num} className="flex border-b border-slate-600 dark:border-slate-600 last:border-b-0">
+              <div
+                className={`w-6 shrink-0 ${PAPER_CYAN} border-r border-slate-600 flex items-center justify-center text-[9px] font-bold text-slate-900 dark:text-cyan-100`}
+                style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+              >
+                {region.title}
               </div>
-              <div>
-                <label className={LABEL_CLS}>RUC</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.ruc || ''}
-                  onChange={(e) => patch('ruc', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>CIIU</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.ciiu || ''}
-                  onChange={(e) => patch('ciiu', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Establecimiento / Centro</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.establecimiento || ''}
-                  onChange={(e) => patch('establecimiento', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Número de Historia Clínica</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.historiaClinica || ''}
-                  onChange={(e) => patch('historiaClinica', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Número de Archivo</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.numeroArchivo || ''}
-                  onChange={(e) => patch('numeroArchivo', e.target.value)}
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <label className={LABEL_CLS}>Lateralidad</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="Ej. Diestro / Zurdo / Ambidiestro"
-                  value={draft.lateralidad || ''}
-                  onChange={(e) => patch('lateralidad', e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div>
-              <span className={LABEL_CLS}>Atención Prioritaria</span>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ['priEmbarazada', 'Embarazada'],
-                    ['priDiscapacidad', 'Persona con Discapacidad'],
-                    ['priCatastrofica', 'E. Catastrófica'],
-                    ['priLactancia', 'Lactancia'],
-                    ['priAdultoMayor', 'Adulto Mayor'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label
-                    key={key}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer select-none transition-colors ${
-                      draft[key]
-                        ? 'bg-emerald-50 border-emerald-400 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-600 dark:text-emerald-300'
-                        : 'bg-white border-slate-200 text-slate-600 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
+              <div className="flex-1 divide-y divide-slate-400/70 dark:divide-slate-700">
+                {region.items.map((item) => {
+                  const marked = Boolean(draft.examenFisicoMarks?.[item.key]);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
                       disabled={!canEdit}
-                      checked={Boolean(draft[key])}
-                      onChange={(e) => patch(key, e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    {label}
-                  </label>
-                ))}
+                      onClick={() => togglePhysicalMark(item.key)}
+                      className={`w-full flex items-stretch text-left transition-colors cursor-pointer disabled:cursor-default ${
+                        compact ? 'min-h-[20px]' : 'min-h-[22px]'
+                      } ${
+                        marked
+                          ? 'bg-rose-50 dark:bg-rose-950/40'
+                          : `${PAPER_CYAN} hover:bg-cyan-100 dark:hover:bg-cyan-900/50`
+                      }`}
+                    >
+                      <span className="flex-1 px-1.5 py-0.5 text-[10px] leading-tight flex items-center text-slate-900 dark:text-cyan-100">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`w-6 shrink-0 border-l border-slate-600 bg-white dark:bg-slate-950 flex items-center justify-center font-black text-[11px] ${
+                          marked ? 'text-rose-600 dark:text-rose-400' : 'text-transparent'
+                        }`}
+                      >
+                        X
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          </SectionCard>
+          );
+        };
 
-          {/* B */}
-          <SectionCard code="B" title="Motivo de Consulta">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <div className="lg:col-span-2">
-                <label className={LABEL_CLS}>Puesto de Trabajo CIUO</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.puestoCiuo || ''}
-                  onChange={(e) => patch('puestoCiuo', e.target.value)}
-                />
+        return (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm p-3 sm:p-5 overflow-x-auto">
+            <div className="min-w-[840px] max-w-[1000px] mx-auto space-y-2.5 text-slate-900 dark:text-slate-100">
+              {/* Título principal */}
+              <div className={`${PAPER_BLOCK} ${PAPER_SEC_BAR} text-center py-1.5 text-xs sm:text-sm font-extrabold border-b-2`}>
+                FORMULARIO DE EVALUACIÓN MÉDICA OCUPACIONAL
               </div>
-              <div>
-                <label className={LABEL_CLS}>Fecha Atención (aaaa/mm/dd)</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="2025/05/01"
-                  value={draft.fechaAtencion || ''}
-                  onChange={(e) => patch('fechaAtencion', e.target.value)}
-                />
+
+              {/* A. DATOS DEL ESTABLECIMIENTO - DATOS DEL USUARIO */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>A. DATOS DEL ESTABLECIMIENTO - DATOS DEL USUARIO</div>
+                {/* Fila 1: Empresa / RUC / CIIU / Establecimiento / HC / Archivo */}
+                <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
+                  <div className="col-span-3 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      INSTITUCIÓN DEL SISTEMA
+                    </div>
+                    <input className={`${PAPER_CELL_INPUT} uppercase`} disabled={!canEdit} value={draft.empresa || ''} onChange={(e) => patch('empresa', e.target.value)} />
+                  </div>
+                  <div className="col-span-2 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      RUC
+                    </div>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.ruc || ''} onChange={(e) => patch('ruc', e.target.value)} />
+                  </div>
+                  <div className="col-span-1 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      CIIU
+                    </div>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.ciiu || ''} onChange={(e) => patch('ciiu', e.target.value)} />
+                  </div>
+                  <div className="col-span-3 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                      ESTABLECIMIENTO /CENTRO DE TRABAJO
+                    </div>
+                    <input className={`${PAPER_CELL_INPUT} uppercase`} disabled={!canEdit} value={draft.establecimiento || ''} onChange={(e) => patch('establecimiento', e.target.value)} />
+                  </div>
+                  <div className="col-span-2 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                      NÚMERO DE HISTORIA CLÍNICA
+                    </div>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.historiaClinica || ''} onChange={(e) => patch('historiaClinica', e.target.value)} />
+                  </div>
+                  <div className="col-span-1 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-0.5 py-1 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                      NÚMERO DE ARCHIVO
+                    </div>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.numeroArchivo || ''} onChange={(e) => patch('numeroArchivo', e.target.value)} />
+                  </div>
+                </div>
+
+                {/* Fila 2: Apellidos y Nombres (desde ficha del trabajador) */}
+                <div className="grid grid-cols-4 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
+                  {[
+                    ['PRIMER APELLIDO', nameParts.primerApellido],
+                    ['SEGUNDO APELLIDO', nameParts.segundoApellido],
+                    ['PRIMER NOMBRE', nameParts.primerNombre],
+                    ['SEGUNDO NOMBRE', nameParts.segundoNombre],
+                  ].map(([lbl, val]) => (
+                    <div key={lbl} className="flex flex-col">
+                      <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center`}>
+                        {lbl}
+                      </div>
+                      <div className="px-2 py-1 text-[11px] font-semibold text-center uppercase min-h-[26px] flex items-center justify-center">
+                        {val || '—'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Fila 3: Atención prioritaria / Sexo / Fecha nacimiento / Edad / Grupo sanguíneo / Lateralidad */}
+                <div className="grid grid-cols-12 divide-x divide-slate-700 dark:divide-slate-600">
+                  <div className="col-span-5 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9.5px] font-bold text-center`}>
+                      ATENCIÓN PRIORITARIA
+                    </div>
+                    <div className="grid grid-cols-5 divide-x divide-slate-600 flex-1">
+                      {(
+                        [
+                          ['priEmbarazada', 'Embarazada'],
+                          ['priDiscapacidad', 'Discapacidad'],
+                          ['priCatastrofica', 'E. Catastrófica'],
+                          ['priLactancia', 'Lactancia'],
+                          ['priAdultoMayor', 'Adulto Mayor'],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const checked = Boolean(draft[key]);
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            disabled={!canEdit}
+                            onClick={() => patch(key, !checked)}
+                            className="flex flex-col items-center justify-between cursor-pointer disabled:cursor-default"
+                          >
+                            <span className={`${PAPER_GREEN} w-full border-b border-slate-600 px-0.5 py-0.5 text-[8px] font-semibold text-center leading-tight min-h-[22px] flex items-center justify-center`}>
+                              {label}
+                            </span>
+                            <span className={`w-full py-1 text-xs font-black text-center ${checked ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                              {checked ? 'X' : '\u00A0'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="col-span-1 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center`}>
+                      SEXO
+                    </div>
+                    <div className="grid grid-cols-2 divide-x divide-slate-600 flex-1 text-center text-[9px]">
+                      <div className="flex flex-col">
+                        <span className={`${PAPER_GREEN} border-b border-slate-600 py-0.5 font-semibold`}>H</span>
+                        <span className="flex-1 flex items-center justify-center font-black text-[11px]">{sexoUpper === 'M' ? 'X' : ''}</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className={`${PAPER_GREEN} border-b border-slate-600 py-0.5 font-semibold`}>M</span>
+                        <span className="flex-1 flex items-center justify-center font-black text-[11px]">{sexoUpper === 'F' ? 'X' : ''}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="col-span-2 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      FECHA DE NACIMIENTO
+                    </div>
+                    <div className="flex-1 flex items-center justify-center text-[11px] font-medium tabular-nums px-1">
+                      {selectedWorker.birthDate || '—'}
+                    </div>
+                  </div>
+                  <div className="col-span-1 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      EDAD
+                    </div>
+                    <div className="flex-1 flex items-center justify-center text-[11px] font-bold tabular-nums">
+                      {workerAge || '—'}
+                    </div>
+                  </div>
+                  <div className="col-span-1 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-0.5 py-0.5 text-[8.5px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                      GRUPO SANGUÍNEO
+                    </div>
+                    <div className="flex-1 flex items-center justify-center text-[10.5px] font-bold">
+                      {selectedWorker.bloodType || '—'}
+                    </div>
+                  </div>
+                  <div className="col-span-2 flex flex-col">
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                      LATERALIDAD
+                    </div>
+                    <input
+                      className={`${PAPER_CELL_INPUT} flex-1 uppercase`}
+                      disabled={!canEdit}
+                      placeholder="Diestro / Zurdo"
+                      value={draft.lateralidad || ''}
+                      onChange={(e) => patch('lateralidad', e.target.value)}
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className={LABEL_CLS}>Fecha Ingreso Trabajo</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="aaaa/mm/dd"
-                  value={draft.fechaIngreso || ''}
-                  onChange={(e) => patch('fechaIngreso', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Fecha Reintegro</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="aaaa/mm/dd"
-                  value={draft.fechaReintegro || ''}
-                  onChange={(e) => patch('fechaReintegro', e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-end">
-              <div>
-                <label className={LABEL_CLS}>Fecha Último Día Laboral / Salida</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="aaaa/mm/dd"
-                  value={draft.fechaRetiro || ''}
-                  onChange={(e) => patch('fechaRetiro', e.target.value)}
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <span className={LABEL_CLS}>Tipo de Evaluación</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+
+              {/* B. MOTIVO DE CONSULTA */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>B. MOTIVO DE CONSULTA</div>
+                <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
+                  <div className={`col-span-2 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center`}>
+                    Puesto de Trabajo CIUO
+                  </div>
+                  <div className="col-span-4">
+                    <input className={`${PAPER_CELL_INPUT_LEFT} uppercase`} disabled={!canEdit} value={draft.puestoCiuo || ''} onChange={(e) => patch('puestoCiuo', e.target.value)} />
+                  </div>
+                  <div className={`col-span-3 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center justify-center text-center`}>
+                    Fecha de Atención aaaa/mm/dd
+                  </div>
+                  <div className="col-span-3">
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaAtencion || ''} onChange={(e) => patch('fechaAtencion', e.target.value)} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                      Fecha de Ingreso al trabajo aaaa/mm/dd
+                    </div>
+                    <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaIngreso || ''} onChange={(e) => patch('fechaIngreso', e.target.value)} />
+                  </div>
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                      Fecha de Reintegro aaaa/mm/dd
+                    </div>
+                    <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaReintegro || ''} onChange={(e) => patch('fechaReintegro', e.target.value)} />
+                  </div>
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                      Fecha del Último día laboral/salida aaaa/mm/dd
+                    </div>
+                    <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaRetiro || ''} onChange={(e) => patch('fechaRetiro', e.target.value)} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
                   {(
                     [
                       ['INGRESO', 'INGRESO'],
@@ -1542,507 +1598,403 @@ export function FormEo2025Dashboard({
                       ['REINTEGRO', 'REINTEGRO'],
                       ['RETIRO', 'RETIRO'],
                     ] as const
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() => patch('motivoTipo', draft.motivoTipo === val ? '' : val)}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                        draft.motivoTipo === val
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className={LABEL_CLS}>Observación</label>
-              <textarea
-                rows={2}
-                className={INPUT_CLS}
-                disabled={!canEdit}
-                value={draft.motivoObs || ''}
-                onChange={(e) => patch('motivoObs', e.target.value)}
-              />
-            </div>
-          </SectionCard>
-
-          {/* C */}
-          <SectionCard code="C" title="Antecedentes Personales">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Antecedentes Clínicos y Quirúrgicos</label>
-                <textarea
-                  rows={2}
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.antClinicos || ''}
-                  onChange={(e) => patch('antClinicos', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Antecedentes Familiares</label>
-                <textarea
-                  rows={2}
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.antFamiliares || ''}
-                  onChange={(e) => patch('antFamiliares', e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Condición especial */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className={LABEL_CLS}>En caso de requerir transfusiones autoriza</label>
-                <div className="flex gap-2">
-                  {(['SI', 'NO'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() =>
-                        patch('transfusionesAutoriza', draft.transfusionesAutoriza === opt ? '' : opt)
-                      }
-                      className={`px-4 py-1.5 rounded-lg border text-xs font-bold ${
-                        draft.transfusionesAutoriza === opt
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-2">
-                <label className={LABEL_CLS}>¿Se encuentra bajo algún tratamiento hormonal?</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {(['SI', 'NO'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() =>
-                        patch('tratamientoHormonal', draft.tratamientoHormonal === opt ? '' : opt)
-                      }
-                      className={`px-4 py-1.5 rounded-lg border text-xs font-bold ${
-                        draft.tratamientoHormonal === opt
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                  {draft.tratamientoHormonal === 'SI' && (
-                    <input
-                      className={`${INPUT_CLS} flex-1 min-w-[140px]`}
-                      disabled={!canEdit}
-                      placeholder="¿Cuál? Describir..."
-                      value={draft.tratamientoHormonalCual || ''}
-                      onChange={(e) => patch('tratamientoHormonalCual', e.target.value)}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Gineco-obstétricos */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
-              <div className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 uppercase">
-                Antecedentes Gineco Obstétricos
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                <div>
-                  <label className={LABEL_CLS}>FUM (aaaa/mm/dd)</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.fum || ''} onChange={(e) => patchGineco('fum', e.target.value)} />
-                </div>
-                <div>
-                  <label className={LABEL_CLS}>Gestas</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.gestas || ''} onChange={(e) => patchGineco('gestas', e.target.value)} />
-                </div>
-                <div>
-                  <label className={LABEL_CLS}>Partos</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.partos || ''} onChange={(e) => patchGineco('partos', e.target.value)} />
-                </div>
-                <div>
-                  <label className={LABEL_CLS}>Cesáreas</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.cesareas || ''} onChange={(e) => patchGineco('cesareas', e.target.value)} />
-                </div>
-                <div>
-                  <label className={LABEL_CLS}>Abortos</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.abortos || ''} onChange={(e) => patchGineco('abortos', e.target.value)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-4 gap-2.5 items-end">
-                <div className="flex flex-wrap gap-2 lg:col-span-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.gineco?.mpfSi)} onChange={(e) => patchGineco('mpfSi', e.target.checked)} />
-                    MPF: SÍ
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.gineco?.mpfNo)} onChange={(e) => patchGineco('mpfNo', e.target.checked)} />
-                    NO
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.gineco?.mpfNoResponde)} onChange={(e) => patchGineco('mpfNoResponde', e.target.checked)} />
-                    No responde
-                  </label>
-                </div>
-                <div className="lg:col-span-2">
-                  <label className={LABEL_CLS}>Método Planificación Familiar (¿Cuál?)</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.gineco?.mpfCual || ''} onChange={(e) => patchGineco('mpfCual', e.target.value)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Examen 1 ¿Cuál?" value={draft.gineco?.examen1 || ''} onChange={(e) => patchGineco('examen1', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Tiempo (años)" value={draft.gineco?.examen1Tiempo || ''} onChange={(e) => patchGineco('examen1Tiempo', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Resultado" value={draft.gineco?.examen1Resultado || ''} onChange={(e) => patchGineco('examen1Resultado', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Examen 2 ¿Cuál?" value={draft.gineco?.examen2 || ''} onChange={(e) => patchGineco('examen2', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Tiempo (años)" value={draft.gineco?.examen2Tiempo || ''} onChange={(e) => patchGineco('examen2Tiempo', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Resultado" value={draft.gineco?.examen2Resultado || ''} onChange={(e) => patchGineco('examen2Resultado', e.target.value)} />
-              </div>
-            </div>
-
-            {/* Masculinos */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
-              <div className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 uppercase">
-                Antecedentes Reproductivos Masculinos
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Antígeno prostático: tiempo (años)" value={draft.masculino?.antigenoTiempo || ''} onChange={(e) => patchMasc('antigenoTiempo', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Antígeno prostático: resultado" value={draft.masculino?.antigenoResultado || ''} onChange={(e) => patchMasc('antigenoResultado', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Eco prostático: tiempo (años)" value={draft.masculino?.ecoTiempo || ''} onChange={(e) => patchMasc('ecoTiempo', e.target.value)} />
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Eco prostático: resultado" value={draft.masculino?.ecoResultado || ''} onChange={(e) => patchMasc('ecoResultado', e.target.value)} />
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-4 gap-2.5 items-end">
-                <div className="flex flex-wrap gap-2 lg:col-span-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.masculino?.mpfSi)} onChange={(e) => patchMasc('mpfSi', e.target.checked)} />
-                    MPF: SÍ
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.masculino?.mpfNo)} onChange={(e) => patchMasc('mpfNo', e.target.checked)} />
-                    NO
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <input type="checkbox" disabled={!canEdit} checked={Boolean(draft.masculino?.mpfNoResponde)} onChange={(e) => patchMasc('mpfNoResponde', e.target.checked)} />
-                    No responde
-                  </label>
-                </div>
-                <div className="lg:col-span-2">
-                  <label className={LABEL_CLS}>MPF ¿Cuál?</label>
-                  <input className={INPUT_CLS} disabled={!canEdit} value={draft.masculino?.mpfCual || ''} onChange={(e) => patchMasc('mpfCual', e.target.value)} />
-                </div>
-              </div>
-            </div>
-
-            {/* Consumo de sustancias */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-xs">
-                <thead className="bg-emerald-50/80 dark:bg-emerald-950/30 text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300">
-                  <tr>
-                    <th className="text-left px-3 py-2">Consumo de Sustancias</th>
-                    <th className="px-2 py-2">Tiempo consumo (meses)</th>
-                    <th className="px-2 py-2">Ex consumidor</th>
-                    <th className="px-2 py-2">Tiempo abstinencia (meses)</th>
-                    <th className="px-2 py-2">No consume</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {(
-                    [
-                      ['tabaco', 'Tabaco'],
-                      ['alcohol', 'Alcohol'],
-                      ['otrasSustancias', 'Otras'],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const row = draft[key] || {};
+                  ).map(([val, label]) => {
+                    const active = draft.motivoTipo === val;
                     return (
-                      <tr key={key}>
-                        <td className="px-3 py-2 font-bold text-slate-700 dark:text-slate-200">
-                          <div className="flex items-center gap-2">
-                            <span>{label}</span>
-                            {key === 'otrasSustancias' && (
-                              <input
-                                className={`${INPUT_CLS} max-w-[140px]`}
-                                disabled={!canEdit}
-                                placeholder="¿Cuál?"
-                                value={row.cual || ''}
-                                onChange={(e) => patchSubstance(key, { cual: e.target.value })}
-                              />
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            className={INPUT_CLS}
-                            disabled={!canEdit}
-                            value={row.tiempoConsumo || ''}
-                            onChange={(e) => patchSubstance(key, { tiempoConsumo: e.target.value })}
-                          />
-                        </td>
-                        <td className="px-2 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            disabled={!canEdit}
-                            checked={Boolean(row.exConsumidor)}
-                            onChange={(e) => patchSubstance(key, { exConsumidor: e.target.checked })}
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            className={INPUT_CLS}
-                            disabled={!canEdit}
-                            value={row.tiempoAbstinencia || ''}
-                            onChange={(e) => patchSubstance(key, { tiempoAbstinencia: e.target.value })}
-                          />
-                        </td>
-                        <td className="px-2 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            disabled={!canEdit}
-                            checked={Boolean(row.noConsume)}
-                            onChange={(e) => patchSubstance(key, { noConsume: e.target.checked })}
-                          />
-                        </td>
-                      </tr>
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => patch('motivoTipo', active ? '' : val)}
+                        className="flex items-stretch cursor-pointer disabled:cursor-default"
+                      >
+                        <span className={`flex-1 ${PAPER_GREEN} px-2 py-1 text-[10px] font-bold flex items-center justify-center border-r border-slate-700`}>
+                          {label}
+                        </span>
+                        <span className={`w-10 flex items-center justify-center font-black text-xs ${active ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                          {active ? 'X' : ''}
+                        </span>
+                      </button>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+                <div className="flex items-start gap-2 px-2 py-1">
+                  <span className="text-[10px] font-bold pt-1 shrink-0">Observación:</span>
+                  <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={draft.motivoObs || ''} onChange={(e) => patch('motivoObs', e.target.value)} />
+                </div>
+              </div>
 
-            {/* Estilo de vida y medicación habitual */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Actividad Física (¿Cuál?)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.actividadFisicaCual || ''} onChange={(e) => patch('actividadFisicaCual', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Tiempo Actividad Física</label>
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="Ej. 30 min / 3x sem" value={draft.actividadFisicaTiempo || ''} onChange={(e) => patch('actividadFisicaTiempo', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Medicación Habitual (¿Cuál?)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.medicacionHabitual || ''} onChange={(e) => patch('medicacionHabitual', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Cantidad / Dosis</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.medicacionCantidad || ''} onChange={(e) => patch('medicacionCantidad', e.target.value)} />
-              </div>
-            </div>
+              {/* C. ANTECEDENTES PERSONALES */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>C. ANTECEDENTES PERSONALES</div>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                  ANTECEDENTES CLÍNICOS Y QUIRÚRGICOS
+                </div>
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} value={draft.antClinicos || ''} onChange={(e) => patch('antClinicos', e.target.value)} />
 
-            <div>
-              <label className={LABEL_CLS}>Observación (Sección C)</label>
-              <input className={INPUT_CLS} disabled={!canEdit} value={draft.antecedentesObs || ''} onChange={(e) => patch('antecedentesObs', e.target.value)} />
-            </div>
-          </SectionCard>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                  ANTECEDENTES FAMILIARES
+                </div>
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} value={draft.antFamiliares || ''} onChange={(e) => patch('antFamiliares', e.target.value)} />
 
-          {/* D */}
-          <SectionCard code="D" title="Enfermedad o Problema Actual">
-            <textarea
-              rows={2}
-              className={INPUT_CLS}
-              disabled={!canEdit}
-              placeholder="Describir enfermedad o problema actual si aplica..."
-              value={draft.enfermedadActual || ''}
-              onChange={(e) => patch('enfermedadActual', e.target.value)}
-            />
-          </SectionCard>
-
-          {/* E */}
-          <SectionCard code="E" title="Constantes Vitales y Antropometría" subtitle="IMC se calcula automáticamente">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5">
-              <div>
-                <label className={LABEL_CLS}>Temp (°C)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.temperatura || ''} onChange={(e) => patch('temperatura', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>PA (mmHg)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} placeholder="120/80" value={draft.presionArterial || ''} onChange={(e) => patch('presionArterial', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>FC (lat/min)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.frecuenciaCardiaca || ''} onChange={(e) => patch('frecuenciaCardiaca', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>FR (fr/min)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.frecuenciaRespiratoria || ''} onChange={(e) => patch('frecuenciaRespiratoria', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>SpO2 (%)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.saturacionO2 || ''} onChange={(e) => patch('saturacionO2', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Peso (kg)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.peso || ''} onChange={(e) => updateVitalAndImc('peso', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Talla (cm)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.talla || ''} onChange={(e) => updateVitalAndImc('talla', e.target.value)} />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>IMC (kg/m²)</label>
-                <input
-                  className={`${INPUT_CLS} font-extrabold bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300`}
-                  readOnly
-                  value={liveImc || '—'}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>P. Abd. (cm)</label>
-                <input className={INPUT_CLS} disabled={!canEdit} value={draft.perimetroAbdominal || ''} onChange={(e) => patch('perimetroAbdominal', e.target.value)} />
-              </div>
-            </div>
-          </SectionCard>
-
-          {/* F */}
-          <SectionCard
-            code="F"
-            title="Examen Físico Regional"
-            subtitle="Haz clic en cada ítem para marcar patología con X roja"
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
-              {FORM_EO_PHYSICAL_REGIONS.map((region) => (
-                <div
-                  key={region.num}
-                  className="rounded-xl border border-cyan-200 dark:border-cyan-900/60 overflow-hidden bg-white dark:bg-slate-950"
-                >
-                  <div className="px-2.5 py-1.5 bg-cyan-50 dark:bg-cyan-950/50 border-b border-cyan-200 dark:border-cyan-900/60 text-[11px] font-extrabold text-slate-800 dark:text-cyan-100">
-                    {region.title}
+                {/* Condición especial: transfusiones / tratamiento hormonal */}
+                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9px] font-semibold`}>
+                  Condición especial para las atenciones de urgencia, emergencia y tratamiento médico (referido por el paciente).
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[10px]">
+                  <div className={`col-span-3 ${PAPER_GREEN} px-2 py-1 font-semibold flex items-center`}>
+                    En caso de requerir transfusiones autoriza :
                   </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {region.items.map((item) => {
-                      const marked = Boolean(draft.examenFisicoMarks?.[item.key]);
+                  <div className="col-span-2 grid grid-cols-2 divide-x divide-slate-600">
+                    {(['SI', 'NO'] as const).map((opt) => {
+                      const active = draft.transfusionesAutoriza === opt;
                       return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          disabled={!canEdit}
-                          onClick={() => togglePhysicalMark(item.key)}
-                          className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between gap-2 transition-colors ${
-                            marked
-                              ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 font-bold'
-                              : 'hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          <span className="truncate">{item.label}</span>
-                          <span
-                            className={`inline-flex items-center justify-center w-4 h-4 rounded border text-[10px] font-black shrink-0 ${
-                              marked
-                                ? 'bg-rose-600 border-rose-600 text-white'
-                                : 'border-slate-300 dark:border-slate-600 text-transparent'
-                            }`}
-                          >
-                            X
-                          </span>
+                        <button key={opt} type="button" disabled={!canEdit} onClick={() => patch('transfusionesAutoriza', active ? '' : opt)} className="flex flex-col items-center cursor-pointer disabled:cursor-default">
+                          <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>{opt}</span>
+                          <span className="font-black py-0.5">{active ? 'X' : '\u00A0'}</span>
                         </button>
                       );
                     })}
                   </div>
+                  <div className={`col-span-3 ${PAPER_GREEN} px-2 py-1 font-semibold flex items-center`}>
+                    Se encuentra bajo algún tratamiento hormonal
+                  </div>
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
+                    <button type="button" disabled={!canEdit} onClick={() => patch('tratamientoHormonal', draft.tratamientoHormonal === 'SI' ? '' : 'SI')} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>SI</span>
+                      <span className="font-black py-0.5">{draft.tratamientoHormonal === 'SI' ? 'X' : '\u00A0'}</span>
+                    </button>
+                    <div className="col-span-8 flex flex-col">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[8.5px] font-bold text-center py-0.5`}>¿CUÁL DESCRIBIR?</span>
+                      <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit || draft.tratamientoHormonal !== 'SI'} value={draft.tratamientoHormonalCual || ''} onChange={(e) => patch('tratamientoHormonalCual', e.target.value)} />
+                    </div>
+                    <button type="button" disabled={!canEdit} onClick={() => patch('tratamientoHormonal', draft.tratamientoHormonal === 'NO' ? '' : 'NO')} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>NO</span>
+                      <span className="font-black py-0.5">{draft.tratamientoHormonal === 'NO' ? 'X' : '\u00A0'}</span>
+                    </button>
+                  </div>
                 </div>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Descripción de hallazgos patológicos (colocar numeral)</label>
-                <textarea
-                  rows={2}
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.examenFisicoDesc || ''}
-                  onChange={(e) => patch('examenFisicoDesc', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Observación (Sección F)</label>
-                <textarea
-                  rows={2}
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  value={draft.examenFisicoObs || ''}
-                  onChange={(e) => patch('examenFisicoObs', e.target.value)}
-                />
-              </div>
-            </div>
-          </SectionCard>
-        </div>
-      )}
 
-      {/* ===================== PÁGINA 2: SECCIÓN G ===================== */}
-      {showP2 && (
-        <SectionCard
-          code="G"
-          title="Factores de Riesgo del Trabajo Actual"
-          subtitle="Pág. 2 · Marca X en las columnas 1 a 7 según actividad"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-slate-600 dark:text-slate-300">
-              Puesto: <strong>{draft.puestoCiuo || selectedWorker.workerRole || '—'}</strong> ·{' '}
-              <strong>{kpis.riskCount}</strong> casillas seleccionadas
-            </span>
-            <button
-              type="button"
-              disabled={!canEdit || kpis.riskCount === 0}
-              onClick={() => {
-                patch('factoresRiesgo', {});
-              }}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
-            >
-              Limpiar matriz G
-            </button>
+                {/* Antecedentes Gineco-obstétricos */}
+                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                  ANTECEDENTES GINECO OBSTÉTRICOS
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700">
+                  <div className="col-span-4 flex flex-col">
+                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[8.5px] font-bold text-center`}>FECHA DE LA ÚLTIMA MENSTRUACIÓN (aaaa/mm/dd)</span>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.fum || ''} onChange={(e) => patchGineco('fum', e.target.value)} />
+                  </div>
+                  {(
+                    [
+                      ['gestas', 'GESTAS'],
+                      ['partos', 'PARTOS'],
+                      ['cesareas', 'CESÁREAS'],
+                      ['abortos', 'ABORTOS'],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <div key={k} className="col-span-1 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 px-0.5 py-0.5 text-[8.5px] font-bold text-center`}>{lbl}</span>
+                      <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.[k] || ''} onChange={(e) => patchGineco(k, e.target.value)} />
+                    </div>
+                  ))}
+                  <div className="col-span-4 flex flex-col">
+                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[8.5px] font-bold text-center`}>MÉTODO DE PLANIFICACIÓN FAMILIAR</span>
+                    <div className="grid grid-cols-12 divide-x divide-slate-600 flex-1 text-[8.5px]">
+                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfSi', !draft.gineco?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                        <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold`}>SI</span>
+                        <span className="font-black text-[11px]">{draft.gineco?.mpfSi ? 'X' : '\u00A0'}</span>
+                      </button>
+                      <div className="col-span-5 flex flex-col">
+                        <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold`}>¿CUÁL?</span>
+                        <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.mpfCual || ''} onChange={(e) => patchGineco('mpfCual', e.target.value)} />
+                      </div>
+                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfNo', !draft.gineco?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                        <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold`}>NO</span>
+                        <span className="font-black text-[11px]">{draft.gineco?.mpfNo ? 'X' : '\u00A0'}</span>
+                      </button>
+                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfNoResponde', !draft.gineco?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer">
+                        <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold leading-none py-0.5`}>NO RESP.</span>
+                        <span className="font-black text-[11px]">{draft.gineco?.mpfNoResponde ? 'X' : '\u00A0'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                  <div className={`col-span-4 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>EXÁMENES REALIZADOS ¿CUÁL?</div>
+                  <div className={`col-span-2 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>TIEMPO (años)</div>
+                  <div className={`col-span-6 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>RESULTADO (previa autorización del titular)</div>
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit} placeholder="Examen 1" value={draft.gineco?.examen1 || ''} onChange={(e) => patchGineco('examen1', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen1Tiempo || ''} onChange={(e) => patchGineco('examen1Tiempo', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen1Resultado || ''} onChange={(e) => patchGineco('examen1Resultado', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit} placeholder="Examen 2" value={draft.gineco?.examen2 || ''} onChange={(e) => patchGineco('examen2', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen2Tiempo || ''} onChange={(e) => patchGineco('examen2Tiempo', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen2Resultado || ''} onChange={(e) => patchGineco('examen2Resultado', e.target.value)} />
+                </div>
+
+                {/* Antecedentes Reproductivos Masculinos */}
+                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                  ANTECEDENTES REPRODUCTIVOS MASCULINOS
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                  <div className={`col-span-3 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>EXÁMENES REALIZADOS</div>
+                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>TIEMPO (años)</div>
+                  <div className={`col-span-4 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>RESULTADO</div>
+                  <div className={`col-span-4 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>MÉTODO DE PLANIFICACIÓN FAMILIAR</div>
+
+                  <div className="col-span-8 divide-y divide-slate-600 border-t border-slate-600">
+                    <div className="grid grid-cols-8 divide-x divide-slate-600">
+                      <div className="col-span-3 px-2 py-1 font-semibold flex items-center">ANTÍGENO PROSTÁTICO</div>
+                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit} value={draft.masculino?.antigenoTiempo || ''} onChange={(e) => patchMasc('antigenoTiempo', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit} value={draft.masculino?.antigenoResultado || ''} onChange={(e) => patchMasc('antigenoResultado', e.target.value)} />
+                    </div>
+                    <div className="grid grid-cols-8 divide-x divide-slate-600">
+                      <div className="col-span-3 px-2 py-1 font-semibold flex items-center">ECO PROSTÁTICO</div>
+                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit} value={draft.masculino?.ecoTiempo || ''} onChange={(e) => patchMasc('ecoTiempo', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit} value={draft.masculino?.ecoResultado || ''} onChange={(e) => patchMasc('ecoResultado', e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600 border-t border-slate-600 text-[8.5px]">
+                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfSi', !draft.masculino?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>SI</span>
+                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfSi ? 'X' : '\u00A0'}</span>
+                    </button>
+                    <div className="col-span-5 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold py-0.5`}>¿CUÁL?</span>
+                      <input className={`${PAPER_CELL_INPUT} flex-1`} disabled={!canEdit} value={draft.masculino?.mpfCual || ''} onChange={(e) => patchMasc('mpfCual', e.target.value)} />
+                    </div>
+                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfNo', !draft.masculino?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>NO</span>
+                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfNo ? 'X' : '\u00A0'}</span>
+                    </button>
+                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfNoResponde', !draft.masculino?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer">
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>NO RESP.</span>
+                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfNoResponde ? 'X' : '\u00A0'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Consumo de sustancias + Estilo de vida + Condición preexistente */}
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                  <div className={`col-span-6 ${PAPER_GREEN} px-2 py-0.5 font-bold`}>CONSUMO DE SUSTANCIAS</div>
+                  <div className={`col-span-3 ${PAPER_GREEN} px-2 py-0.5 font-bold text-center`}>ESTILO DE VIDA</div>
+                  <div className={`col-span-3 ${PAPER_GREEN} px-2 py-0.5 font-bold text-center`}>CONDICIÓN PREEXISTENTE</div>
+
+                  <div className="col-span-6 border-t border-slate-600">
+                    <div className={`grid grid-cols-12 divide-x divide-slate-600 ${PAPER_GREEN} border-b border-slate-600 text-[8px] font-bold text-center`}>
+                      <div className="col-span-4 py-0.5" />
+                      <div className="col-span-2 py-0.5">TIEMPO (meses)</div>
+                      <div className="col-span-2 py-0.5">EX CONS.</div>
+                      <div className="col-span-2 py-0.5">ABSTIN. (meses)</div>
+                      <div className="col-span-2 py-0.5">NO CONS.</div>
+                    </div>
+                    {(
+                      [
+                        ['tabaco', 'TABACO'],
+                        ['alcohol', 'ALCOHOL'],
+                        ['otrasSustancias', 'OTRAS'],
+                      ] as const
+                    ).map(([key, label]) => {
+                      const row = draft[key] || {};
+                      return (
+                        <div key={key} className="grid grid-cols-12 divide-x divide-slate-600 border-b border-slate-600 last:border-b-0 items-center">
+                          <div className="col-span-4 px-1.5 py-0.5 flex items-center gap-1 font-bold text-[9px]">
+                            <span>{label}</span>
+                            {key === 'otrasSustancias' && (
+                              <input className="flex-1 min-w-0 bg-transparent border-b border-slate-400 text-[9px] px-1 focus:outline-none" disabled={!canEdit} placeholder="¿Cuál?" value={row.cual || ''} onChange={(e) => patchSubstance(key, { cual: e.target.value })} />
+                            )}
+                          </div>
+                          <input className={`${PAPER_CELL_INPUT} col-span-2`} disabled={!canEdit} value={row.tiempoConsumo || ''} onChange={(e) => patchSubstance(key, { tiempoConsumo: e.target.value })} />
+                          <button type="button" disabled={!canEdit} onClick={() => patchSubstance(key, { exConsumidor: !row.exConsumidor })} className="col-span-2 h-full py-1 font-black text-center cursor-pointer">{row.exConsumidor ? 'X' : '\u00A0'}</button>
+                          <input className={`${PAPER_CELL_INPUT} col-span-2`} disabled={!canEdit} value={row.tiempoAbstinencia || ''} onChange={(e) => patchSubstance(key, { tiempoAbstinencia: e.target.value })} />
+                          <button type="button" disabled={!canEdit} onClick={() => patchSubstance(key, { noConsume: !row.noConsume })} className="col-span-2 h-full py-1 font-black text-center cursor-pointer">{row.noConsume ? 'X' : '\u00A0'}</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="col-span-3 border-t border-slate-600 grid grid-cols-12 divide-x divide-slate-600">
+                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[8.5px]">ACTIVIDAD FÍSICA</div>
+                    <div className="col-span-4 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>¿CUÁL?</span>
+                      <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.actividadFisicaCual || ''} onChange={(e) => patch('actividadFisicaCual', e.target.value)} />
+                    </div>
+                    <div className="col-span-4 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>TIEMPO</span>
+                      <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.actividadFisicaTiempo || ''} onChange={(e) => patch('actividadFisicaTiempo', e.target.value)} />
+                    </div>
+                  </div>
+
+                  <div className="col-span-3 border-t border-slate-600 grid grid-cols-12 divide-x divide-slate-600">
+                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[8.5px]">MEDICACIÓN HABITUAL</div>
+                    <div className="col-span-4 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>¿CUÁL?</span>
+                      <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.medicacionHabitual || ''} onChange={(e) => patch('medicacionHabitual', e.target.value)} />
+                    </div>
+                    <div className="col-span-4 flex flex-col">
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>CANTIDAD</span>
+                      <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.medicacionCantidad || ''} onChange={(e) => patch('medicacionCantidad', e.target.value)} />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 px-2 py-1">
+                  <span className="text-[10px] font-bold shrink-0">Observación:</span>
+                  <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={draft.antecedentesObs || ''} onChange={(e) => patch('antecedentesObs', e.target.value)} />
+                </div>
+              </div>
+
+              {/* D. ENFERMEDAD O PROBLEMA ACTUAL */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>D. ENFERMEDAD O PROBLEMA ACTUAL</div>
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} resize-y py-1.5`} disabled={!canEdit} value={draft.enfermedadActual || ''} onChange={(e) => patch('enfermedadActual', e.target.value)} />
+              </div>
+
+              {/* E. CONSTANTES VITALES Y ANTROPOMETRÍA */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>E. CONSTANTES VITALES Y ANTROPOMETRÍA</div>
+                <div className="grid grid-cols-9 divide-x divide-slate-700 dark:divide-slate-600">
+                  {(
+                    [
+                      ['temperatura', 'TEMPERATURA (°C)', false],
+                      ['presionArterial', 'PRESIÓN ARTERIAL (mmHg)', false],
+                      ['frecuenciaCardiaca', 'FRECUENCIA CARDIACA (lat/min)', false],
+                      ['frecuenciaRespiratoria', 'FRECUENCIA RESPIRATORIA (fr/min)', false],
+                      ['saturacionO2', 'SATURACIÓN DE OXÍGENO (O2%)', false],
+                      ['peso', 'PESO (Kg)', true],
+                      ['talla', 'TALLA (cm)', true],
+                      ['imc', 'ÍNDICE DE MASA CORPORAL (kg/m2)', false],
+                      ['perimetroAbdominal', 'PERÍMETRO ABDOMINAL (cm)', false],
+                    ] as const
+                  ).map(([key, label, isImcInput]) => (
+                    <div key={key} className="flex flex-col">
+                      <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[8px] font-bold text-center leading-tight min-h-[28px] flex items-center justify-center`}>
+                        {label}
+                      </div>
+                      {key === 'imc' ? (
+                        <div className="px-1 py-1.5 text-[11px] font-extrabold text-center tabular-nums bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
+                          {liveImc || '—'}
+                        </div>
+                      ) : (
+                        <input
+                          className={`${PAPER_CELL_INPUT} py-1.5 font-semibold tabular-nums`}
+                          disabled={!canEdit}
+                          value={draft[key] || ''}
+                          onChange={(e) =>
+                            isImcInput
+                              ? updateVitalAndImc(key as 'peso' | 'talla', e.target.value)
+                              : patch(key, e.target.value)
+                          }
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* F. EXAMEN FÍSICO REGIONAL */}
+              <div className={PAPER_BLOCK}>
+                <div className={PAPER_SEC_BAR}>F. EXAMEN FÍSICO REGIONAL</div>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 text-center text-[9.5px] font-bold py-0.5`}>
+                  REGIONES
+                </div>
+                <div className="grid grid-cols-5 border-b border-slate-700 divide-x divide-slate-700">
+                  <div>
+                    {renderRegionGroup('1')}
+                    {renderRegionGroup('2')}
+                  </div>
+                  <div>
+                    {renderRegionGroup('3')}
+                    {renderRegionGroup('4')}
+                  </div>
+                  <div>
+                    {renderRegionGroup('5')}
+                    {renderRegionGroup('6')}
+                    {renderRegionGroup('7')}
+                  </div>
+                  <div>
+                    {renderRegionGroup('8')}
+                    {renderRegionGroup('9')}
+                    {renderRegionGroup('10')}
+                  </div>
+                  <div>
+                    {renderRegionGroup('11', true)}
+                    {renderRegionGroup('12', true)}
+                    {renderRegionGroup('13', true)}
+                  </div>
+                </div>
+                <div className="border-b border-slate-700 px-2 py-0.5 text-[8.5px] font-semibold">
+                  SI EXISTE EVIDENCIA DE PATOLOGÍA MARCAR CON &quot;X&quot; Y DESCRIBIR EN LA SIGUIENTE SECCIÓN COLOCANDO EL NUMERAL
+                </div>
+                <textarea rows={3} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} placeholder="Descripción de hallazgos patológicos..." value={draft.examenFisicoDesc || ''} onChange={(e) => patch('examenFisicoDesc', e.target.value)} />
+                <div className="flex items-start gap-2 px-2 py-1">
+                  <span className="text-[10px] font-bold pt-1 shrink-0">Observación:</span>
+                  <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={draft.examenFisicoObs || ''} onChange={(e) => patch('examenFisicoObs', e.target.value)} />
+                </div>
+              </div>
+
+              <div className="flex justify-between text-[10px] font-bold text-slate-600 dark:text-slate-400 px-1 pt-0.5">
+                <span>SNS-MSP / Form. E.O / 2025</span>
+                <span>EVALUACIÓN OCUPACIONAL 1/3</span>
+              </div>
+            </div>
           </div>
+        );
+      })()}
 
-          {/* Opciones predeterminadas Sección G (Obrero, Supervisor, personalizadas) */}
-          <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/30 p-3 space-y-2.5">
+      {/* ===================== PÁGINA 2: SECCIÓN G (FORMATO OFICIAL) ===================== */}
+      {showP2 && (
+        <div className="space-y-2.5">
+          {/* Controles compactos de perfiles predeterminados para la matriz G */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-800 dark:text-indigo-200">
-                Perfiles predeterminados (clic para autorrellenar)
+                Perfiles predeterminados Sección G ({kpis.riskCount} casillas marcadas)
               </span>
-              <div className="inline-flex rounded-lg border border-indigo-200 dark:border-indigo-800 overflow-hidden text-[10px] font-bold">
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-indigo-200 dark:border-indigo-800 overflow-hidden text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setRiskApplyMode('replace')}
+                    className={`px-2 py-0.5 cursor-pointer ${
+                      riskApplyMode === 'replace'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Reemplazar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRiskApplyMode('merge')}
+                    className={`px-2 py-0.5 cursor-pointer ${
+                      riskApplyMode === 'merge'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Sumar
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setRiskApplyMode('replace')}
-                  className={`px-2 py-0.5 ${
-                    riskApplyMode === 'replace'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
+                  disabled={!canEdit || kpis.riskCount === 0}
+                  onClick={() => patch('factoresRiesgo', {})}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
                 >
-                  Reemplazar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRiskApplyMode('merge')}
-                  className={`px-2 py-0.5 ${
-                    riskApplyMode === 'merge'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  Sumar
+                  Limpiar matriz
                 </button>
               </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 items-center">
               {riskPresets.map((preset) => (
                 <div
                   key={preset.id}
-                  className="inline-flex items-center rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs"
+                  className="inline-flex items-center rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-950 overflow-hidden"
                 >
                   <button
                     type="button"
                     disabled={!canEdit}
                     onClick={() => handleApplyRiskPreset(preset)}
-                    className="px-2.5 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 disabled:opacity-50"
+                    className="px-2.5 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 disabled:opacity-50 cursor-pointer"
                   >
                     {preset.name}{' '}
                     <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
@@ -2054,475 +2006,453 @@ export function FormEo2025Dashboard({
                       type="button"
                       title={`Eliminar opción ${preset.name}`}
                       onClick={() => handleDeleteRiskPreset(preset.id)}
-                      className="px-1.5 py-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 border-l border-indigo-100 dark:border-indigo-900"
+                      className="px-1.5 py-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 border-l border-indigo-100 dark:border-indigo-900 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
               ))}
+              {canEdit && (
+                <div className="flex items-center gap-1.5 ml-auto">
+                  <input
+                    type="text"
+                    value={riskPresetName}
+                    onChange={(e) => setRiskPresetName(e.target.value)}
+                    placeholder="Guardar perfil actual como..."
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] min-w-[180px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentRiskPreset}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    Guardar
+                  </button>
+                </div>
+              )}
             </div>
-            {canEdit && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
-                  type="text"
-                  value={riskPresetName}
-                  onChange={(e) => setRiskPresetName(e.target.value)}
-                  placeholder="Nombre de nueva opción (ej. Soldador, Bodega)..."
-                  className={`${INPUT_CLS} flex-1 min-w-[200px]`}
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveCurrentRiskPreset}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  Guardar matriz actual
-                </button>
-              </div>
-            )}
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-            <table className="w-full text-[11px] border-collapse">
-              <thead className="bg-emerald-100/80 dark:bg-emerald-950/50 text-slate-800 dark:text-emerald-100 sticky top-0 z-10">
-                <tr>
-                  <th className="text-left px-2.5 py-2 border-b border-r border-slate-200 dark:border-slate-700 min-w-[260px]">
-                    Categoría / Factor de Riesgo
-                  </th>
-                  {[1, 2, 3, 4, 5, 6, 7].map((col) => (
-                    <th
-                      key={col}
-                      className="w-10 text-center py-2 border-b border-r border-slate-200 dark:border-slate-700 font-black"
-                    >
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {FORM_EO_RISK_GROUPS.map((group, gIdx) => (
-                  <Fragment key={`grp-${gIdx}`}>
-                    <tr className="bg-indigo-50/80 dark:bg-indigo-950/40">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm p-3 sm:p-5 overflow-x-auto">
+            <div className="min-w-[820px] max-w-[1000px] mx-auto space-y-2 text-slate-900 dark:text-slate-100">
+              <div className={PAPER_BLOCK}>
+                <div className={`${PAPER_SEC_BAR} text-center`}>
+                  G. FACTORES DE RIESGO DEL TRABAJO ACTUAL
+                </div>
+                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[10px]">
+                  <div className="col-span-5 flex flex-col divide-y divide-slate-700">
+                    <div className={`${PAPER_GREEN} px-2 py-1 font-bold text-center`}>PUESTO DE TRABAJO</div>
+                    <div className={`${PAPER_GREEN} px-2 py-1 font-bold text-center text-[9.5px]`}>
+                      ACTIVIDADES IMPORTANTES DENTRO DE LA JORNADA LABORAL
+                    </div>
+                  </div>
+                  <div className="col-span-7 flex flex-col divide-y divide-slate-700">
+                    <div className="px-2 py-1 font-bold text-center uppercase bg-white dark:bg-slate-950">
+                      {draft.puestoCiuo || selectedWorker.workerRole || '—'}
+                    </div>
+                    <div className={`grid grid-cols-7 divide-x divide-slate-700 ${PAPER_GREEN} font-black text-center`}>
+                      {[1, 2, 3, 4, 5, 6, 7].map((c) => (
+                        <div key={c} className="py-1">{c}</div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <table className="w-full text-[10px] border-collapse">
+                  <tbody>
+                    {FORM_EO_RISK_GROUPS.map((group, gIdx) =>
+                      group.items.map((item, iIdx) => {
+                        const prevSub = iIdx > 0 ? group.items[iIdx - 1].sub : undefined;
+                        const isFirstOfSub = item.sub && item.sub !== prevSub;
+                        const subRowSpan = item.sub
+                          ? group.items.slice(iIdx).findIndex((x) => x.sub !== item.sub)
+                          : 0;
+                        const resolvedSubSpan =
+                          subRowSpan === -1 ? group.items.length - iIdx : subRowSpan;
+                        const hasSubCol = group.category === 'DE SEGURIDAD';
+
+                        return (
+                          <tr
+                            key={`rg-${gIdx}-${iIdx}`}
+                            className="border-b border-slate-600/80 dark:border-slate-700"
+                          >
+                            {iIdx === 0 && (
+                              <td
+                                rowSpan={group.items.length}
+                                className={`w-[105px] ${PAPER_GREEN} border-r border-slate-700 px-1.5 py-1 font-bold text-center text-[9.5px] align-middle`}
+                              >
+                                {group.category}
+                              </td>
+                            )}
+                            {hasSubCol ? (
+                              isFirstOfSub ? (
+                                <td
+                                  rowSpan={resolvedSubSpan}
+                                  className={`w-[78px] ${PAPER_GREEN} border-r border-slate-700 px-1 py-1 font-bold text-center text-[8.5px] align-middle`}
+                                >
+                                  {item.sub}
+                                </td>
+                              ) : null
+                            ) : null}
+                            <td
+                              colSpan={hasSubCol ? 1 : 2}
+                              className={`${PAPER_GREEN} border-r border-slate-700 px-2 py-0.5 text-[9.5px] text-slate-900 dark:text-emerald-100`}
+                            >
+                              {item.label || 'OTROS ______'}
+                            </td>
+                            {[1, 2, 3, 4, 5, 6, 7].map((col) => {
+                              const k = formEoRiskKey(gIdx, iIdx, col);
+                              const active = Boolean(draft.factoresRiesgo?.[k]);
+                              return (
+                                <td
+                                  key={col}
+                                  className="w-[7.2%] p-0 border-r border-slate-600 last:border-r-0 text-center"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={!canEdit}
+                                    onClick={() => toggleRiskMark(gIdx, iIdx, col)}
+                                    className={`w-full h-[20px] flex items-center justify-center font-black text-[11px] cursor-pointer transition-colors ${
+                                      active
+                                        ? 'bg-emerald-100 dark:bg-emerald-900/60 text-slate-900 dark:text-emerald-100'
+                                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-transparent'
+                                    }`}
+                                  >
+                                    X
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })
+                    )}
+                    {/* Medidas Preventivas */}
+                    <tr>
                       <td
-                        colSpan={8}
-                        className="px-2.5 py-1 font-extrabold text-[10px] uppercase tracking-wide text-indigo-800 dark:text-indigo-200 border-b border-slate-200 dark:border-slate-700"
+                        colSpan={3}
+                        rowSpan={FORM_EO_PREVENTIVE_MEASURES.length}
+                        className={`${PAPER_GREEN} border-r border-slate-700 px-2 py-2 text-center font-extrabold text-[9.5px] align-middle`}
                       >
-                        {group.category}
+                        MEDIDAS PREVENTIVAS
+                      </td>
+                      <td
+                        colSpan={7}
+                        className="border-b border-slate-600 px-2 py-1 text-center text-[9.5px] font-semibold"
+                      >
+                        {FORM_EO_PREVENTIVE_MEASURES[0]}
                       </td>
                     </tr>
-                    {group.items.map((item, iIdx) => (
-                      <tr
-                        key={`r-${gIdx}-${iIdx}`}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800"
-                      >
-                        <td className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
-                          {item.sub && (
-                            <span className="inline-block mr-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                              {item.sub}
-                            </span>
-                          )}
-                          {item.label || 'Otro factor'}
+                    {FORM_EO_PREVENTIVE_MEASURES.slice(1).map((m) => (
+                      <tr key={m} className="border-b border-slate-600 last:border-b-0">
+                        <td
+                          colSpan={7}
+                          className="px-2 py-1 text-center text-[9.5px] font-semibold"
+                        >
+                          {m}
                         </td>
-                        {[1, 2, 3, 4, 5, 6, 7].map((col) => {
-                          const k = formEoRiskKey(gIdx, iIdx, col);
-                          const active = Boolean(draft.factoresRiesgo?.[k]);
-                          return (
-                            <td key={col} className="p-0 text-center border-r border-slate-200 dark:border-slate-700">
-                              <button
-                                type="button"
-                                disabled={!canEdit}
-                                onClick={() => toggleRiskMark(gIdx, iIdx, col)}
-                                className={`w-full h-7 flex items-center justify-center font-black transition-colors ${
-                                  active
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'text-transparent hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
-                                }`}
-                              >
-                                X
-                              </button>
-                            </td>
-                          );
-                        })}
                       </tr>
                     ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </tbody>
+                </table>
+              </div>
 
-          <div className="rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50 p-3">
-            <div className="text-[10px] font-extrabold uppercase text-emerald-800 dark:text-emerald-300 mb-1">
-              Medidas Preventivas (incluidas automáticamente en el PDF / Excel)
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1 text-[11px] text-slate-700 dark:text-slate-300">
-              {FORM_EO_PREVENTIVE_MEASURES.map((m) => (
-                <span key={m}>• {m}</span>
-              ))}
+              <div className="flex justify-between text-[10px] font-bold text-slate-600 dark:text-slate-400 px-1 pt-0.5">
+                <span>SNS-MSP / Form. E.O / 2025</span>
+                <span>EVALUACIÓN OCUPACIONAL 2/3</span>
+              </div>
             </div>
           </div>
-        </SectionCard>
+        </div>
       )}
 
-      {/* ===================== PÁGINA 3: SECCIONES H–O ===================== */}
+      {/* ===================== PÁGINA 3: SECCIONES H–P (FORMATO OFICIAL) ===================== */}
       {showP3 && (
-        <div className="space-y-4">
-          {/* H */}
-          <SectionCard code="H" title="Actividad Laboral / Incidentes / Accidentes / Enfermedades Ocupacionales" subtitle="Pág. 3">
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-[11px] min-w-[920px]">
-                <thead className="bg-emerald-50/80 dark:bg-emerald-950/30 text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300">
-                  <tr>
-                    <th className="px-2 py-2 text-left">Centro de Trabajo</th>
-                    <th className="px-2 py-2 text-left">Actividades</th>
-                    <th className="px-1 py-2">Ant.</th>
-                    <th className="px-1 py-2">Act.</th>
-                    <th className="px-2 py-2">Tiempo</th>
-                    <th className="px-1 py-2">Inc.</th>
-                    <th className="px-1 py-2">Acc.</th>
-                    <th className="px-1 py-2">Enf. P.</th>
-                    <th className="px-1 py-2">IESS SÍ</th>
-                    <th className="px-1 py-2">IESS NO</th>
-                    <th className="px-2 py-2">Fecha</th>
-                    <th className="px-2 py-2">Especificar</th>
-                    <th className="px-2 py-2">Observaciones</th>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm p-3 sm:p-5 overflow-x-auto">
+          <div className="min-w-[880px] max-w-[1000px] mx-auto space-y-2.5 text-slate-900 dark:text-slate-100">
+            {/* H. ACTIVIDAD LABORAL / INCIDENTES / ACCIDENTES / ENFERMEDADES OCUPACIONALES */}
+            <div className={PAPER_BLOCK}>
+              <div className={PAPER_SEC_BAR}>
+                H. ACTIVIDAD LABORAL / INCIDENTES / ACCIDENTES / ENFERMEDADES OCUPACIONALES
+              </div>
+              <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9px] font-bold`}>
+                ANTECEDENTES DE EMPLEOS ANTERIORES Y/O TRABAJO ACTUAL
+              </div>
+              <table className="w-full text-[9px] border-collapse">
+                <thead>
+                  <tr className={`${PAPER_GREEN} border-b border-slate-700 text-center font-bold`}>
+                    <th rowSpan={2} className="border-r border-slate-700 px-1.5 py-1 w-[14%]">CENTRO DE TRABAJO</th>
+                    <th rowSpan={2} className="border-r border-slate-700 px-1.5 py-1 w-[20%]">ACTIVIDADES QUE DESEMPEÑABA</th>
+                    <th colSpan={3} className="border-r border-slate-700 px-1 py-0.5 border-b border-slate-600">TRABAJO</th>
+                    <th colSpan={3} className="border-r border-slate-700 px-1 py-0.5 border-b border-slate-600">Accidentes / Enf. Profesionales</th>
+                    <th colSpan={5} className="px-1 py-0.5 border-b border-slate-600">CALIFICADO POR IESS</th>
+                  </tr>
+                  <tr className={`${PAPER_GREEN} border-b border-slate-700 text-center font-bold text-[8px]`}>
+                    <th className="border-r border-slate-600 px-0.5 py-1">ANT.</th>
+                    <th className="border-r border-slate-600 px-0.5 py-1">ACT.</th>
+                    <th className="border-r border-slate-700 px-1 py-1 w-[7%]">TIEMPO</th>
+                    <th className="border-r border-slate-600 px-0.5 py-1">INC.</th>
+                    <th className="border-r border-slate-600 px-0.5 py-1">ACC.</th>
+                    <th className="border-r border-slate-700 px-0.5 py-1">ENF. P.</th>
+                    <th className="border-r border-slate-600 px-0.5 py-1">SI</th>
+                    <th className="border-r border-slate-600 px-0.5 py-1">NO</th>
+                    <th className="border-r border-slate-600 px-1 py-1 w-[8%]">FECHA</th>
+                    <th className="border-r border-slate-600 px-1 py-1 w-[12%]">ESPECIFICAR</th>
+                    <th className="px-1 py-1 w-[12%]">OBSERVACIONES</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-slate-600">
                   {padArray(draft.actividadLaboral, 5, EMPTY_WORK_ROW).map((row, idx) => (
                     <tr key={idx}>
-                      <td className="p-1.5"><input className={INPUT_CLS} disabled={!canEdit} value={row.centro || ''} onChange={(e) => updateWorkRow(idx, { centro: e.target.value })} /></td>
-                      <td className="p-1.5"><input className={INPUT_CLS} disabled={!canEdit} value={row.actividades || ''} onChange={(e) => updateWorkRow(idx, { actividades: e.target.value })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.anterior)} onChange={(e) => updateWorkRow(idx, { anterior: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.actual)} onChange={(e) => updateWorkRow(idx, { actual: e.target.checked })} /></td>
-                      <td className="p-1.5 w-20"><input className={INPUT_CLS} disabled={!canEdit} value={row.tiempoTrabajo || ''} onChange={(e) => updateWorkRow(idx, { tiempoTrabajo: e.target.value })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.incidente)} onChange={(e) => updateWorkRow(idx, { incidente: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.accidente)} onChange={(e) => updateWorkRow(idx, { accidente: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.enfermedadProf)} onChange={(e) => updateWorkRow(idx, { enfermedadProf: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.calificadoSi)} onChange={(e) => updateWorkRow(idx, { calificadoSi: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(row.calificadoNo)} onChange={(e) => updateWorkRow(idx, { calificadoNo: e.target.checked })} /></td>
-                      <td className="p-1.5 w-24"><input className={INPUT_CLS} disabled={!canEdit} placeholder="aaaa/mm/dd" value={row.fecha || ''} onChange={(e) => updateWorkRow(idx, { fecha: e.target.value })} /></td>
-                      <td className="p-1.5"><input className={INPUT_CLS} disabled={!canEdit} value={row.especificar || ''} onChange={(e) => updateWorkRow(idx, { especificar: e.target.value })} /></td>
-                      <td className="p-1.5"><input className={INPUT_CLS} disabled={!canEdit} value={row.observaciones || ''} onChange={(e) => updateWorkRow(idx, { observaciones: e.target.value })} /></td>
+                      <td className="border-r border-slate-600 p-0"><input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={row.centro || ''} onChange={(e) => updateWorkRow(idx, { centro: e.target.value })} /></td>
+                      <td className="border-r border-slate-600 p-0"><input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={row.actividades || ''} onChange={(e) => updateWorkRow(idx, { actividades: e.target.value })} /></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { anterior: !row.anterior })} className="w-full py-1 font-black cursor-pointer">{row.anterior ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { actual: !row.actual })} className="w-full py-1 font-black cursor-pointer">{row.actual ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0"><input className={PAPER_CELL_INPUT} disabled={!canEdit} value={row.tiempoTrabajo || ''} onChange={(e) => updateWorkRow(idx, { tiempoTrabajo: e.target.value })} /></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { incidente: !row.incidente })} className="w-full py-1 font-black cursor-pointer">{row.incidente ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { accidente: !row.accidente })} className="w-full py-1 font-black cursor-pointer">{row.accidente ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { enfermedadProf: !row.enfermedadProf })} className="w-full py-1 font-black cursor-pointer">{row.enfermedadProf ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { calificadoSi: !row.calificadoSi })} className="w-full py-1 font-black cursor-pointer">{row.calificadoSi ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0 text-center"><button type="button" disabled={!canEdit} onClick={() => updateWorkRow(idx, { calificadoNo: !row.calificadoNo })} className="w-full py-1 font-black cursor-pointer">{row.calificadoNo ? 'X' : '\u00A0'}</button></td>
+                      <td className="border-r border-slate-600 p-0"><input className={PAPER_CELL_INPUT} disabled={!canEdit} placeholder="aaaa/mm/dd" value={row.fecha || ''} onChange={(e) => updateWorkRow(idx, { fecha: e.target.value })} /></td>
+                      <td className="border-r border-slate-600 p-0"><input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={row.especificar || ''} onChange={(e) => updateWorkRow(idx, { especificar: e.target.value })} /></td>
+                      <td className="p-0"><input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={row.observaciones || ''} onChange={(e) => updateWorkRow(idx, { observaciones: e.target.value })} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </SectionCard>
 
-          {/* I */}
-          <SectionCard code="I" title="Actividades Extra Laborales">
-            <div className="space-y-2">
+            {/* I. ACTIVIDADES EXTRA LABORALES */}
+            <div className={PAPER_BLOCK}>
+              <div className={PAPER_SEC_BAR}>I. ACTIVIDADES EXTRA LABORALES</div>
+              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+                <div className="col-span-9 py-1">TIPO DE ACTIVIDAD</div>
+                <div className="col-span-3 py-1">( FECHA ) aaaa/mm/dd</div>
+              </div>
               {padArray(draft.actividadesExtra, 2, EMPTY_EXTRA_ROW).map((row, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <div className="sm:col-span-3">
-                    <label className={LABEL_CLS}>Tipo de Actividad {idx + 1}</label>
-                    <input className={INPUT_CLS} disabled={!canEdit} value={row.tipo || ''} onChange={(e) => updateExtraRow(idx, { tipo: e.target.value })} />
-                  </div>
-                  <div>
-                    <label className={LABEL_CLS}>Fecha (aaaa/mm/dd)</label>
-                    <input className={INPUT_CLS} disabled={!canEdit} value={row.fecha || ''} onChange={(e) => updateExtraRow(idx, { fecha: e.target.value })} />
-                  </div>
+                <div key={idx} className="grid grid-cols-12 border-b border-slate-600 last:border-b-0 divide-x divide-slate-600">
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-9`} disabled={!canEdit} value={row.tipo || ''} onChange={(e) => updateExtraRow(idx, { tipo: e.target.value })} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-3`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={row.fecha || ''} onChange={(e) => updateExtraRow(idx, { fecha: e.target.value })} />
                 </div>
               ))}
             </div>
-          </SectionCard>
 
-          {/* J */}
-          <SectionCard code="J" title="Resultados de Exámenes Generales y Específicos">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Imagen, laboratorio y otros exámenes ocupacionales.
-              </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={handleImportExamsFromEmo}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold hover:bg-emerald-100 disabled:opacity-50"
-                >
-                  <RefreshCw className="w-3 h-3" /> Importar de último EMO
-                </button>
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={addExamRow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  <Plus className="w-3 h-3" /> Agregar fila
-                </button>
-              </div>
-            </div>
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-xs">
-                <thead className="bg-emerald-50/80 dark:bg-emerald-950/30 text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300">
-                  <tr>
-                    <th className="px-2.5 py-2 text-left w-1/3">Nombre del Examen</th>
-                    <th className="px-2 py-2 text-left w-32">Fecha</th>
-                    <th className="px-2.5 py-2 text-left">Resultados</th>
-                    <th className="px-2 py-2 w-10" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {(draft.examenes || [EMPTY_EXAM_ROW()]).map((ex, idx) => (
-                    <tr key={idx}>
-                      <td className="p-1.5">
-                        <input className={INPUT_CLS} disabled={!canEdit} value={ex.nombre || ''} onChange={(e) => updateExamRow(idx, { nombre: e.target.value })} />
-                      </td>
-                      <td className="p-1.5">
-                        <input className={INPUT_CLS} disabled={!canEdit} placeholder="aaaa/mm/dd" value={ex.fecha || ''} onChange={(e) => updateExamRow(idx, { fecha: e.target.value })} />
-                      </td>
-                      <td className="p-1.5">
-                        <input className={INPUT_CLS} disabled={!canEdit} value={ex.resultado || ''} onChange={(e) => updateExamRow(idx, { resultado: e.target.value })} />
-                      </td>
-                      <td className="p-1.5 text-center">
-                        <button
-                          type="button"
-                          disabled={!canEdit}
-                          onClick={() => removeExamRow(idx)}
-                          className="p-1 rounded hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-400 hover:text-rose-600 disabled:opacity-40"
-                          title="Eliminar fila"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div>
-              <label className={LABEL_CLS}>Observaciones (Exámenes)</label>
-              <input className={INPUT_CLS} disabled={!canEdit} value={draft.examenesObs || ''} onChange={(e) => patch('examenesObs', e.target.value)} />
-            </div>
-          </SectionCard>
-
-          {/* K */}
-          <SectionCard
-            code="K"
-            title="Diagnóstico (CIE-10)"
-            subtitle="Escribe código o descripción para autocompletar · PRE: Presuntivo · DEF: Definitivo"
-          >
-            <div className="overflow-visible rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-xs">
-                <thead className="bg-emerald-50/80 dark:bg-emerald-950/30 text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300">
-                  <tr>
-                    <th className="px-2 py-2 w-10">#</th>
-                    <th className="px-2 py-2 text-left w-32">CIE-10</th>
-                    <th className="px-2 py-2 text-left">Descripción</th>
-                    <th className="px-2 py-2 w-14">PRE</th>
-                    <th className="px-2 py-2 w-14">DEF</th>
-                    <th className="px-2 py-2 w-10" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {padArray(draft.diagnosticos, 7, EMPTY_DX_ROW).map((dx, idx) => {
-                    const showCieDrop =
-                      activeCieSuggest?.rowIdx === idx && activeCieSuggest.field === 'cie';
-                    const showDescDrop =
-                      activeCieSuggest?.rowIdx === idx && activeCieSuggest.field === 'desc';
-                    const suggestionsCie = showCieDrop
-                      ? getCieSuggestions(dx.cie || '', 'cie')
-                      : [];
-                    const suggestionsDesc = showDescDrop
-                      ? getCieSuggestions(dx.desc || '', 'desc')
-                      : [];
-
-                    return (
-                      <tr key={idx}>
-                        <td className="p-1.5 text-center font-bold text-slate-500">{idx + 1}</td>
-                        <td className="p-1.5 relative">
-                          <input
-                            className={INPUT_CLS}
-                            disabled={!canEdit}
-                            placeholder="Ej. Z00.0"
-                            value={dx.cie || ''}
-                            onFocus={() => setActiveCieSuggest({ rowIdx: idx, field: 'cie' })}
-                            onBlur={() =>
-                              setTimeout(() => {
-                                setActiveCieSuggest((cur) =>
-                                  cur?.rowIdx === idx && cur.field === 'cie' ? null : cur
-                                );
-                              }, 160)
-                            }
-                            onChange={(e) => {
-                              updateDxRow(idx, { cie: e.target.value.toUpperCase() });
-                              setActiveCieSuggest({ rowIdx: idx, field: 'cie' });
-                            }}
-                          />
-                          {showCieDrop && suggestionsCie.length > 0 && (
-                            <div className="absolute left-1.5 top-full z-30 mt-0.5 w-80 max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
-                              {suggestionsCie.map((s) => (
-                                <button
-                                  key={`${s.code}-${s.desc}`}
-                                  type="button"
-                                  onMouseDown={(ev) => {
-                                    ev.preventDefault();
-                                    updateDxRow(idx, { cie: s.code, desc: s.desc });
-                                    setActiveCieSuggest(null);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-start gap-2"
-                                >
-                                  <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
-                                    {s.code}
-                                  </span>
-                                  <span className="text-[11px] text-slate-700 dark:text-slate-200 line-clamp-2">
-                                    {s.desc}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-1.5 relative">
-                          <input
-                            className={INPUT_CLS}
-                            disabled={!canEdit}
-                            placeholder="Buscar diagnóstico o escribir descripción..."
-                            value={dx.desc || ''}
-                            onFocus={() => setActiveCieSuggest({ rowIdx: idx, field: 'desc' })}
-                            onBlur={() =>
-                              setTimeout(() => {
-                                setActiveCieSuggest((cur) =>
-                                  cur?.rowIdx === idx && cur.field === 'desc' ? null : cur
-                                );
-                              }, 160)
-                            }
-                            onChange={(e) => {
-                              updateDxRow(idx, { desc: e.target.value });
-                              setActiveCieSuggest({ rowIdx: idx, field: 'desc' });
-                            }}
-                          />
-                          {showDescDrop && suggestionsDesc.length > 0 && (
-                            <div className="absolute left-1.5 right-1.5 top-full z-30 mt-0.5 max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
-                              {suggestionsDesc.map((s) => (
-                                <button
-                                  key={`${s.code}-${s.desc}`}
-                                  type="button"
-                                  onMouseDown={(ev) => {
-                                    ev.preventDefault();
-                                    updateDxRow(idx, { cie: s.code, desc: s.desc });
-                                    setActiveCieSuggest(null);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-start gap-2"
-                                >
-                                  <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
-                                    {s.code}
-                                  </span>
-                                  <span className="text-[11px] text-slate-700 dark:text-slate-200">
-                                    {s.desc}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-1.5 text-center">
-                          <input type="checkbox" disabled={!canEdit} checked={Boolean(dx.pre)} onChange={(e) => updateDxRow(idx, { pre: e.target.checked })} />
-                        </td>
-                        <td className="p-1.5 text-center">
-                          <input type="checkbox" disabled={!canEdit} checked={Boolean(dx.def)} onChange={(e) => updateDxRow(idx, { def: e.target.checked })} />
-                        </td>
-                        <td className="p-1.5 text-center">
-                          {canEdit && dx.cie?.trim() && dx.desc?.trim() && (
-                            <button
-                              type="button"
-                              title="Guardar este CIE-10 en el catálogo"
-                              onClick={() => handleSaveCustomCie(dx)}
-                              className="p-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400"
-                            >
-                              <BookmarkPlus className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Catálogo activo: <strong>{mergedCieCatalog.length}</strong> códigos CIE-10 guardados (incluye los del sistema y los que agregues con el ícono de guardar).
-            </p>
-          </SectionCard>
-
-          {/* L */}
-          <SectionCard code="L" title="Aptitud Médica para el Trabajo">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {(
-                [
-                  ['APTO', 'APTO', 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'],
-                  ['OBSERVACION', 'APTO EN OBSERVACIÓN', 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200'],
-                  ['LIMITACIONES', 'APTO CON LIMITACIONES', 'border-orange-400 bg-orange-50 text-orange-800 dark:bg-orange-950/50 dark:text-orange-200'],
-                  ['NO_APTO', 'NO APTO', 'border-rose-400 bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200'],
-                ] as const
-              ).map(([val, label, activeCls]) => {
-                const selected = draft.aptitud === val;
-                return (
-                  <button
-                    key={val}
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() => patch('aptitud', selected ? '' : val)}
-                    className={`px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-all ${
-                      selected
-                        ? activeCls
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-slate-300'
-                    }`}
-                  >
-                    {selected ? `✓ ${label}` : label}
-                  </button>
-                );
-              })}
-            </div>
-            <div>
-              <label className={LABEL_CLS}>Observaciones de Aptitud / Limitaciones</label>
-              <textarea
-                rows={2}
-                className={INPUT_CLS}
-                disabled={!canEdit}
-                value={draft.aptitudObs || ''}
-                onChange={(e) => patch('aptitudObs', e.target.value)}
-              />
-            </div>
-          </SectionCard>
-
-          {/* M */}
-          <SectionCard
-            code="M"
-            title="Recomendaciones y/o Tratamiento"
-            subtitle="Escribe libremente o haz clic en las opciones preguardadas para insertarlas"
-          >
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {recPresets.map((rp) => (
-                  <div
-                    key={rp.id}
-                    className="inline-flex items-center rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 overflow-hidden"
-                  >
+            {/* J. RESULTADOS DE EXÁMENES GENERALES Y ESPECÍFICOS */}
+            <div className={PAPER_BLOCK}>
+              <div className={`${PAPER_SEC_BAR} flex flex-wrap items-center justify-between gap-2`}>
+                <span>J. RESULTADOS DE EXÁMENES GENERALES Y ESPECÍFICOS DE ACUERDO AL RIESGO Y PUESTO DE TRABAJO (IMAGEN, LABORATORIO Y OTROS)</span>
+                {canEdit && (
+                  <span className="inline-flex items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={!canEdit}
-                      onClick={() => handleInsertRecPreset(rp)}
-                      title={rp.text}
-                      className="px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50"
+                      onClick={handleImportExamsFromEmo}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-bold cursor-pointer"
                     >
-                      + {rp.label}
+                      <RefreshCw className="w-2.5 h-2.5" /> Importar EMO
                     </button>
+                    <button
+                      type="button"
+                      onClick={addExamRow}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[9.5px] font-bold cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" /> Fila
+                    </button>
+                  </span>
+                )}
+              </div>
+              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+                <div className="col-span-3 py-1">NOMBRE DEL EXAMEN</div>
+                <div className="col-span-2 py-1">FECHA aaaa/mm/dd</div>
+                <div className="col-span-7 py-1">RESULTADOS</div>
+              </div>
+              {(draft.examenes || [EMPTY_EXAM_ROW()]).map((ex, idx) => (
+                <div key={idx} className="grid grid-cols-12 border-b border-slate-600 divide-x divide-slate-600 items-center">
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-3`} disabled={!canEdit} value={ex.nombre || ''} onChange={(e) => updateExamRow(idx, { nombre: e.target.value })} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-2`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={ex.fecha || ''} onChange={(e) => updateExamRow(idx, { fecha: e.target.value })} />
+                  <div className="col-span-7 flex items-center">
+                    <input className={`${PAPER_CELL_INPUT_LEFT} flex-1`} disabled={!canEdit} value={ex.resultado || ''} onChange={(e) => updateExamRow(idx, { resultado: e.target.value })} />
                     {canEdit && (
                       <button
                         type="button"
-                        title={`Eliminar opción ${rp.label}`}
-                        onClick={() => handleDeleteRecPreset(rp.id)}
-                        className="px-1.5 py-1 text-emerald-600/60 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 border-l border-emerald-200/70 dark:border-emerald-800"
+                        onClick={() => removeExamRow(idx)}
+                        className="px-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Eliminar fila"
                       >
-                        <X className="w-3 h-3" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     )}
                   </div>
-                ))}
+                </div>
+              ))}
+              <div className="flex items-center gap-2 px-2 py-1">
+                <span className="text-[9.5px] font-bold shrink-0">OBSERVACIONES:</span>
+                <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={draft.examenesObs || ''} onChange={(e) => patch('examenesObs', e.target.value)} />
+              </div>
+            </div>
+
+            {/* K. DIAGNÓSTICO */}
+            <div className={PAPER_BLOCK}>
+              <div className={`${PAPER_SEC_BAR} flex items-center justify-between`}>
+                <span>K. DIAGNÓSTICO</span>
+                <span className="text-[9px] font-bold">PRE: PRESUNTIVO &nbsp; DEF: DEFINITIVO</span>
+              </div>
+              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+                <div className="col-span-2 py-1">CIE-10</div>
+                <div className="col-span-8 py-1">DESCRIPCIÓN</div>
+                <div className="col-span-1 py-1">PRE</div>
+                <div className="col-span-1 py-1">DEF</div>
+              </div>
+              {padArray(draft.diagnosticos, 7, EMPTY_DX_ROW).map((dx, idx) => {
+                const showCieDrop =
+                  activeCieSuggest?.rowIdx === idx && activeCieSuggest.field === 'cie';
+                const showDescDrop =
+                  activeCieSuggest?.rowIdx === idx && activeCieSuggest.field === 'desc';
+                const suggestionsCie = showCieDrop ? getCieSuggestions(dx.cie || '', 'cie') : [];
+                const suggestionsDesc = showDescDrop ? getCieSuggestions(dx.desc || '', 'desc') : [];
+                return (
+                  <div key={idx} className="grid grid-cols-12 border-b border-slate-600 last:border-b-0 divide-x divide-slate-600 items-stretch relative">
+                    <div className="col-span-2 flex items-center relative">
+                      <span className="w-5 text-center text-[9.5px] font-bold text-slate-600 dark:text-slate-400 shrink-0">{idx + 1}</span>
+                      <input
+                        className={`${PAPER_CELL_INPUT} flex-1 uppercase`}
+                        disabled={!canEdit}
+                        placeholder="Ej. Z00.0"
+                        value={dx.cie || ''}
+                        onFocus={() => setActiveCieSuggest({ rowIdx: idx, field: 'cie' })}
+                        onBlur={() => setTimeout(() => setActiveCieSuggest((cur) => (cur?.rowIdx === idx && cur.field === 'cie' ? null : cur)), 160)}
+                        onChange={(e) => {
+                          updateDxRow(idx, { cie: e.target.value.toUpperCase() });
+                          setActiveCieSuggest({ rowIdx: idx, field: 'cie' });
+                        }}
+                      />
+                      {showCieDrop && suggestionsCie.length > 0 && (
+                        <div className="absolute left-0 top-full z-30 mt-0.5 w-80 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                          {suggestionsCie.map((s) => (
+                            <button
+                              key={`${s.code}-${s.desc}`}
+                              type="button"
+                              onMouseDown={(ev) => {
+                                ev.preventDefault();
+                                updateDxRow(idx, { cie: s.code, desc: s.desc });
+                                setActiveCieSuggest(null);
+                              }}
+                              className="w-full px-2.5 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-start gap-2"
+                            >
+                              <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0 text-[10px]">{s.code}</span>
+                              <span className="text-[10px] text-slate-700 dark:text-slate-200 line-clamp-2">{s.desc}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="col-span-8 flex items-center relative">
+                      <input
+                        className={`${PAPER_CELL_INPUT_LEFT} flex-1`}
+                        disabled={!canEdit}
+                        placeholder="Buscar diagnóstico CIE-10 o escribir..."
+                        value={dx.desc || ''}
+                        onFocus={() => setActiveCieSuggest({ rowIdx: idx, field: 'desc' })}
+                        onBlur={() => setTimeout(() => setActiveCieSuggest((cur) => (cur?.rowIdx === idx && cur.field === 'desc' ? null : cur)), 160)}
+                        onChange={(e) => {
+                          updateDxRow(idx, { desc: e.target.value });
+                          setActiveCieSuggest({ rowIdx: idx, field: 'desc' });
+                        }}
+                      />
+                      {canEdit && dx.cie?.trim() && dx.desc?.trim() && (
+                        <button
+                          type="button"
+                          title="Guardar este CIE-10 en el catálogo"
+                          onClick={() => handleSaveCustomCie(dx)}
+                          className="px-1.5 text-emerald-600 hover:text-emerald-700 cursor-pointer shrink-0"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {showDescDrop && suggestionsDesc.length > 0 && (
+                        <div className="absolute left-0 right-0 top-full z-30 mt-0.5 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                          {suggestionsDesc.map((s) => (
+                            <button
+                              key={`${s.code}-${s.desc}`}
+                              type="button"
+                              onMouseDown={(ev) => {
+                                ev.preventDefault();
+                                updateDxRow(idx, { cie: s.code, desc: s.desc });
+                                setActiveCieSuggest(null);
+                              }}
+                              className="w-full px-2.5 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-start gap-2"
+                            >
+                              <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0 text-[10px]">{s.code}</span>
+                              <span className="text-[10px] text-slate-700 dark:text-slate-200">{s.desc}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => updateDxRow(idx, { pre: !dx.pre })}
+                      className={`col-span-1 flex items-center justify-center font-black text-xs cursor-pointer ${dx.pre ? 'text-rose-600 dark:text-rose-400' : 'text-transparent'}`}
+                    >
+                      X
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => updateDxRow(idx, { def: !dx.def })}
+                      className={`col-span-1 flex items-center justify-center font-black text-xs cursor-pointer ${dx.def ? 'text-rose-600 dark:text-rose-400' : 'text-transparent'}`}
+                    >
+                      X
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* L. APTITUD MÉDICA PARA EL TRABAJO */}
+            <div className={PAPER_BLOCK}>
+              <div className={PAPER_SEC_BAR}>L. APTITUD MÉDICA PARA EL TRABAJO</div>
+              <div className="grid grid-cols-4 border-b border-slate-700 divide-x divide-slate-700">
+                {(
+                  [
+                    ['APTO', 'APTO'],
+                    ['OBSERVACION', 'APTO EN OBSERVACIÓN'],
+                    ['LIMITACIONES', 'APTO CON LIMITACIONES'],
+                    ['NO_APTO', 'NO APTO'],
+                  ] as const
+                ).map(([val, label]) => {
+                  const selected = draft.aptitud === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => patch('aptitud', selected ? '' : val)}
+                      className="flex items-stretch cursor-pointer disabled:cursor-default"
+                    >
+                      <span className={`flex-1 ${PAPER_GREEN} px-2 py-2 text-[10px] font-bold flex items-center justify-center text-center leading-tight border-r border-slate-700`}>
+                        {label}
+                      </span>
+                      <span className={`w-10 flex items-center justify-center font-black text-sm ${selected ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                        {selected ? 'X' : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-start gap-2 px-2 py-1">
+                <span className="text-[9.5px] font-bold pt-1 shrink-0">OBSERVACIONES:</span>
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} resize-y`} disabled={!canEdit} value={draft.aptitudObs || ''} onChange={(e) => patch('aptitudObs', e.target.value)} />
+              </div>
+            </div>
+
+            {/* M. RECOMENDACIONES Y/O TRATAMIENTO */}
+            <div className={PAPER_BLOCK}>
+              <div className={`${PAPER_SEC_BAR} flex flex-wrap items-center justify-between gap-2`}>
+                <span>M. RECOMENDACIONES Y/O TRATAMIENTO</span>
                 {canEdit && (
                   <button
                     type="button"
@@ -2532,142 +2462,137 @@ export function FormEo2025Dashboard({
                         setNewRecText(draft.recomendaciones.trim());
                       }
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-bold cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> Nueva opción
+                    <Plus className="w-2.5 h-2.5" /> Nueva opción
                   </button>
                 )}
               </div>
-
+              <div className="px-2 py-1.5 border-b border-slate-300 dark:border-slate-700 flex flex-wrap items-center gap-1.5 bg-slate-50/70 dark:bg-slate-950/40">
+                {recPresets.map((rp) => (
+                  <div
+                    key={rp.id}
+                    className="inline-flex items-center rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => handleInsertRecPreset(rp)}
+                      title={rp.text}
+                      className="px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      + {rp.label}
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecPreset(rp.id)}
+                        className="px-1 text-emerald-600/60 hover:text-rose-600 border-l border-emerald-200 dark:border-emerald-800 cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
               {showNewRecForm && canEdit && (
-                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-slate-50 dark:bg-slate-950 p-3 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={newRecLabel}
-                      onChange={(e) => setNewRecLabel(e.target.value)}
-                      placeholder="Nombre corto (ej. Audiometría)"
-                      className={INPUT_CLS}
-                    />
-                    <input
-                      type="text"
-                      value={newRecText}
-                      onChange={(e) => setNewRecText(e.target.value)}
-                      placeholder="Texto completo de la recomendación..."
-                      className={`${INPUT_CLS} sm:col-span-2`}
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowNewRecForm(false)}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAddRecPreset}
-                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold"
-                    >
-                      Guardar opción
-                    </button>
-                  </div>
+                <div className="p-2 border-b border-slate-400 bg-slate-50 dark:bg-slate-950 flex flex-wrap gap-2 items-center">
+                  <input type="text" value={newRecLabel} onChange={(e) => setNewRecLabel(e.target.value)} placeholder="Nombre corto..." className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] bg-white dark:bg-slate-900" />
+                  <input type="text" value={newRecText} onChange={(e) => setNewRecText(e.target.value)} placeholder="Texto completo..." className="flex-1 min-w-[200px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] bg-white dark:bg-slate-900" />
+                  <button type="button" onClick={() => setShowNewRecForm(false)} className="px-2 py-1 rounded border border-slate-300 text-[10px] font-bold cursor-pointer">Cancelar</button>
+                  <button type="button" onClick={handleAddRecPreset} className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer">Guardar</button>
                 </div>
               )}
-
-              <textarea
-                rows={4}
-                className={INPUT_CLS}
-                disabled={!canEdit}
-                placeholder="Escribe recomendaciones o tratamiento, o haz clic en las opciones preguardadas arriba..."
-                value={draft.recomendaciones || ''}
-                onChange={(e) => patch('recomendaciones', e.target.value)}
-              />
+              <textarea rows={4} className={`${PAPER_CELL_INPUT_LEFT} resize-y py-1.5`} disabled={!canEdit} placeholder="Escriba las recomendaciones y/o tratamiento..." value={draft.recomendaciones || ''} onChange={(e) => patch('recomendaciones', e.target.value)} />
             </div>
-          </SectionCard>
 
-          {/* N */}
-          <SectionCard code="N" title="Retiro (Evaluación)">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Se realiza la evaluación</label>
-                <div className="flex gap-2">
-                  {(['SI', 'NO', 'NA'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
+            {/* N. RETIRO (evaluación) */}
+            <div className={PAPER_BLOCK}>
+              <div className={PAPER_SEC_BAR}>N. RETIRO (evaluación)</div>
+              {(
+                [
+                  ['retiroRealiza', 'SE REALIZA LA EVALUACIÓN'],
+                  ['retiroRelacionada', 'LA CONDICIÓN DE SALUD ESTA RELACIONADA CON EL TRABAJO'],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[9.5px] items-stretch">
+                  <div className={`col-span-5 ${PAPER_GREEN} px-2 py-1 font-bold flex items-center`}>
+                    {label}
+                  </div>
+                  {(['SI', 'NO', 'NA'] as const).map((opt) => {
+                    const active = draft[key] === opt;
+                    const optLbl = opt === 'NA' ? 'N/A' : opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => patch(key, opt)}
+                        className="col-span-2 flex items-stretch cursor-pointer disabled:cursor-default"
+                        style={{ gridColumn: opt === 'NA' ? 'span 3 / span 3' : 'span 2 / span 2' }}
+                      >
+                        <span className={`flex-1 ${PAPER_GREEN} px-1.5 py-1 font-bold flex items-center border-r border-slate-600`}>
+                          {optLbl}
+                        </span>
+                        <span className={`w-10 flex items-center justify-center font-black ${active ? 'bg-emerald-100 dark:bg-emerald-900/60' : ''}`}>
+                          {active ? (opt === 'NA' ? 'N/A' : 'X') : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              <div className="flex items-start gap-2 px-2 py-1">
+                <span className="text-[9.5px] font-bold pt-1 shrink-0">Observación:</span>
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} resize-y`} disabled={!canEdit} value={draft.retiroObs || ''} onChange={(e) => patch('retiroObs', e.target.value)} />
+              </div>
+            </div>
+
+            {/* O. DATOS DEL PROFESIONAL Y P. FIRMA DEL TRABAJADOR */}
+            <div className="grid grid-cols-12 gap-4">
+              <div className={`col-span-9 ${PAPER_BLOCK}`}>
+                <div className={PAPER_SEC_BAR}>O. DATOS DEL PROFESIONAL</div>
+                <div className="grid grid-cols-12 min-h-[56px] divide-x divide-slate-700">
+                  <div className={`col-span-2 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center justify-center text-center leading-tight`}>
+                    NOMBRES Y APELLIDOS DEL PROFESIONAL
+                  </div>
+                  <div className="col-span-4 flex items-center">
+                    <textarea
                       disabled={!canEdit}
-                      onClick={() => patch('retiroRealiza', opt)}
-                      className={`px-3.5 py-1.5 rounded-lg border text-xs font-bold ${
-                        draft.retiroRealiza === opt
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt === 'NA' ? 'N/A' : opt}
-                    </button>
-                  ))}
+                      rows={2}
+                      value={draft.medicoNombre || ''}
+                      onChange={(e) => patch('medicoNombre', e.target.value)}
+                      className={`${PAPER_CELL_INPUT} uppercase resize-none`}
+                    />
+                  </div>
+                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9px] font-bold flex items-center justify-center text-center leading-tight`}>
+                    CÓDIGO MÉDICO
+                  </div>
+                  <div className="col-span-2 flex items-center">
+                    <input
+                      className={PAPER_CELL_INPUT}
+                      disabled={!canEdit}
+                      value={draft.medicoCodigo || ''}
+                      onChange={(e) => patch('medicoCodigo', e.target.value)}
+                    />
+                  </div>
+                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9px] font-bold flex items-center justify-center text-center leading-tight`}>
+                    FIRMA Y SELLO
+                  </div>
+                  <div className="col-span-2 bg-white dark:bg-slate-950/40" />
                 </div>
               </div>
-              <div>
-                <label className={LABEL_CLS}>La condición de salud está relacionada con el trabajo</label>
-                <div className="flex gap-2">
-                  {(['SI', 'NO', 'NA'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() => patch('retiroRelacionada', opt)}
-                      className={`px-3.5 py-1.5 rounded-lg border text-xs font-bold ${
-                        draft.retiroRelacionada === opt
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt === 'NA' ? 'N/A' : opt}
-                    </button>
-                  ))}
-                </div>
+              <div className={`col-span-3 ${PAPER_BLOCK} flex flex-col`}>
+                <div className={PAPER_SEC_BAR}>P. FIRMA DEL TRABAJADOR</div>
+                <div className="flex-1 min-h-[56px] bg-white dark:bg-slate-950/40" />
               </div>
             </div>
-            <div>
-              <label className={LABEL_CLS}>Observación (Retiro)</label>
-              <textarea
-                rows={2}
-                className={INPUT_CLS}
-                disabled={!canEdit}
-                value={draft.retiroObs || ''}
-                onChange={(e) => patch('retiroObs', e.target.value)}
-              />
-            </div>
-          </SectionCard>
 
-          {/* O */}
-          <SectionCard code="O" title="Datos del Profesional">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={LABEL_CLS}>Nombres y Apellidos del Profesional</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="Ej. DR. ANDRES JESUS RIVERO NARANJO"
-                  value={draft.medicoNombre || ''}
-                  onChange={(e) => patch('medicoNombre', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={LABEL_CLS}>Código Médico</label>
-                <input
-                  className={INPUT_CLS}
-                  disabled={!canEdit}
-                  placeholder="Ej. 1758472334"
-                  value={draft.medicoCodigo || ''}
-                  onChange={(e) => patch('medicoCodigo', e.target.value)}
-                />
-              </div>
+            <div className="flex justify-between text-[10px] font-bold text-slate-600 dark:text-slate-400 px-1 pt-0.5">
+              <span>SNS-MSP / Form. E.O / 2025</span>
+              <span>EVALUACIÓN OCUPACIONAL 3/3</span>
             </div>
-          </SectionCard>
+          </div>
         </div>
       )}
     </div>
