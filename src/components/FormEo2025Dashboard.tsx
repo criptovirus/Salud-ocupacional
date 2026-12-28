@@ -2038,83 +2038,138 @@ export function FormEo2025Dashboard({
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm p-3 sm:p-5 overflow-x-auto">
             <div className="min-w-[820px] max-w-[1000px] mx-auto space-y-2 text-slate-900 dark:text-slate-100">
               <div className={PAPER_BLOCK}>
-                <div className={`${PAPER_SEC_BAR} text-center`}>
-                  G. FACTORES DE RIESGO DEL TRABAJO ACTUAL
-                </div>
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[10px]">
-                  <div className="col-span-5 flex flex-col divide-y divide-slate-700">
-                    <div className={`${PAPER_GREEN} px-2 py-1 font-bold text-center`}>PUESTO DE TRABAJO</div>
-                    <div className={`${PAPER_GREEN} px-2 py-1 font-bold text-center text-[9.5px]`}>
-                      ACTIVIDADES IMPORTANTES DENTRO DE LA JORNADA LABORAL
-                    </div>
-                  </div>
-                  <div className="col-span-7 flex flex-col divide-y divide-slate-700">
-                    <div className="px-2 py-1 font-bold text-center uppercase bg-white dark:bg-slate-950">
-                      {draft.puestoCiuo || selectedWorker.workerRole || '—'}
-                    </div>
-                    <div className={`grid grid-cols-7 divide-x divide-slate-700 ${PAPER_GREEN} font-black text-center`}>
-                      {[1, 2, 3, 4, 5, 6, 7].map((c) => (
-                        <div key={c} className="py-1">{c}</div>
+                <table className="w-full table-fixed border-collapse text-[10px]">
+                  <colgroup>
+                    <col style={{ width: '10.65%' }} />
+                    <col style={{ width: '8.37%' }} />
+                    <col style={{ width: '23.02%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                    <col style={{ width: '8.28%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th
+                        colSpan={10}
+                        className={`${PAPER_SEC_BAR} text-center`}
+                      >
+                        G. FACTORES DE RIESGO DEL TRABAJO ACTUAL
+                      </th>
+                    </tr>
+                    <tr className="border-b border-slate-700 dark:border-slate-500">
+                      <th
+                        colSpan={3}
+                        className={`${PAPER_SEC_BAR} border-r border-slate-700 dark:border-slate-500 text-center`}
+                      >
+                        PUESTO DE TRABAJO
+                      </th>
+                      <th
+                        colSpan={7}
+                        className="px-2 py-1 font-bold text-center uppercase bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 break-words"
+                      >
+                        {draft.puestoCiuo || selectedWorker.workerRole || '—'}
+                      </th>
+                    </tr>
+                    <tr className="border-b border-slate-700 dark:border-slate-500">
+                      <th
+                        colSpan={3}
+                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-2 py-1 font-bold text-center text-[9.5px] leading-tight text-slate-900 dark:text-emerald-100`}
+                      >
+                        ACTIVIDADES IMPORTANTES DENTRO DE LA JORNADA LABORAL
+                      </th>
+                      {[1, 2, 3, 4, 5, 6, 7].map((c, idx) => (
+                        <th
+                          key={c}
+                          className={`${PAPER_GREEN} py-1 font-black text-center text-[10px] text-slate-900 dark:text-emerald-100 ${
+                            idx < 6 ? 'border-r border-slate-700 dark:border-slate-500' : ''
+                          }`}
+                        >
+                          {c}
+                        </th>
                       ))}
-                    </div>
-                  </div>
-                </div>
-
-                <table className="w-full text-[10px] border-collapse">
+                    </tr>
+                  </thead>
                   <tbody>
                     {FORM_EO_RISK_GROUPS.map((group, gIdx) =>
                       group.items.map((item, iIdx) => {
                         const prevSub = iIdx > 0 ? group.items[iIdx - 1].sub : undefined;
-                        const isFirstOfSub = item.sub && item.sub !== prevSub;
+                        const isFirstOfSub = Boolean(item.sub && item.sub !== prevSub);
                         const subRowSpan = item.sub
                           ? group.items.slice(iIdx).findIndex((x) => x.sub !== item.sub)
                           : 0;
                         const resolvedSubSpan =
                           subRowSpan === -1 ? group.items.length - iIdx : subRowSpan;
                         const hasSubCol = group.category === 'DE SEGURIDAD';
+                        const isLastRowOfGroup = iIdx === group.items.length - 1;
+                        const isFirstRowOfGroup = iIdx === 0;
 
                         return (
                           <tr
                             key={`rg-${gIdx}-${iIdx}`}
-                            className="border-b border-slate-600/80 dark:border-slate-700"
+                            className={`${
+                              isFirstRowOfGroup && gIdx > 0
+                                ? 'border-t border-slate-700 dark:border-slate-500'
+                                : ''
+                            } ${
+                              isLastRowOfGroup
+                                ? 'border-b border-slate-700 dark:border-slate-500'
+                                : 'border-b border-slate-600/80 dark:border-slate-700'
+                            }`}
                           >
-                            {iIdx === 0 && (
+                            {isFirstRowOfGroup && (
                               <td
                                 rowSpan={group.items.length}
-                                className={`w-[105px] ${PAPER_GREEN} border-r border-slate-700 px-1.5 py-1 font-bold text-center text-[9.5px] align-middle`}
+                                className={`${PAPER_GREEN} border-r border-b border-slate-700 dark:border-slate-500 px-1 py-1 font-bold text-center text-[9.5px] leading-tight align-middle text-slate-900 dark:text-emerald-100 break-words`}
                               >
                                 {group.category}
                               </td>
                             )}
-                            {hasSubCol ? (
-                              isFirstOfSub ? (
-                                <td
-                                  rowSpan={resolvedSubSpan}
-                                  className={`w-[78px] ${PAPER_GREEN} border-r border-slate-700 px-1 py-1 font-bold text-center text-[8.5px] align-middle`}
-                                >
-                                  {item.sub}
-                                </td>
-                              ) : null
-                            ) : null}
+                            {hasSubCol && isFirstOfSub && (
+                              <td
+                                rowSpan={resolvedSubSpan}
+                                className={`${PAPER_GREEN} border-r ${
+                                  iIdx + resolvedSubSpan === group.items.length
+                                    ? 'border-b border-slate-700 dark:border-slate-500'
+                                    : 'border-b border-slate-600/80 dark:border-slate-700'
+                                } px-0.5 py-1 font-bold text-center text-[8.5px] leading-tight align-middle text-slate-900 dark:text-emerald-100`}
+                              >
+                                {item.sub === 'MECÁNICOS' ? (
+                                  <span className="inline-block [writing-mode:vertical-rl] rotate-180 tracking-wider">
+                                    {item.sub}
+                                  </span>
+                                ) : (
+                                  item.sub
+                                )}
+                              </td>
+                            )}
                             <td
                               colSpan={hasSubCol ? 1 : 2}
-                              className={`${PAPER_GREEN} border-r border-slate-700 px-2 py-0.5 text-[9.5px] text-slate-900 dark:text-emerald-100`}
+                              className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-1.5 py-0.5 text-[9.5px] leading-tight text-center align-middle text-slate-900 dark:text-emerald-100 break-words`}
                             >
-                              {item.label || 'OTROS ______'}
+                              {item.label || '\u00A0'}
                             </td>
-                            {[1, 2, 3, 4, 5, 6, 7].map((col) => {
+                            {[1, 2, 3, 4, 5, 6, 7].map((col, cIdx) => {
                               const k = formEoRiskKey(gIdx, iIdx, col);
                               const active = Boolean(draft.factoresRiesgo?.[k]);
                               return (
                                 <td
                                   key={col}
-                                  className="w-[7.2%] p-0 border-r border-slate-600 last:border-r-0 text-center"
+                                  className={`p-0 h-[22px] align-middle text-center bg-white dark:bg-slate-950 ${
+                                    cIdx < 6
+                                      ? 'border-r border-slate-600/90 dark:border-slate-700'
+                                      : ''
+                                  }`}
                                 >
                                   <button
                                     type="button"
                                     disabled={!canEdit}
                                     onClick={() => toggleRiskMark(gIdx, iIdx, col)}
-                                    className={`w-full h-[20px] flex items-center justify-center font-black text-[11px] cursor-pointer transition-colors ${
+                                    aria-label={`${item.label || item.sub || group.category} - actividad ${col}`}
+                                    className={`w-full h-full min-h-[22px] flex items-center justify-center font-black text-[11px] cursor-pointer transition-colors ${
                                       active
                                         ? 'bg-emerald-100 dark:bg-emerald-900/60 text-slate-900 dark:text-emerald-100'
                                         : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-transparent'
@@ -2130,26 +2185,33 @@ export function FormEo2025Dashboard({
                       })
                     )}
                     {/* Medidas Preventivas */}
-                    <tr>
+                    <tr className="border-t border-slate-700 dark:border-slate-500 border-b border-slate-600/80 dark:border-slate-700">
                       <td
                         colSpan={3}
                         rowSpan={FORM_EO_PREVENTIVE_MEASURES.length}
-                        className={`${PAPER_GREEN} border-r border-slate-700 px-2 py-2 text-center font-extrabold text-[9.5px] align-middle`}
+                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-2 py-2 text-center font-extrabold text-[9.5px] align-middle text-slate-900 dark:text-emerald-100`}
                       >
                         MEDIDAS PREVENTIVAS
                       </td>
                       <td
                         colSpan={7}
-                        className="border-b border-slate-600 px-2 py-1 text-center text-[9.5px] font-semibold"
+                        className="px-2 py-1 text-center text-[9.5px] font-semibold bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                       >
                         {FORM_EO_PREVENTIVE_MEASURES[0]}
                       </td>
                     </tr>
-                    {FORM_EO_PREVENTIVE_MEASURES.slice(1).map((m) => (
-                      <tr key={m} className="border-b border-slate-600 last:border-b-0">
+                    {FORM_EO_PREVENTIVE_MEASURES.slice(1).map((m, mIdx) => (
+                      <tr
+                        key={m}
+                        className={
+                          mIdx < FORM_EO_PREVENTIVE_MEASURES.length - 2
+                            ? 'border-b border-slate-600/80 dark:border-slate-700'
+                            : ''
+                        }
+                      >
                         <td
                           colSpan={7}
-                          className="px-2 py-1 text-center text-[9.5px] font-semibold"
+                          className="px-2 py-1 text-center text-[9.5px] font-semibold bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                         >
                           {m}
                         </td>
