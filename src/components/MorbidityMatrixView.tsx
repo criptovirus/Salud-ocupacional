@@ -7,7 +7,7 @@ import {
   type FormEvent,
 } from 'react';
 import { Chart, registerables } from 'chart.js';
-import { ChevronDown, Database, Package, Plus, Trash2, X } from 'lucide-react';
+import { Calendar, ChevronDown, Database, Package, Plus, Trash2, X } from 'lucide-react';
 import { EditableText } from './EditableText';
 import { SegmentedTabs } from './SegmentedTabs';
 import {
@@ -374,7 +374,9 @@ export function MorbidityMatrixView({
   const [invPickerQuery, setInvPickerQuery] = useState<string>('');
   const [invPickerDropdownOpen, setInvPickerDropdownOpen] = useState<boolean>(false);
   const [invPickerBatchId, setInvPickerBatchId] = useState<string>('');
+  const [invPickerManualExpiry, setInvPickerManualExpiry] = useState<string>('');
   const [invPickerQty, setInvPickerQty] = useState<string>('1');
+  const [editingUsageExpiryIdx, setEditingUsageExpiryIdx] = useState<number | null>(null);
 
   const patCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const areaCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1425,7 +1427,9 @@ export function MorbidityMatrixView({
     setInvPickerQuery('');
     setInvPickerDropdownOpen(false);
     setInvPickerBatchId('');
+    setInvPickerManualExpiry('');
     setInvPickerQty('1');
+    setEditingUsageExpiryIdx(null);
     setModalOpen(true);
   };
 
@@ -1470,7 +1474,9 @@ export function MorbidityMatrixView({
     setInvPickerQuery('');
     setInvPickerDropdownOpen(false);
     setInvPickerBatchId('');
+    setInvPickerManualExpiry('');
     setInvPickerQty('1');
+    setEditingUsageExpiryIdx(null);
     setModalOpen(true);
   };
 
@@ -2963,16 +2969,49 @@ export function MorbidityMatrixView({
                   const exactMatch = queryNorm
                     ? inStockItems.find((it) => normalizeSearch(it.name) === queryNorm)
                     : undefined;
+                  const formatExpiryEs = (iso?: string): string => {
+                    if (!iso) return '';
+                    const clean = iso.slice(0, 10);
+                    const parts = clean.split('-');
+                    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+                    return clean;
+                  };
+                  const getAvailableBatches = (item?: InventoryItem) => {
+                    if (!item) return [];
+                    const realBatches = Array.isArray(item.batches)
+                      ? item.batches.filter((b) => (Number(b.quantity) || 0) > 0)
+                      : [];
+                    const source =
+                      realBatches.length > 0
+                        ? realBatches
+                        : item.stock > 0 && (item.lote || item.expiryDate)
+                          ? [
+                              {
+                                id: `legacy_${item.id}`,
+                                quantity: item.stock,
+                                ...(item.lote ? { lote: item.lote } : {}),
+                                ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+                              },
+                            ]
+                          : [];
+                    return [...source].sort((a, b) => {
+                      if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+                      if (a.expiryDate) return -1;
+                      if (b.expiryDate) return 1;
+                      return 0;
+                    });
+                  };
                   const selectedInv =
                     inventoryItems.find((i) => i.id === invPickerItemId) || exactMatch;
-                  const selectedBatches =
-                    selectedInv && Array.isArray(selectedInv.batches)
-                      ? selectedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
-                      : [];
+                  const selectedBatches = getAvailableBatches(selectedInv);
                   const handleSelectInvItem = (item: InventoryItem) => {
+                    const batches = getAvailableBatches(item);
                     setInvPickerItemId(item.id);
                     setInvPickerQuery(item.name);
-                    setInvPickerBatchId('');
+                    setInvPickerManualExpiry('');
+                    setInvPickerBatchId(
+                      batches.length === 1 ? batches[0].id : ''
+                    );
                     setInvPickerDropdownOpen(false);
                   };
                   const handleAddInventoryUsage = () => {
@@ -2998,10 +3037,16 @@ export function MorbidityMatrixView({
                       );
                       return;
                     }
-                    const resolvedBatches = Array.isArray(resolvedInv.batches)
-                      ? resolvedInv.batches.filter((b) => (Number(b.quantity) || 0) > 0)
-                      : [];
-                    const chosenBatch = resolvedBatches.find((b) => b.id === invPickerBatchId);
+                    const resolvedBatches = getAvailableBatches(resolvedInv);
+                    const isManualExpiry =
+                      invPickerBatchId === '__manual__' || resolvedBatches.length === 0;
+                    const chosenBatch = !isManualExpiry
+                      ? resolvedBatches.find((b) => b.id === invPickerBatchId) ||
+                        (resolvedBatches.length === 1 ? resolvedBatches[0] : undefined)
+                      : undefined;
+                    const chosenExpiry = isManualExpiry
+                      ? invPickerManualExpiry.trim()
+                      : chosenBatch?.expiryDate || '';
                     const newUsage: Md19InventoryUsage = {
                       itemId: resolvedInv.id,
                       itemName: resolvedInv.name,
@@ -3011,11 +3056,9 @@ export function MorbidityMatrixView({
                         ? {
                             batchId: chosenBatch.id,
                             ...(chosenBatch.lote ? { lote: chosenBatch.lote } : {}),
-                            ...(chosenBatch.expiryDate
-                              ? { expiryDate: chosenBatch.expiryDate }
-                              : {}),
                           }
                         : {}),
+                      ...(chosenExpiry ? { expiryDate: chosenExpiry.slice(0, 10) } : {}),
                       deducted: false,
                     };
                     setFormState((p) => {
@@ -3037,6 +3080,7 @@ export function MorbidityMatrixView({
                     setInvPickerDropdownOpen(false);
                     setInvPickerQty('1');
                     setInvPickerBatchId('');
+                    setInvPickerManualExpiry('');
                   };
 
                   return (
@@ -3056,6 +3100,7 @@ export function MorbidityMatrixView({
                               setInvPickerQuery(nextVal);
                               setInvPickerItemId('');
                               setInvPickerBatchId('');
+                              setInvPickerManualExpiry('');
                               setInvPickerDropdownOpen(true);
                             }}
                             onKeyDown={(e) => {
@@ -3077,6 +3122,7 @@ export function MorbidityMatrixView({
                                 setInvPickerQuery('');
                                 setInvPickerItemId('');
                                 setInvPickerBatchId('');
+                                setInvPickerManualExpiry('');
                                 setInvPickerDropdownOpen(true);
                               }}
                               title="Limpiar"
@@ -3092,28 +3138,38 @@ export function MorbidityMatrixView({
                                   Sin coincidencias con stock disponible en Inventario.
                                 </div>
                               ) : (
-                                matchingItems.slice(0, 40).map((it) => (
-                                  <button
-                                    key={it.id}
-                                    type="button"
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      handleSelectInvItem(it);
-                                    }}
-                                    className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 cursor-pointer transition hover:bg-emerald-50 dark:hover:bg-emerald-950/40 ${
-                                      selectedInv?.id === it.id
-                                        ? 'bg-emerald-50/80 dark:bg-emerald-950/50 font-semibold'
-                                        : ''
-                                    }`}
-                                  >
-                                    <span className="truncate text-slate-800 dark:text-slate-100">
-                                      {it.name}
-                                    </span>
-                                    <span className="shrink-0 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                      {it.stock} {it.unit}
-                                    </span>
-                                  </button>
-                                ))
+                                matchingItems.slice(0, 40).map((it) => {
+                                  const itBatches = getAvailableBatches(it);
+                                  const nearestExp = itBatches.find((b) => b.expiryDate)?.expiryDate;
+                                  return (
+                                    <button
+                                      key={it.id}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        handleSelectInvItem(it);
+                                      }}
+                                      className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 cursor-pointer transition hover:bg-emerald-50 dark:hover:bg-emerald-950/40 ${
+                                        selectedInv?.id === it.id
+                                          ? 'bg-emerald-50/80 dark:bg-emerald-950/50 font-semibold'
+                                          : ''
+                                      }`}
+                                    >
+                                      <span className="min-w-0 truncate text-slate-800 dark:text-slate-100">
+                                        {it.name}
+                                        {nearestExp && (
+                                          <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                            (Cad: {formatExpiryEs(nearestExp)}
+                                            {itBatches.length > 1 ? ` · ${itBatches.length} lotes` : ''})
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="shrink-0 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                        {it.stock} {it.unit}
+                                      </span>
+                                    </button>
+                                  );
+                                })
                               )}
                             </div>
                           )}
@@ -3142,67 +3198,192 @@ export function MorbidityMatrixView({
                         </button>
                       </div>
 
-                      {selectedBatches.length > 1 && (
-                        <select
-                          value={invPickerBatchId}
-                          onChange={(e) => setInvPickerBatchId(e.target.value)}
-                          className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
-                        >
-                          <option value="">
-                            Lote automático (primero lo más próximo a vencer)
-                          </option>
-                          {selectedBatches.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.quantity} {selectedInv?.unit} ·{' '}
-                              {b.lote ? `Lote ${b.lote}` : 'Sin lote'} ·{' '}
-                              {b.expiryDate ? `Cad: ${b.expiryDate}` : 'Sin cad.'}
-                            </option>
-                          ))}
-                        </select>
+                      {selectedInv && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <label className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-900 dark:text-emerald-200 shrink-0">
+                            <Calendar className="w-3 h-3" />
+                            <span>Fecha de caducidad:</span>
+                          </label>
+                          {selectedBatches.length > 0 ? (
+                            <select
+                              value={invPickerBatchId}
+                              onChange={(e) => {
+                                setInvPickerBatchId(e.target.value);
+                                if (e.target.value !== '__manual__') {
+                                  setInvPickerManualExpiry('');
+                                }
+                              }}
+                              className="flex-1 min-w-[190px] px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
+                            >
+                              {selectedBatches.length > 1 && (
+                                <option value="">
+                                  Automático (próximo a vencer)
+                                </option>
+                              )}
+                              {selectedBatches.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.expiryDate
+                                    ? `Cad: ${formatExpiryEs(b.expiryDate)}`
+                                    : 'Sin fecha de caducidad'}{' '}
+                                  · {b.quantity} {selectedInv.unit}
+                                  {b.lote ? ` · Lote ${b.lote}` : ''}
+                                </option>
+                              ))}
+                              <option value="__manual__">Otra fecha manual...</option>
+                            </select>
+                          ) : null}
+                          {(selectedBatches.length === 0 || invPickerBatchId === '__manual__') && (
+                            <input
+                              type="date"
+                              value={invPickerManualExpiry}
+                              onChange={(e) => setInvPickerManualExpiry(e.target.value)}
+                              title="Elegir fecha de caducidad"
+                              className="flex-1 min-w-[140px] max-w-[175px] px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px]"
+                            />
+                          )}
+                        </div>
                       )}
 
                       {formState.inventoryUsed.length > 0 && (
                         <div className="space-y-1 pt-0.5">
-                          {formState.inventoryUsed.map((u, idx) => (
-                            <div
-                              key={`${u.itemId}-${idx}`}
-                              className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]"
-                            >
-                              <div className="min-w-0 truncate">
-                                <span className="font-bold text-slate-800 dark:text-slate-100">
-                                  {u.quantity} {u.unit}
-                                </span>{' '}
-                                · {u.itemName}
-                                {(u.lote || u.expiryDate) && (
-                                  <span className="text-slate-500 dark:text-slate-400">
-                                    {' '}
-                                    ({[u.lote ? `Lote ${u.lote}` : '', u.expiryDate ? `Cad ${u.expiryDate}` : '']
-                                      .filter(Boolean)
-                                      .join(' · ')})
-                                  </span>
+                          {formState.inventoryUsed.map((u, idx) => {
+                            const rowInv = inventoryItems.find((i) => i.id === u.itemId);
+                            const rowBatches = getAvailableBatches(rowInv);
+                            const isEditingExpiry = editingUsageExpiryIdx === idx;
+                            return (
+                              <div
+                                key={`${u.itemId}-${idx}`}
+                                className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0 truncate">
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                      {u.quantity} {u.unit}
+                                    </span>{' '}
+                                    · {u.itemName}
+                                    {(u.lote || u.expiryDate) && (
+                                      <span className="text-slate-500 dark:text-slate-400">
+                                        {' '}
+                                        ({[
+                                          u.lote ? `Lote ${u.lote}` : '',
+                                          u.expiryDate ? `Cad: ${formatExpiryEs(u.expiryDate)}` : '',
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingUsageExpiryIdx(isEditingExpiry ? null : idx)
+                                      }
+                                      title="Elegir o cambiar fecha de caducidad"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-[10px] font-semibold cursor-pointer transition"
+                                    >
+                                      <Calendar className="w-3 h-3" />
+                                      <span>{u.expiryDate ? 'Caducidad' : 'Elegir cad.'}</span>
+                                    </button>
+                                    {u.deducted ? (
+                                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                                        Descontado
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingUsageExpiryIdx(null);
+                                          setFormState((p) => ({
+                                            ...p,
+                                            inventoryUsed: p.inventoryUsed.filter(
+                                              (_, i) => i !== idx
+                                            ),
+                                          }));
+                                        }}
+                                        className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                                        title="Quitar"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {isEditingExpiry && (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                                    {rowBatches.length > 0 && (
+                                      <select
+                                        value={
+                                          rowBatches.some((b) => b.id === u.batchId)
+                                            ? u.batchId || ''
+                                            : ''
+                                        }
+                                        onChange={(e) => {
+                                          const pickedId = e.target.value;
+                                          const b = rowBatches.find((x) => x.id === pickedId);
+                                          if (!b) return;
+                                          setFormState((p) => ({
+                                            ...p,
+                                            inventoryUsed: p.inventoryUsed.map((row, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...row,
+                                                    ...(!row.deducted ? { batchId: b.id } : {}),
+                                                    ...(b.lote ? { lote: b.lote } : {}),
+                                                    ...(b.expiryDate
+                                                      ? { expiryDate: b.expiryDate }
+                                                      : {}),
+                                                  }
+                                                : row
+                                            ),
+                                          }));
+                                        }}
+                                        className="flex-1 min-w-[170px] px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px]"
+                                      >
+                                        <option value="">Elegir lote registrado...</option>
+                                        {rowBatches.map((b) => (
+                                          <option key={b.id} value={b.id}>
+                                            {b.expiryDate
+                                              ? `Cad: ${formatExpiryEs(b.expiryDate)}`
+                                              : 'Sin fecha de caducidad'}{' '}
+                                            · {b.quantity} {u.unit}
+                                            {b.lote ? ` · Lote ${b.lote}` : ''}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <input
+                                      type="date"
+                                      value={u.expiryDate ? u.expiryDate.slice(0, 10) : ''}
+                                      onChange={(e) => {
+                                        const nextDate = e.target.value;
+                                        setFormState((p) => ({
+                                          ...p,
+                                          inventoryUsed: p.inventoryUsed.map((row, i) => {
+                                            if (i !== idx) return row;
+                                            const copy = { ...row };
+                                            if (nextDate) copy.expiryDate = nextDate;
+                                            else delete copy.expiryDate;
+                                            return copy;
+                                          }),
+                                        }));
+                                      }}
+                                      title="Fecha de caducidad manual"
+                                      className="px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingUsageExpiryIdx(null)}
+                                      className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Listo
+                                    </button>
+                                  </div>
                                 )}
                               </div>
-                              {u.deducted ? (
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
-                                  Descontado
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setFormState((p) => ({
-                                      ...p,
-                                      inventoryUsed: p.inventoryUsed.filter((_, i) => i !== idx),
-                                    }))
-                                  }
-                                  className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                                  title="Quitar"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
