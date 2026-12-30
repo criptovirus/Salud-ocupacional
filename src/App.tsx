@@ -3782,8 +3782,20 @@ export default function App() {
         lote?: string;
         expiryDate?: string;
       }>;
+      previousUsages?: Array<{
+        itemId: string;
+        itemName: string;
+        unit: string;
+        quantity: number;
+        batchId?: string;
+        lote?: string;
+        expiryDate?: string;
+      }>;
     }) => {
-      if (!payload.usages || payload.usages.length === 0) return;
+      const nextList = Array.isArray(payload.usages) ? payload.usages : [];
+      const prevList = Array.isArray(payload.previousUsages) ? payload.previousUsages : [];
+      if (nextList.length === 0 && prevList.length === 0) return;
+
       const nowIso = new Date().toISOString();
       const fecha = payload.fecha || nowIso.slice(0, 10);
       const hora = payload.hora || new Date().toTimeString().slice(0, 5);
@@ -3791,104 +3803,237 @@ export default function App() {
         payload.area ? ` (${payload.area})` : ''
       }`;
 
+      type UsageSummary = {
+        qty: number;
+        batchId?: string;
+        lote?: string;
+        expiryDate?: string;
+        itemName: string;
+        unit: string;
+      };
+      const prevByItem = new Map<string, UsageSummary>();
+      prevList.forEach((u) => {
+        const q = Math.max(0, Number(u.quantity) || 0);
+        if (!u.itemId || q <= 0) return;
+        const cur = prevByItem.get(u.itemId);
+        prevByItem.set(u.itemId, {
+          qty: (cur?.qty || 0) + q,
+          batchId: u.batchId || cur?.batchId,
+          lote: u.lote || cur?.lote,
+          expiryDate: u.expiryDate || cur?.expiryDate,
+          itemName: u.itemName || cur?.itemName || '',
+          unit: u.unit || cur?.unit || 'Unidad',
+        });
+      });
+
+      const nextByItem = new Map<string, UsageSummary>();
+      nextList.forEach((u) => {
+        const q = Math.max(0, Number(u.quantity) || 0);
+        if (!u.itemId || q <= 0) return;
+        const cur = nextByItem.get(u.itemId);
+        nextByItem.set(u.itemId, {
+          qty: (cur?.qty || 0) + q,
+          batchId: u.batchId || cur?.batchId,
+          lote: u.lote || cur?.lote,
+          expiryDate: u.expiryDate || cur?.expiryDate,
+          itemName: u.itemName || cur?.itemName || '',
+          unit: u.unit || cur?.unit || 'Unidad',
+        });
+      });
+
+      const allItemIds = new Set<string>([...prevByItem.keys(), ...nextByItem.keys()]);
       const itemsMap = new Map(inventoryItemsRef.current.map((it) => [it.id, { ...it }]));
       const newMovements: InventoryMovement[] = [];
       let deductedCount = 0;
+      let restoredCount = 0;
+      let moveSeq = 0;
 
-      payload.usages.forEach((req, idx) => {
-        const inv = itemsMap.get(req.itemId);
+      allItemIds.forEach((itemId) => {
+        const inv = itemsMap.get(itemId);
         if (!inv) return;
+        const prevInfo = prevByItem.get(itemId);
+        const nextInfo = nextByItem.get(itemId);
+        const prevQty = prevInfo?.qty || 0;
+        const nextQty = nextInfo?.qty || 0;
+        const delta = nextQty - prevQty;
+        if (delta === 0) return;
+
         const stockBefore = Number(inv.stock) || 0;
-        const qty = Math.max(0, Number(req.quantity) || 0);
-        if (qty <= 0) return;
-        const stockAfter = Math.max(0, stockBefore - qty);
 
-        let loggedLote = req.lote;
-        let loggedExpiry = req.expiryDate;
+        if (delta > 0) {
+          const qty = delta;
+          const stockAfter = Math.max(0, stockBefore - qty);
+          let loggedLote = nextInfo?.lote;
+          let loggedExpiry = nextInfo?.expiryDate;
 
-        // Deduct from batches (specific batch first, then FEFO nearest expiry)
-        const existingBatches = Array.isArray(inv.batches)
-          ? inv.batches.map((b) => ({ ...b })).filter((b) => (Number(b.quantity) || 0) > 0)
-          : inv.stock > 0 && (inv.lote || inv.expiryDate)
-            ? [
-                {
-                  id: `legacy_${inv.id}`,
-                  quantity: inv.stock,
-                  ...(inv.lote ? { lote: inv.lote } : {}),
-                  ...(inv.expiryDate ? { expiryDate: inv.expiryDate } : {}),
-                },
-              ]
-            : [];
+          // Deduct from batches (specific batch first, then FEFO nearest expiry)
+          const existingBatches = Array.isArray(inv.batches)
+            ? inv.batches.map((b) => ({ ...b })).filter((b) => (Number(b.quantity) || 0) > 0)
+            : inv.stock > 0 && (inv.lote || inv.expiryDate)
+              ? [
+                  {
+                    id: `legacy_${inv.id}`,
+                    quantity: inv.stock,
+                    ...(inv.lote ? { lote: inv.lote } : {}),
+                    ...(inv.expiryDate ? { expiryDate: inv.expiryDate } : {}),
+                  },
+                ]
+              : [];
 
-        if (existingBatches.length > 0) {
-          let remaining = qty;
-          if (req.batchId) {
-            const targetIdx = existingBatches.findIndex((b) => b.id === req.batchId);
-            if (targetIdx >= 0) {
-              const chosen = existingBatches[targetIdx];
-              loggedLote = chosen.lote || loggedLote;
-              loggedExpiry = chosen.expiryDate || loggedExpiry;
-              const take = Math.min(remaining, chosen.quantity);
-              existingBatches[targetIdx] = {
-                ...chosen,
-                quantity: chosen.quantity - take,
+          if (existingBatches.length > 0) {
+            let remaining = qty;
+            if (nextInfo?.batchId) {
+              const targetIdx = existingBatches.findIndex((b) => b.id === nextInfo.batchId);
+              if (targetIdx >= 0) {
+                const chosen = existingBatches[targetIdx];
+                loggedLote = chosen.lote || loggedLote;
+                loggedExpiry = chosen.expiryDate || loggedExpiry;
+                const take = Math.min(remaining, chosen.quantity);
+                existingBatches[targetIdx] = {
+                  ...chosen,
+                  quantity: chosen.quantity - take,
+                };
+                remaining -= take;
+              }
+            }
+            existingBatches.sort((a, b) => {
+              if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+              if (a.expiryDate) return -1;
+              if (b.expiryDate) return 1;
+              return 0;
+            });
+            for (let i = 0; i < existingBatches.length && remaining > 0; i += 1) {
+              if (existingBatches[i].quantity <= 0) continue;
+              if (!loggedLote && existingBatches[i].lote) loggedLote = existingBatches[i].lote;
+              if (!loggedExpiry && existingBatches[i].expiryDate) {
+                loggedExpiry = existingBatches[i].expiryDate;
+              }
+              const take = Math.min(remaining, existingBatches[i].quantity);
+              existingBatches[i] = {
+                ...existingBatches[i],
+                quantity: existingBatches[i].quantity - take,
               };
               remaining -= take;
             }
+            const cleaned = existingBatches.filter((b) => b.quantity > 0);
+            inv.batches = cleaned.length > 0 ? cleaned : undefined;
+            inv.lote = cleaned[0]?.lote;
+            inv.expiryDate = cleaned[0]?.expiryDate;
           }
-          existingBatches.sort((a, b) => {
-            if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
-            if (a.expiryDate) return -1;
-            if (b.expiryDate) return 1;
-            return 0;
+
+          inv.stock = stockAfter;
+          inv.updatedAt = nowIso;
+          itemsMap.set(inv.id, inv);
+
+          newMovements.push({
+            id: `mov_md19_${Date.now()}_${moveSeq++}`,
+            itemId: inv.id,
+            itemName: inv.name,
+            unit: inv.unit,
+            type: 'salida',
+            quantity: qty,
+            stockBefore,
+            stockAfter,
+            fecha,
+            hora,
+            destination: destLabel,
+            ...(loggedLote ? { lote: loggedLote } : {}),
+            ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
+            responsible: currentUser?.fullName || currentUser?.email || 'SSO',
+            reference: `Atención MD-19 (${payload.recordId})`,
+            notes:
+              prevQty > 0
+                ? `Ajuste por edición de atención médica de ${payload.workerName} (${prevQty} → ${nextQty} ${inv.unit})`
+                : `Medicamento/insumo entregado en atención médica de ${payload.workerName} (${fecha})`,
+            createdBy: currentUser?.email || currentUser?.uid || 'sso',
+            createdAt: nowIso,
           });
-          for (let i = 0; i < existingBatches.length && remaining > 0; i += 1) {
-            if (existingBatches[i].quantity <= 0) continue;
-            if (!loggedLote && existingBatches[i].lote) loggedLote = existingBatches[i].lote;
-            if (!loggedExpiry && existingBatches[i].expiryDate) {
-              loggedExpiry = existingBatches[i].expiryDate;
+          deductedCount += 1;
+        } else {
+          // delta < 0: restore units back to inventory
+          const restoreQty = Math.abs(delta);
+          const stockAfter = stockBefore + restoreQty;
+          const loggedLote = prevInfo?.lote;
+          const loggedExpiry = prevInfo?.expiryDate;
+
+          const hasStructuredBatches = Array.isArray(inv.batches) && inv.batches.length > 0;
+          if (hasStructuredBatches || loggedLote || loggedExpiry) {
+            const existingBatches = Array.isArray(inv.batches)
+              ? inv.batches.map((b) => ({ ...b }))
+              : stockBefore > 0 && (inv.lote || inv.expiryDate)
+                ? [
+                    {
+                      id: `legacy_${inv.id}`,
+                      quantity: stockBefore,
+                      ...(inv.lote ? { lote: inv.lote } : {}),
+                      ...(inv.expiryDate ? { expiryDate: inv.expiryDate } : {}),
+                    },
+                  ]
+                : [];
+            let matchIdx = -1;
+            if (prevInfo?.batchId) {
+              matchIdx = existingBatches.findIndex((b) => b.id === prevInfo.batchId);
             }
-            const take = Math.min(remaining, existingBatches[i].quantity);
-            existingBatches[i] = {
-              ...existingBatches[i],
-              quantity: existingBatches[i].quantity - take,
-            };
-            remaining -= take;
+            if (matchIdx < 0 && (loggedExpiry || loggedLote)) {
+              matchIdx = existingBatches.findIndex(
+                (b) =>
+                  (b.expiryDate || '') === (loggedExpiry || '') &&
+                  (b.lote || '') === (loggedLote || '')
+              );
+            }
+            if (matchIdx >= 0) {
+              existingBatches[matchIdx] = {
+                ...existingBatches[matchIdx],
+                quantity: (Number(existingBatches[matchIdx].quantity) || 0) + restoreQty,
+              };
+            } else {
+              existingBatches.push({
+                id: `bat_ret_${Date.now()}_${moveSeq}`,
+                quantity: restoreQty,
+                ...(loggedLote ? { lote: loggedLote } : {}),
+                ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
+              });
+            }
+            existingBatches.sort((a, b) => {
+              if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+              if (a.expiryDate) return -1;
+              if (b.expiryDate) return 1;
+              return 0;
+            });
+            inv.batches = existingBatches.filter((b) => (Number(b.quantity) || 0) > 0);
+            inv.lote = inv.batches[0]?.lote;
+            inv.expiryDate = inv.batches[0]?.expiryDate;
           }
-          const cleaned = existingBatches.filter((b) => b.quantity > 0);
-          inv.batches = cleaned.length > 0 ? cleaned : undefined;
-          inv.lote = cleaned[0]?.lote;
-          inv.expiryDate = cleaned[0]?.expiryDate;
+
+          inv.stock = stockAfter;
+          inv.updatedAt = nowIso;
+          itemsMap.set(inv.id, inv);
+
+          newMovements.push({
+            id: `mov_md19_ret_${Date.now()}_${moveSeq++}`,
+            itemId: inv.id,
+            itemName: inv.name,
+            unit: inv.unit,
+            type: 'entrada',
+            quantity: restoreQty,
+            stockBefore,
+            stockAfter,
+            fecha,
+            hora,
+            originOrSupplier: destLabel,
+            ...(loggedLote ? { lote: loggedLote } : {}),
+            ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
+            responsible: currentUser?.fullName || currentUser?.email || 'SSO',
+            reference: `Ajuste Atención MD-19 (${payload.recordId})`,
+            notes: `Devolución automática por edición de atención médica de ${payload.workerName} (${prevQty} → ${nextQty} ${inv.unit})`,
+            createdBy: currentUser?.email || currentUser?.uid || 'sso',
+            createdAt: nowIso,
+          });
+          restoredCount += 1;
         }
-
-        inv.stock = stockAfter;
-        inv.updatedAt = nowIso;
-        itemsMap.set(inv.id, inv);
-
-        newMovements.push({
-          id: `mov_md19_${Date.now()}_${idx}`,
-          itemId: inv.id,
-          itemName: inv.name,
-          unit: inv.unit,
-          type: 'salida',
-          quantity: qty,
-          stockBefore,
-          stockAfter,
-          fecha,
-          hora,
-          destination: destLabel,
-          ...(loggedLote ? { lote: loggedLote } : {}),
-          ...(loggedExpiry ? { expiryDate: loggedExpiry } : {}),
-          responsible: currentUser?.fullName || currentUser?.email || 'SSO',
-          reference: `Atención MD-19 (${payload.recordId})`,
-          notes: `Medicamento/insumo entregado en atención médica de ${payload.workerName} (${fecha})`,
-          createdBy: currentUser?.email || currentUser?.uid || 'sso',
-          createdAt: nowIso,
-        });
-        deductedCount += 1;
       });
 
-      if (deductedCount === 0) return;
+      if (deductedCount === 0 && restoredCount === 0) return;
 
       const nextInventoryItems = Array.from(itemsMap.values());
       const nextInventoryMovements = [
@@ -3900,13 +4045,16 @@ export default function App() {
         nextInventoryMovements,
         inventoryDestinationsRef.current
       );
+      const summaryParts: string[] = [];
+      if (deductedCount > 0) summaryParts.push(`${deductedCount} descontado(s)`);
+      if (restoredCount > 0) summaryParts.push(`${restoredCount} devuelto(s)`);
       logAudit(
         'Atenciones ↔ Inventario',
         'update',
-        `Salida automática de ${deductedCount} insumo(s) por atención de ${payload.workerName}`
+        `Ajuste automático (${summaryParts.join(', ')}) por atención de ${payload.workerName}`
       );
       notify(
-        `${deductedCount} medicamento(s)/insumo(s) descontados del Inventario por la atención de ${payload.workerName}.`,
+        `Inventario actualizado (${summaryParts.join(', ')}) por la atención de ${payload.workerName}.`,
         'success'
       );
     },
