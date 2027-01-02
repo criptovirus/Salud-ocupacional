@@ -722,8 +722,39 @@ function buildResolvedPayload(
     transfusionesAutoriza: saved.transfusionesAutoriza || '',
     tratamientoHormonal: saved.tratamientoHormonal || '',
     tratamientoHormonalCual: saved.tratamientoHormonalCual || '',
-    gineco: saved.gineco || {},
-    masculino: saved.masculino || {},
+    gineco:
+      sexo === 'M'
+        ? {
+            fum: 'N/A',
+            gestas: 'N/A',
+            partos: 'N/A',
+            cesareas: 'N/A',
+            abortos: 'N/A',
+            mpfSi: false,
+            mpfCual: 'N/A',
+            mpfNo: false,
+            mpfNoResponde: false,
+            examen1: 'N/A',
+            examen1Tiempo: 'N/A',
+            examen1Resultado: 'N/A',
+            examen2: '',
+            examen2Tiempo: '',
+            examen2Resultado: '',
+          }
+        : saved.gineco || {},
+    masculino:
+      sexo === 'F'
+        ? {
+            antigenoTiempo: 'N/A',
+            antigenoResultado: 'N/A',
+            ecoTiempo: 'N/A',
+            ecoResultado: 'N/A',
+            mpfSi: false,
+            mpfCual: 'N/A',
+            mpfNo: false,
+            mpfNoResponde: false,
+          }
+        : saved.masculino || {},
     tabaco: saved.tabaco || auto.tabaco || {},
     alcohol: saved.alcohol || auto.alcohol || {},
     otrasSustancias: saved.otrasSustancias || {},
@@ -828,6 +859,44 @@ function hexToArgb(hex: string): string {
 function ptToExcelColWidth(pt: number): number {
   const px = (pt * 96) / 72;
   return Math.max(1.8, Number(((px - 5) / 7).toFixed(2)));
+}
+
+export function getFormEoYear(eo?: { fechaAtencion?: string; updatedAt?: string } | null): string {
+  const raw = String(eo?.fechaAtencion || '').trim();
+  const iso = raw.match(/^(\d{4})/);
+  if (iso) return iso[1];
+  const dmy = raw.match(/^\d{1,2}[/-]\d{1,2}[/-](\d{4})/);
+  if (dmy) return dmy[1];
+  const upd = String(eo?.updatedAt || '').match(/^(\d{4})/);
+  if (upd) return upd[1];
+  return String(new Date().getFullYear());
+}
+
+export function getWorkerFormEoYears(worker: WorkerProfile): string[] {
+  const years = new Set<string>();
+  if (worker.formEo2025ByYear) {
+    Object.keys(worker.formEo2025ByYear).forEach((y) => {
+      if (/^\d{4}$/.test(y)) years.add(y);
+    });
+  }
+  if (worker.formEo2025) {
+    const legacyYear = getFormEoYear(worker.formEo2025);
+    if (/^\d{4}$/.test(legacyYear)) years.add(legacyYear);
+  }
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+}
+
+export function getWorkerFormEoForYear(
+  worker: WorkerProfile,
+  year: string
+): WorkerProfile['formEo2025'] | undefined {
+  if (worker.formEo2025ByYear && worker.formEo2025ByYear[year]) {
+    return worker.formEo2025ByYear[year];
+  }
+  if (worker.formEo2025 && getFormEoYear(worker.formEo2025) === year) {
+    return worker.formEo2025;
+  }
+  return undefined;
 }
 
 // =============================================================================
@@ -2173,8 +2242,10 @@ export async function generateFormEo2025PdfBlob(
       cx += aptW;
     });
     y += 13.8;
-    box(L, y, W, 24.0, COLORS.white);
-    box(L, y + 24.0, W, 12.0, COLORS.white);
+    // Dos filas con líneas divisorias, luego OBSERVACIONES: y una fila adicional abajo (exacto al PDF oficial)
+    box(L, y, W, 12.0, COLORS.white, thin);
+    box(L, y + 12.0, W, 12.0, COLORS.white, thin);
+    box(L, y + 24.0, W, 12.0, COLORS.white, thin);
     txt(
       p.aptitudObs ? `OBSERVACIONES: ${p.aptitudObs}` : 'OBSERVACIONES:',
       L,
@@ -2183,9 +2254,10 @@ export async function generateFormEo2025PdfBlob(
       12.0,
       { size: 5.2, bold: true, align: 'left', padX: 3, wrap: false }
     );
-    y += 36.0;
+    box(L, y + 36.0, W, 12.0, COLORS.white, thin);
+    y += 48.0;
     blockFrame(L, lTop, W, y - lTop);
-    y += 5.0;
+    y += 4.0;
 
     // ---- M. RECOMENDACIONES Y/O TRATAMIENTO ----
     const mTop = y;
@@ -2197,24 +2269,24 @@ export async function generateFormEo2025PdfBlob(
       padX: 4,
     });
     y += 12.8;
-    box(L, y, W, 56.0, COLORS.white);
+    box(L, y, W, 56.0, COLORS.white, thin);
+    for (let r = 1; r <= 3; r++) {
+      doc.setDrawColor(100, 100, 100);
+      doc.setLineWidth(0.45);
+      doc.line(L, y + r * 14, L + W, y + r * 14);
+    }
     if (p.recomendaciones) {
       txt(p.recomendaciones, L, y, W, 56.0, {
         size: 5.8,
         align: 'left',
         valign: 'top',
         padX: 4,
-        padY: 4,
+        padY: 3.5,
       });
-    }
-    for (let r = 1; r <= 3; r++) {
-      doc.setDrawColor(190, 190, 190);
-      doc.setLineWidth(0.35);
-      doc.line(L, y + r * 14, L + W, y + r * 14);
     }
     y += 56.0;
     blockFrame(L, mTop, W, y - mTop);
-    y += 5.0;
+    y += 4.0;
 
     // ---- N. RETIRO (evaluación) ----
     const nTop = y;
@@ -2251,15 +2323,15 @@ export async function generateFormEo2025PdfBlob(
       wrap: false,
     });
     y += 13.0;
-    box(L, y, W, 38.0, COLORS.white);
+    box(L, y, W, 36.0, COLORS.white, thin);
     for (let r = 1; r <= 2; r++) {
-      doc.setDrawColor(190, 190, 190);
-      doc.setLineWidth(0.35);
-      doc.line(L, y + r * 12.6, L + W, y + r * 12.6);
+      doc.setDrawColor(100, 100, 100);
+      doc.setLineWidth(0.45);
+      doc.line(L, y + r * 12.0, L + W, y + r * 12.0);
     }
-    y += 38.0;
+    y += 36.0;
     blockFrame(L, nTop, W, y - nTop);
-    y += 7.0;
+    y += 5.0;
 
     // ---- O. DATOS DEL PROFESIONAL | P. FIRMA DEL TRABAJADOR ----
     const oTop = y;
@@ -2347,11 +2419,32 @@ export async function generateFormEo2025ExcelBlob(
 ): Promise<{ blob: Blob; filename: string }> {
   const ExcelJSModule = await import('exceljs');
   const ExcelJS = ExcelJSModule.default || ExcelJSModule;
-  const p = buildResolvedPayload(worker, data);
-
   const wb = new ExcelJS.Workbook();
-  wb.creator = p.empresa;
+  const basePayload = buildResolvedPayload(worker, data);
+  wb.creator = basePayload.empresa;
   wb.created = new Date();
+
+  const yearEntries: Array<{ year: string; eoData: WorkerProfile['formEo2025'] }> = [];
+  const seenYears = new Set<string>();
+  const savedYears = getWorkerFormEoYears(worker);
+  if (savedYears.length > 0) {
+    savedYears.forEach((yr) => {
+      const rec = getWorkerFormEoForYear(worker, yr);
+      if (rec) {
+        yearEntries.push({ year: yr, eoData: rec });
+        seenYears.add(yr);
+      }
+    });
+  }
+  if (worker.formEo2025) {
+    const activeYr = getFormEoYear(worker.formEo2025);
+    if (!seenYears.has(activeYr)) {
+      yearEntries.unshift({ year: activeYr, eoData: worker.formEo2025 });
+    }
+  }
+  if (yearEntries.length === 0) {
+    yearEntries.push({ year: String(new Date().getFullYear()), eoData: worker.formEo2025 });
+  }
 
   const thin = { style: 'thin' as const, color: { argb: 'FF000000' } };
   const med = { style: 'medium' as const, color: { argb: 'FF000000' } };
@@ -2444,10 +2537,16 @@ export async function generateFormEo2025ExcelBlob(
     }
   };
 
+  for (const { year: yrLabel, eoData } of yearEntries) {
+    const p = buildResolvedPayload(
+      { ...worker, formEo2025: eoData },
+      data
+    );
+
   // ==================== HOJA 1: PÁG 1 (SECCIONES A–F) ====================
   {
     const cols1 = [30.76, 30.76, 30.76, 30.76, 30.76, 38.5, 38.5, 28.2, 28.2, 28.3, 21.5, 21.5, 35.2, 35.2, 35.2, 27.6, 27.6, 27.7]; // suma = 547.0 pt exactos!
-    const ws = makeSheet('Form EO Pág 1 (A-F)', cols1, 1);
+    const ws = makeSheet(`${yrLabel} Pág 1 (A-F)`.slice(0, 31), cols1, 1);
 
     let r = 1;
     ws.getRow(r).height = 12;
@@ -2951,7 +3050,7 @@ export async function generateFormEo2025ExcelBlob(
   // ==================== HOJA 2: PÁG 2 (SECCIÓN G) ====================
   {
     const cols2 = [58.0, 45.6, 125.4, 45.1, 45.1, 45.1, 45.1, 45.1, 45.1, 45.2];
-    const ws = makeSheet('Form EO Pág 2 (G)', cols2, 2);
+    const ws = makeSheet(`${yrLabel} Pág 2 (G)`.slice(0, 31), cols2, 2);
     let r = 1;
     ws.getRow(r).height = 13;
     paintBox(ws, r, 1, r, 10, { value: 'G. FACTORES DE RIESGO DEL TRABAJO ACTUAL', fill: COLORS.secBar, size: 7.5, bold: true, border: med });
@@ -3021,7 +3120,7 @@ export async function generateFormEo2025ExcelBlob(
   // ==================== HOJA 3: PÁG 3 (SECCIONES H–P) ====================
   {
     const cols3 = [68, 128, 22, 22, 22, 24, 24, 26, 22, 22, 42, 62, 56.9];
-    const ws = makeSheet('Form EO Pág 3 (H-P)', cols3, 3);
+    const ws = makeSheet(`${yrLabel} Pág 3 (H-P)`.slice(0, 31), cols3, 3);
     let r = 1;
 
     // H
@@ -3161,8 +3260,11 @@ export async function generateFormEo2025ExcelBlob(
     paintBox(ws, r, 12, r, 12, { value: 'NO APTO', fill: COLORS.green, size: 5.8, bold: true });
     paintBox(ws, r, 13, r, 13, { value: p.aptitud === 'NO_APTO' ? 'X' : '', fill: COLORS.white, size: 7, bold: true });
     r++;
-    ws.getRow(r).height = 24;
-    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white });
+    ws.getRow(r).height = 12;
+    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white, border: thin });
+    r++;
+    ws.getRow(r).height = 12;
+    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white, border: thin });
     r++;
     ws.getRow(r).height = 13;
     paintBox(ws, r, 1, r, 13, {
@@ -3171,22 +3273,41 @@ export async function generateFormEo2025ExcelBlob(
       size: 5.6,
       bold: true,
       align: 'left',
+      border: thin,
     });
     r++;
-    ws.getRow(r).height = 5;
+    ws.getRow(r).height = 12;
+    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white, border: thin });
+    r++;
+    ws.getRow(r).height = 4;
     r++;
 
-    // M
+    // M (4 filas con líneas horizontales exactas al PDF oficial)
     ws.getRow(r).height = 13;
     paintBox(ws, r, 1, r, 13, { value: 'M. RECOMENDACIONES Y/O TRATAMIENTO', fill: COLORS.secBar, size: 7.2, bold: true, align: 'left', border: med });
     r++;
-    ws.getRow(r).height = 56;
-    paintBox(ws, r, 1, r, 13, { value: p.recomendaciones, fill: COLORS.white, size: 6.2, align: 'left', valign: 'top' });
-    r++;
-    ws.getRow(r).height = 5;
+    const recLinesRaw = (p.recomendaciones || '')
+      .split(/\r?\n/)
+      .flatMap((ln) => (ln.trim().length > 105 ? ln.match(/.{1,105}(?:\s|$)/g) || [ln] : [ln]))
+      .map((s) => s.trim())
+      .filter((s, i, arr) => s.length > 0 || i < arr.length - 1);
+    const recLines: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i === 3 && recLinesRaw.length > 4) {
+        recLines.push(recLinesRaw.slice(3).join(' '));
+      } else {
+        recLines.push(recLinesRaw[i] || '');
+      }
+    }
+    recLines.forEach((lineText) => {
+      ws.getRow(r).height = 14;
+      paintBox(ws, r, 1, r, 13, { value: lineText, fill: COLORS.white, size: 6.0, align: 'left', border: thin });
+      r++;
+    });
+    ws.getRow(r).height = 4;
     r++;
 
-    // N
+    // N (2 filas SI/NO + Observación + 2 filas con líneas horizontales exactas al PDF oficial)
     ws.getRow(r).height = 13;
     paintBox(ws, r, 1, r, 13, { value: 'N. RETIRO (evaluación)', fill: COLORS.secBar, size: 7.2, bold: true, align: 'left', border: med });
     r++;
@@ -3203,12 +3324,15 @@ export async function generateFormEo2025ExcelBlob(
       r++;
     });
     ws.getRow(r).height = 13;
-    paintBox(ws, r, 1, r, 13, { value: `Observación: ${p.retiroObs || ''}`, fill: COLORS.white, size: 5.6, align: 'left' });
+    paintBox(ws, r, 1, r, 13, { value: `Observación: ${p.retiroObs || ''}`, fill: COLORS.white, size: 5.6, align: 'left', border: thin });
     r++;
-    ws.getRow(r).height = 38;
-    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white });
+    ws.getRow(r).height = 12.5;
+    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white, border: thin });
     r++;
-    ws.getRow(r).height = 7;
+    ws.getRow(r).height = 12.5;
+    paintBox(ws, r, 1, r, 13, { value: '', fill: COLORS.white, border: thin });
+    r++;
+    ws.getRow(r).height = 5;
     r++;
 
     // O y P
@@ -3239,6 +3363,7 @@ export async function generateFormEo2025ExcelBlob(
 
     ws.pageSetup.printArea = `A1:M${r}`;
   }
+  } // fin for yearEntries
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {

@@ -410,6 +410,7 @@ export interface WorkerProfile {
   emoRecords?: OccupationalExamRecord[];
   immunizationData?: WorkerImmunizationData;
   formEo2025?: FormEo2025Data;
+  formEo2025ByYear?: Record<string, FormEo2025Data>;
   certificadoAptitud?: AptitudCertificadoData;
   updatedAt: string;
 }

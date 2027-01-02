@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Briefcase,
   CalendarClock,
+  Check,
   CheckCircle2,
   Download,
   FileCheck2,
@@ -518,26 +519,73 @@ export function PublicCertificateView({
                 )}
 
                 {/* Pruebas vestibulares si aplica */}
-                {cert.vestibular && (cert.vestibular.romberg || cert.vestibular.unterberger) && (
-                  <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/70 dark:border-indigo-800/60 text-xs">
-                    <p className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 mb-1">
-                      Evaluación Vestibular (Equilibrio)
-                    </p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+                {cert.vestibular && (cert.vestibular.romberg || cert.vestibular.unterberger || cert.vestibular.angle) && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
+                      <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100">
+                        Pruebas vestibulares específicas
+                      </p>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Equilibrio · Alturas
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
                       {cert.vestibular.romberg && (
-                        <span>
-                          <strong>Romberg:</strong> {cert.vestibular.romberg}
-                        </span>
+                        <div className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-[12.5px] ${
+                          cert.vestibular.romberg.toUpperCase().includes('NO APTO')
+                            ? 'bg-rose-50/50 dark:bg-rose-950/20'
+                            : ''
+                        }`}>
+                          <span className="text-slate-600 dark:text-slate-300 flex items-center gap-2.5">
+                            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">01</span>
+                            Romberg (30 s)
+                          </span>
+                          <span className={`font-semibold ${
+                            cert.vestibular.romberg.toUpperCase().includes('NO APTO')
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}>
+                            {cert.vestibular.romberg}
+                          </span>
+                        </div>
                       )}
                       {cert.vestibular.unterberger && (
-                        <span>
-                          <strong>Unterberger:</strong> {cert.vestibular.unterberger}
-                        </span>
+                        <div className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-[12.5px] ${
+                          cert.vestibular.unterberger.toUpperCase().includes('NO APTO')
+                            ? 'bg-rose-50/50 dark:bg-rose-950/20'
+                            : ''
+                        }`}>
+                          <span className="text-slate-600 dark:text-slate-300 flex items-center gap-2.5">
+                            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">02</span>
+                            Unterberger / Fukuda (50 pasos)
+                          </span>
+                          <span className={`font-semibold ${
+                            cert.vestibular.unterberger.toUpperCase().includes('NO APTO')
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}>
+                            {cert.vestibular.unterberger}
+                          </span>
+                        </div>
                       )}
                       {cert.vestibular.angle && (
-                        <span>
-                          <strong>Desviación:</strong> {cert.vestibular.angle}°
-                        </span>
+                        <div className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-[12.5px] ${
+                          Number(cert.vestibular.angle) > 45
+                            ? 'bg-rose-50/50 dark:bg-rose-950/20'
+                            : ''
+                        }`}>
+                          <span className="text-slate-600 dark:text-slate-300 flex items-center gap-2.5">
+                            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">03</span>
+                            Rotación angular medida
+                          </span>
+                          <span className={`font-semibold tabular-nums ${
+                            Number(cert.vestibular.angle) > 45
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-slate-800 dark:text-slate-100'
+                          }`}>
+                            {cert.vestibular.angle}°
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -545,60 +593,128 @@ export function PublicCertificateView({
 
                 {/* Evaluación específica de Espacios Confinados */}
                 {cert.risks?.includes('confinados') && cert.confinedEval && (
-                  <div className="p-3 rounded-xl bg-teal-50/60 dark:bg-teal-950/25 border border-teal-200/70 dark:border-teal-800/60 text-xs space-y-2.5">
-                    <p className="text-[11px] font-bold text-teal-800 dark:text-teal-300">
-                      Evaluación Específica — Espacios Confinados
-                    </p>
-                    {CONFINED_EVAL_SECTIONS.map((sec) => (
-                      <div key={sec.sectionKey} className="space-y-1">
-                        <p className="text-[10px] font-extrabold uppercase tracking-wide text-teal-700 dark:text-teal-400">
-                          {sec.title}
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
-                          {sec.fields.map((field) => (
-                            <span key={field.key}>
-                              <strong>{field.label}:</strong>{' '}
-                              {(cert.confinedEval?.[sec.sectionKey] as Record<string, string> | undefined)?.[
-                                field.key
-                              ] || '—'}
+                  <div className="space-y-3">
+                    {CONFINED_EVAL_SECTIONS.map((sec, secIdx) => {
+                      const sectionData = cert.confinedEval?.[sec.sectionKey] as Record<string, string> | undefined;
+                      const formattedTitle =
+                        sec.title.charAt(0).toUpperCase() + sec.title.slice(1).toLowerCase();
+                      return (
+                        <div
+                          key={sec.sectionKey}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden"
+                        >
+                          <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
+                            <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                                {String(secIdx + 1).padStart(2, '0')}
+                              </span>
+                              <span>{formattedTitle}</span>
+                            </p>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              Espacios confinados · {sec.fields.length} campos
                             </span>
-                          ))}
+                          </div>
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {sec.fields.map((field, fIdx) => {
+                              const val = sectionData?.[field.key];
+                              return (
+                                <div
+                                  key={field.key}
+                                  className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-1 sm:gap-4 items-baseline text-[12.5px]"
+                                >
+                                  <span className="text-slate-600 dark:text-slate-300 flex items-baseline gap-2.5">
+                                    <span className="text-[11px] font-medium text-slate-400 tabular-nums shrink-0">
+                                      {String(fIdx + 1).padStart(2, '0')}
+                                    </span>
+                                    <span>{field.label}</span>
+                                  </span>
+                                  <span className={val ? 'font-medium text-slate-800 dark:text-slate-100' : 'text-slate-400 dark:text-slate-500'}>
+                                    {val || '—'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
                 {/* Evaluación específica de Trabajos Eléctricos */}
                 {cert.risks?.includes('electrico') && cert.electricalEval && (
-                  <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-800/60 text-xs space-y-2.5">
-                    <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                      Evaluación Específica — Trabajos Eléctricos
-                    </p>
-                    <div className="space-y-1">
-                      <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-                        INSPECCIÓN
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
-                        {ELECTRICAL_INSPECTION_FIELDS.map((field) => (
-                          <span key={field.key}>
-                            <strong>{field.label}:</strong>{' '}
-                            {cert.electricalEval?.inspeccion?.[field.key] || '—'}
-                          </span>
-                        ))}
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
+                        <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-slate-400 tabular-nums">01</span>
+                          <span>Inspección clínica</span>
+                        </p>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          Trabajos eléctricos · {ELECTRICAL_INSPECTION_FIELDS.length} campos
+                        </span>
+                      </div>
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {ELECTRICAL_INSPECTION_FIELDS.map((field, fIdx) => {
+                          const val = cert.electricalEval?.inspeccion?.[field.key];
+                          return (
+                            <div
+                              key={field.key}
+                              className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-1 sm:gap-4 items-baseline text-[12.5px]"
+                            >
+                              <span className="text-slate-600 dark:text-slate-300 flex items-baseline gap-2.5">
+                                <span className="text-[11px] font-medium text-slate-400 tabular-nums shrink-0">
+                                  {String(fIdx + 1).padStart(2, '0')}
+                                </span>
+                                <span>{field.label}</span>
+                              </span>
+                              <span className={val ? 'font-medium text-slate-800 dark:text-slate-100' : 'text-slate-400 dark:text-slate-500'}>
+                                {val || '—'}
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
-                    <div className="space-y-1">
-                      <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-                        ACTIVIDAD ELÉCTRICA PARA LA CUAL SE EVALÚA
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-700 dark:text-slate-200">
+
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 overflow-hidden">
+                      <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
+                        <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-slate-400 tabular-nums">02</span>
+                          <span>Actividad eléctrica para la cual se evalúa</span>
+                        </p>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          {ELECTRICAL_ACTIVITY_FIELDS.filter((a) => Boolean(cert.electricalEval?.actividades?.[a.key])).length} / {ELECTRICAL_ACTIVITY_FIELDS.length} seleccionadas
+                        </span>
+                      </div>
+                      <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {ELECTRICAL_ACTIVITY_FIELDS.map((act) => {
                           const checked = Boolean(cert.electricalEval?.actividades?.[act.key]);
                           return (
-                            <span key={act.key}>
-                              <strong>{act.label}:</strong> {checked ? '( X )' : '(    )'}
-                            </span>
+                            <div
+                              key={act.key}
+                              className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2.5 text-[12.5px] ${
+                                checked
+                                  ? 'border-emerald-300/90 bg-emerald-50/60 dark:border-emerald-800/70 dark:bg-emerald-950/25 text-slate-800 dark:text-slate-100 font-medium'
+                                  : 'border-slate-200/80 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-800/30 text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5">
+                                <span
+                                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                                    checked
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3 h-3 stroke-[2.5]" />}
+                                </span>
+                                <span>{act.label}</span>
+                              </span>
+                              <span className="text-[11px] font-medium shrink-0">
+                                {checked ? 'Sí' : 'No'}
+                              </span>
+                            </div>
                           );
                         })}
                       </div>

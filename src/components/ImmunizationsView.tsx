@@ -1186,45 +1186,187 @@ export function ImmunizationsView({
     );
   };
 
-  // Exportar TSV
-  const handleCopyOrderTSV = async () => {
-    const clean = (s: string | number | null | undefined) =>
-      String(s ?? '')
-        .replace(/[\r\n\t]+/g, ' ')
-        .trim();
-    const header = [
-      'Fecha Programada',
-      'Días Restantes',
-      'Empresa',
-      'Apellidos y Nombres',
-      'Cédula',
-      'Cargo',
-      'Área de Trabajo',
-      'Vacuna a Solicitar',
-      'Dosis / Esquema',
-    ].join('\t');
-    const rows = filteredOrderItems.map((it) =>
-      [
-        clean(it.fechaStr),
-        it.dias,
-        clean(it.empresa),
-        clean(it.nombre),
-        clean(it.cedula),
-        clean(it.cargo),
-        clean(it.area),
-        clean(it.vacuna),
-        clean(it.dosis),
-      ].join('\t')
-    );
-
+  // Exportar Excel con formato idéntico al PDF (Orden de Pedido)
+  const handleExportOrderExcel = async () => {
     try {
-      await navigator.clipboard.writeText([header, ...rows].join('\n'));
+      const ExcelJSModule = await import('exceljs');
+      const ExcelJS = (ExcelJSModule.default || ExcelJSModule) as typeof import('exceljs');
+      const wb = new ExcelJS.Workbook();
+      const brand = getBrandConfig();
+      const list = filteredOrderItems;
+      const todayStr = formatDateISO(getTodayLocal());
+
+      wb.creator = brand.companyName;
+      wb.created = new Date();
+
+      const ws = wb.addWorksheet('Orden de Pedido', {
+        views: [{ showGridLines: false }],
+        pageSetup: {
+          paperSize: 9,
+          orientation: 'landscape',
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 },
+        },
+      });
+
+      ws.columns = [
+        { width: 14 }, // Fecha Prog.
+        { width: 10 }, // Plazo
+        { width: 18 }, // Empresa
+        { width: 32 }, // Apellidos y Nombres
+        { width: 14 }, // Cédula
+        { width: 22 }, // Cargo
+        { width: 20 }, // Área
+        { width: 24 }, // Vacuna
+        { width: 20 }, // Dosis
+      ];
+
+      const thin = { style: 'thin' as const, color: { argb: 'FFCBD5E1' } };
+      const allBorders = { top: thin, bottom: thin, left: thin, right: thin };
+
+      // Banner superior (igual al PDF: fondo #0F172A, texto blanco)
+      ws.mergeCells('A1:I1');
+      const titleCell = ws.getCell('A1');
+      titleCell.value = `ORDEN DE PEDIDO Y SEGUIMIENTO DE VACUNACIÓN (${brand.codes.dm16})`;
+      titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+      titleCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+      titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+      ws.getRow(1).height = 24;
+
+      ws.mergeCells('A2:I2');
+      const subCell = ws.getCell('A2');
+      subCell.value = `${brand.companyName} · Fecha de emisión: ${todayStr} · Ventana de proyección: ${windowDays} días`;
+      subCell.font = { name: 'Arial', size: 9, color: { argb: 'FFE2E8F0' } };
+      subCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+      subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+      ws.getRow(2).height = 17;
+
+      ws.getRow(3).height = 10;
+
+      // Tabla resumen (igual al PDF: encabezado esmeralda #10B981)
+      let r = 4;
+      ws.mergeCells(r, 1, r, 3);
+      const sumH1 = ws.getCell(r, 1);
+      sumH1.value = 'Vacuna Requerida';
+      const sumH2 = ws.getCell(r, 4);
+      sumH2.value = 'Cantidad de Dosis';
+      [sumH1, sumH2].forEach((c) => {
+        c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF10B981' } };
+        c.alignment = { horizontal: c === sumH1 ? 'left' : 'center', vertical: 'middle', indent: c === sumH1 ? 1 : 0 };
+        c.border = allBorders;
+      });
+      for (let col = 1; col <= 4; col++) ws.getCell(r, col).border = allBorders;
+      ws.getRow(r).height = 19;
+      r++;
+
+      const summaryRows: Array<[string, number]> = alertVaccines.map((v) => [
+        v.name,
+        list.filter((x) => x.vacuna === v.name).length,
+      ]);
+      summaryRows.push(['TOTAL DOSIS A SOLICITAR', list.length]);
+
+      summaryRows.forEach(([label, count], idx) => {
+        const isTotal = idx === summaryRows.length - 1;
+        ws.mergeCells(r, 1, r, 3);
+        const cLabel = ws.getCell(r, 1);
+        const cVal = ws.getCell(r, 4);
+        cLabel.value = label;
+        cVal.value = count;
+        cLabel.font = { name: 'Arial', size: 9, bold: isTotal, color: { argb: 'FF0F172A' } };
+        cVal.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF0F172A' } };
+        cLabel.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        cVal.alignment = { horizontal: 'center', vertical: 'middle' };
+        const bg = isTotal ? 'FFECFDF5' : idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+        for (let col = 1; col <= 4; col++) {
+          const cell = ws.getCell(r, col);
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+          cell.border = allBorders;
+        }
+        ws.getRow(r).height = 18;
+        r++;
+      });
+
+      ws.getRow(r).height = 12;
+      r++;
+
+      // Tabla detalle (igual al PDF: encabezado pizarra oscura #1E293B)
+      const detailHeaders = [
+        'Fecha Prog.',
+        'Plazo',
+        'Empresa',
+        'Apellidos y Nombres',
+        'Cédula',
+        'Cargo',
+        'Área',
+        'Vacuna',
+        'Dosis',
+      ];
+      detailHeaders.forEach((h, i) => {
+        const cell = ws.getCell(r, i + 1);
+        cell.value = h;
+        cell.font = { name: 'Arial', size: 8.5, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+        cell.alignment = {
+          horizontal: i === 0 || i === 1 || i === 4 ? 'center' : 'left',
+          vertical: 'middle',
+          wrapText: true,
+        };
+        cell.border = allBorders;
+      });
+      ws.getRow(r).height = 20;
+      r++;
+
+      list.forEach((it, idx) => {
+        const vals: Array<string | number> = [
+          it.fechaStr,
+          `${it.dias} d`,
+          it.empresa,
+          it.nombre,
+          it.cedula,
+          it.cargo,
+          it.area,
+          it.vacuna,
+          it.dosis,
+        ];
+        const bg = idx % 2 === 1 ? 'FFF1F5F9' : 'FFFFFFFF';
+        vals.forEach((v, i) => {
+          const cell = ws.getCell(r, i + 1);
+          cell.value = v;
+          cell.font = { name: 'Arial', size: 8, color: { argb: 'FF0F172A' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+          cell.alignment = {
+            horizontal: i === 0 || i === 1 || i === 4 ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+          };
+          cell.border = allBorders;
+        });
+        ws.getRow(r).height = 17;
+        r++;
+      });
+
+      ws.pageSetup.printArea = `A1:I${Math.max(1, r - 1)}`;
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Orden_Pedido_Vacunas_${sanitizeFilenameToken(brand.codes.dm16)}_${todayStr}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+
       setCopyFeedbackVisible(true);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopyFeedbackVisible(false), 4500);
-      onNotify(`${filteredOrderItems.length} dosis próximas copiadas en TSV.`, 'success');
+      onNotify(`Orden de pedido Excel generada (${list.length} dosis).`, 'success');
     } catch {
-      onNotify('No se pudo acceder al portapapeles.', 'error');
+      onNotify('No se pudo generar la orden de pedido en Excel.', 'error');
     }
   };
 
@@ -2586,16 +2728,16 @@ export function ImmunizationsView({
                   Exportar Orden de Compra / Requerimiento Médico
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Genera el listado consolidado para farmacia/proveedor o pega directamente en tu
-                  hoja de Excel sin saltos de línea.
+                  Descarga el listado consolidado para farmacia/proveedor en Excel (con el mismo
+                  formato del PDF) o directamente en PDF.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleCopyOrderTSV()}
+                    onClick={() => void handleExportOrderExcel()}
                     className="cursor-pointer flex-1 min-w-[160px] px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition flex items-center justify-center gap-1.5"
                   >
-                    <span>📋 Copiar TSV para Excel</span>
+                    <span>📊 Orden de Pedido Excel</span>
                   </button>
                   <button
                     type="button"
@@ -2607,8 +2749,7 @@ export function ImmunizationsView({
                 </div>
                 {copyFeedbackVisible && (
                   <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                    ✅ Tabla copiada al portapapeles en formato TSV (lista para pegar con Ctrl+V en
-                    Excel).
+                    ✅ Archivo Excel de Orden de Pedido generado con el formato del PDF.
                   </div>
                 )}
               </div>

@@ -14,6 +14,7 @@ import {
   ArrowUpDown,
   Award,
   BarChart3,
+  Check,
   ChevronRight,
   CloudUpload,
   Edit2,
@@ -22,11 +23,14 @@ import {
   FilePlus2,
   FileSpreadsheet,
   PieChart,
+  Plus,
+  RotateCcw,
   Search,
   Trash2,
   TrendingDown,
   TrendingUp,
   Users,
+  X,
 } from 'lucide-react';
 import { EditableText } from './EditableText';
 import { SegmentedTabs } from './SegmentedTabs';
@@ -897,6 +901,7 @@ export function CertificateForm({
     }
     return cloneDefaultElectricalEvaluation();
   });
+  const [activeClinicalField, setActiveClinicalField] = useState<string | null>(null);
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
     loadFieldHistory()
   );
@@ -1957,11 +1962,39 @@ export function CertificateForm({
                   : 'Seleccione al menos un trabajo de alto riesgo en el Paso 1'}
               </p>
             </div>
-            <ChevronRight
-              className={`w-4 h-4 text-slate-500 shrink-0 collapsible-chevron ${
-                openSections.evaluaciones ? 'rotate-90' : ''
-              }`}
-            />
+            <div className="flex items-center gap-3 shrink-0">
+              {risks.length > 0 && (() => {
+                let totalCount = 0;
+                let noAptoCount = 0;
+                for (const rk of risks) {
+                  for (const label of activeProtocolItems[rk] || []) {
+                    totalCount++;
+                    if ((checks[`${rk}__med__${label}`] || 'APTO') === 'NO APTO') noAptoCount++;
+                  }
+                }
+                const aptoCount = totalCount - noAptoCount;
+                return (
+                  <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                      {aptoCount} apto{aptoCount === 1 ? '' : 's'}
+                    </span>
+                    {noAptoCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                          {noAptoCount} no apto{noAptoCount === 1 ? '' : 's'}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                );
+              })()}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-500 shrink-0 collapsible-chevron ${
+                  openSections.evaluaciones ? 'rotate-90' : ''
+                }`}
+              />
+            </div>
           </button>
 
           <div
@@ -1970,356 +2003,732 @@ export function CertificateForm({
             aria-hidden={!openSections.evaluaciones}
           >
             <div className="collapsible-panel-inner">
-            <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Las evaluaciones que agregues o quites se guardan automáticamente para futuros certificados.
+            <div className="px-4 sm:px-5 pb-5 pt-3.5 border-t border-slate-200/80 dark:border-slate-700/80 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Toca <strong className="font-semibold text-slate-700 dark:text-slate-200">Apto</strong> o <strong className="font-semibold text-slate-700 dark:text-slate-200">No Apto</strong> en cada ítem. La lista se guarda automáticamente para futuros certificados.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={onRestoreDefaultTemplates}
-                    className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
                   >
-                    Restaurar Lista Base
+                    <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                    Restaurar lista base
                   </button>
                   <button
                     type="button"
                     onClick={handleMarkAllApto}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                   >
-                    Marcar Todo APTO
+                    <Check className="w-3.5 h-3.5" />
+                    Marcar todo Apto
                   </button>
                 </div>
               </div>
 
         {risks.length === 0 ? (
-          <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold">
+          <div className="p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 text-sm font-medium">
             Seleccione al menos un trabajo de alto riesgo en el Paso 1.
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {risks.map((rk) => {
               const proto = BASE_PROTOCOLS[rk];
               const items = activeProtocolItems[rk] || [];
+              const noAptoInProto = items.filter(
+                (label) => (checks[`${rk}__med__${label}`] || 'APTO') === 'NO APTO'
+              ).length;
+              const aptoInProto = items.length - noAptoInProto;
+              const aptoPct = items.length > 0 ? Math.round((aptoInProto / items.length) * 100) : 100;
+
               return (
                 <div
                   key={rk}
-                  className="border border-slate-300 dark:border-slate-700 rounded-2xl overflow-hidden bg-white dark:bg-slate-900"
+                  className="border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
                 >
-                  <div className="bg-navy-900 text-white px-4 py-2.5 font-bold text-xs sm:text-sm">
-                    {proto.title}
+                  <div className="bg-navy-900 text-white px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-xs sm:text-sm tracking-[0.01em]">
+                      {proto.title}
+                    </span>
+                    <span className="inline-flex items-center gap-2 text-xs text-slate-200/90 tabular-nums">
+                      <span>{aptoInProto} / {items.length} aptos</span>
+                      {noAptoInProto > 0 && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span className="text-rose-200 font-semibold">
+                            {noAptoInProto} no apto{noAptoInProto === 1 ? '' : 's'}
+                          </span>
+                        </>
+                      )}
+                    </span>
                   </div>
-                  <div className="p-4 space-y-3">
-                    {proto.vestibular && (
-                      <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 space-y-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs font-extrabold text-emerald-900 dark:text-emerald-300 block">
-                            Pruebas Vestibulares Específicas (Equilibrio Estático y Dinámico)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setIncludeVestibular((prev) => !prev)}
-                            className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition cursor-pointer"
-                          >
-                            {includeVestibular ? 'Quitar de este certificado' : 'Incluir pruebas vestibulares'}
-                          </button>
-                        </div>
-                        {includeVestibular && (
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div>
-                              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                Prueba de Romberg (30s)
-                              </label>
-                              <select
-                                value={romberg}
-                                onChange={(e) => setRomberg(e.target.value)}
-                                className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold"
-                              >
-                                <option value="APTO (Negativo / Normal)">
-                                  APTO (Negativo / Normal)
-                                </option>
-                                <option value="NO APTO (Positivo / Alterado)">
-                                  NO APTO (Positivo / Alterado)
-                                </option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                Unterberger / Fukuda (50 pasos)
-                              </label>
-                              <select
-                                value={unterberger}
-                                onChange={(e) => setUnterberger(e.target.value)}
-                                className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold"
-                              >
-                                <option value="APTO (Negativo < 45°)">
-                                  APTO (Negativo &lt; 45°)
-                                </option>
-                                <option value="NO APTO (Positivo > 45°)">
-                                  NO APTO (Positivo &gt; 45°)
-                                </option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                Rotación (°)
-                              </label>
-                              <input
-                                type="number"
-                                value={vestAngle}
-                                onChange={(e) => setVestAngle(e.target.value)}
-                                className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold tabular-nums"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                  {/* Barra fina de progreso visual */}
+                  <div className="h-[3px] w-full bg-rose-400/75 dark:bg-rose-500/60 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 transition-all duration-200"
+                      style={{ width: `${aptoPct}%` }}
+                    />
+                  </div>
 
-                    {rk === 'confinados' && (
-                      <div className="bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 rounded-xl p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs font-extrabold text-teal-900 dark:text-teal-300 block">
-                            Evaluación Clínica Específica — Espacios Confinados
-                          </span>
-                          <div className="flex items-center gap-2">
-                            {includeConfinedEval && (
-                              <button
-                                type="button"
-                                onClick={() => setConfinedEval(cloneDefaultConfinedEvaluation())}
-                                className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              >
-                                Restaurar valores base
-                              </button>
-                            )}
+                  <div className="p-4 sm:p-5 space-y-4">
+                    {proto.vestibular && (() => {
+                      const rombergIsNoApto = romberg.toUpperCase().includes('NO APTO');
+                      const unterIsNoApto = unterberger.toUpperCase().includes('NO APTO');
+                      const angleNum = parseFloat(String(vestAngle || ''));
+                      const angleHigh = Number.isFinite(angleNum) && angleNum > 45;
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <h4 className="text-[13px] sm:text-sm font-bold text-navy-900 dark:text-white">
+                                Evaluación Clínica Específica — Pruebas Vestibulares
+                              </h4>
+                              <span className="text-xs text-slate-500 dark:text-slate-400">
+                                Equilibrio estático y dinámico
+                                <span aria-hidden="true"> · </span>
+                                {includeVestibular ? '3 parámetros' : 'Omitida'}
+                              </span>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => setIncludeConfinedEval((prev) => !prev)}
-                              className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition cursor-pointer"
+                              onClick={() => setIncludeVestibular((prev) => !prev)}
+                              className="text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                             >
-                              {includeConfinedEval ? 'Quitar de este certificado' : 'Incluir evaluación'}
+                              {includeVestibular ? 'Omitir de este certificado' : 'Incluir pruebas'}
                             </button>
                           </div>
-                        </div>
-                        {includeConfinedEval && (
-                          <div className="space-y-3">
-                            {CONFINED_EVAL_SECTIONS.map((sec) => (
+
+                          {includeVestibular && (
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 divide-y divide-slate-200/75 dark:divide-slate-700/70 overflow-hidden bg-white dark:bg-slate-900">
+                              {/* Romberg */}
                               <div
-                                key={sec.sectionKey}
-                                className="rounded-xl border border-teal-200/80 dark:border-teal-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2"
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 sm:px-4 py-3 transition-colors ${
+                                  rombergIsNoApto
+                                    ? 'bg-rose-50/65 dark:bg-rose-950/20'
+                                    : 'hover:bg-slate-50/85 dark:hover:bg-slate-800/35'
+                                }`}
                               >
-                                <h5 className="text-[11px] font-extrabold tracking-wide text-teal-900 dark:text-teal-300 uppercase">
-                                  {sec.title}
-                                </h5>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                                  {sec.fields.map((field) => {
-                                    const dlId = `cf-${sec.sectionKey}-${field.key}`;
-                                    const currentVal =
-                                      (confinedEval[sec.sectionKey] as Record<string, string>)[
-                                        field.key
-                                      ] ?? '';
-                                    return (
-                                      <div key={field.key}>
-                                        <label
-                                          htmlFor={dlId}
-                                          className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <span
+                                    aria-hidden="true"
+                                    className="font-mono text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums w-5 pt-0.5 shrink-0 select-none"
+                                  >
+                                    01
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className={`text-[13.5px] sm:text-sm font-medium leading-snug ${rombergIsNoApto ? 'text-rose-950 dark:text-rose-100' : 'text-slate-800 dark:text-slate-100'}`}>
+                                      Prueba de Romberg (30 s)
+                                    </div>
+                                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                      {rombergIsNoApto ? 'Positivo / Alterado' : 'Negativo / Normal'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div
+                                  role="radiogroup"
+                                  aria-label="Prueba de Romberg (30 s)"
+                                  className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shrink-0 self-end sm:self-center"
+                                >
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={!rombergIsNoApto}
+                                    onClick={() => setRomberg('APTO (Negativo / Normal)')}
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                                      !rombergIsNoApto
+                                        ? 'bg-white dark:bg-emerald-950/65 text-emerald-800 dark:text-emerald-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-emerald-200/90 dark:ring-emerald-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <Check className={`w-3.5 h-3.5 ${!rombergIsNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    Apto
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={rombergIsNoApto}
+                                    onClick={() => setRomberg('NO APTO (Positivo / Alterado)')}
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 ${
+                                      rombergIsNoApto
+                                        ? 'bg-white dark:bg-rose-950/75 text-rose-700 dark:text-rose-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-rose-300/90 dark:ring-rose-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <X className={`w-3.5 h-3.5 ${rombergIsNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    No Apto
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Unterberger / Fukuda */}
+                              <div
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 sm:px-4 py-3 transition-colors ${
+                                  unterIsNoApto
+                                    ? 'bg-rose-50/65 dark:bg-rose-950/20'
+                                    : 'hover:bg-slate-50/85 dark:hover:bg-slate-800/35'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <span
+                                    aria-hidden="true"
+                                    className="font-mono text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums w-5 pt-0.5 shrink-0 select-none"
+                                  >
+                                    02
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className={`text-[13.5px] sm:text-sm font-medium leading-snug ${unterIsNoApto ? 'text-rose-950 dark:text-rose-100' : 'text-slate-800 dark:text-slate-100'}`}>
+                                      Unterberger / Fukuda (50 pasos)
+                                    </div>
+                                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                      {unterIsNoApto ? 'Positivo (> 45°)' : 'Negativo (< 45°)'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div
+                                  role="radiogroup"
+                                  aria-label="Unterberger / Fukuda (50 pasos)"
+                                  className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shrink-0 self-end sm:self-center"
+                                >
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={!unterIsNoApto}
+                                    onClick={() => setUnterberger('APTO (Negativo < 45°)')}
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                                      !unterIsNoApto
+                                        ? 'bg-white dark:bg-emerald-950/65 text-emerald-800 dark:text-emerald-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-emerald-200/90 dark:ring-emerald-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <Check className={`w-3.5 h-3.5 ${!unterIsNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    Apto
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={unterIsNoApto}
+                                    onClick={() => setUnterberger('NO APTO (Positivo > 45°)')}
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 ${
+                                      unterIsNoApto
+                                        ? 'bg-white dark:bg-rose-950/75 text-rose-700 dark:text-rose-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-rose-300/90 dark:ring-rose-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <X className={`w-3.5 h-3.5 ${unterIsNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    No Apto
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Rotación (°) */}
+                              <div
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 sm:px-4 py-3 transition-colors ${
+                                  angleHigh
+                                    ? 'bg-rose-50/65 dark:bg-rose-950/20'
+                                    : 'hover:bg-slate-50/85 dark:hover:bg-slate-800/35'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <span
+                                    aria-hidden="true"
+                                    className="font-mono text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums w-5 pt-0.5 shrink-0 select-none"
+                                  >
+                                    03
+                                  </span>
+                                  <div className="min-w-0">
+                                    <label
+                                      htmlFor="vest-angle-input"
+                                      className={`block text-[13.5px] sm:text-sm font-medium leading-snug ${angleHigh ? 'text-rose-950 dark:text-rose-100' : 'text-slate-800 dark:text-slate-100'}`}
+                                    >
+                                      Rotación angular medida
+                                    </label>
+                                    <div className={`text-xs mt-0.5 ${angleHigh ? 'text-rose-700 dark:text-rose-300 font-medium' : 'text-slate-500 dark:text-slate-400'}`}>
+                                      {angleHigh ? 'Supera el límite de referencia (45°)' : 'Valor de referencia normal: menor a 45°'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="relative w-32 shrink-0 self-end sm:self-center">
+                                  <input
+                                    id="vest-angle-input"
+                                    type="number"
+                                    value={vestAngle}
+                                    onChange={(e) => setVestAngle(e.target.value)}
+                                    className={`w-full pl-3.5 pr-8 py-2 text-[13.5px] text-right font-semibold tabular-nums rounded-xl border bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 transition ${
+                                      angleHigh
+                                        ? 'border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 focus:ring-rose-500/35'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:ring-emerald-500/35 focus:border-emerald-500'
+                                    }`}
+                                  />
+                                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                                    °
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {rk === 'confinados' && (() => {
+                      const totalConfFields = CONFINED_EVAL_SECTIONS.reduce(
+                        (acc, s) => acc + s.fields.length,
+                        0
+                      );
+                      return (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <h4 className="text-[13px] sm:text-sm font-bold text-navy-900 dark:text-white">
+                                Evaluación Clínica Específica — Espacios Confinados
+                              </h4>
+                              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {includeConfinedEval ? `${totalConfFields} parámetros` : 'Omitida'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {includeConfinedEval && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfinedEval(cloneDefaultConfinedEvaluation())}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                                  Valores base
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setIncludeConfinedEval((prev) => !prev)}
+                                className="text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              >
+                                {includeConfinedEval ? 'Omitir de este certificado' : 'Incluir evaluación'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {includeConfinedEval && (
+                            <div className="space-y-3.5">
+                              {CONFINED_EVAL_SECTIONS.map((sec, sIdx) => (
+                                <div
+                                  key={sec.sectionKey}
+                                  className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden bg-white dark:bg-slate-900"
+                                >
+                                  <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/75 flex items-center justify-between gap-2">
+                                    <h5 className="text-xs font-semibold text-navy-900 dark:text-slate-100 flex items-center gap-2">
+                                      <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                        {String(sIdx + 1).padStart(2, '0')}
+                                      </span>
+                                      <span>
+                                        {sec.title.charAt(0) + sec.title.slice(1).toLowerCase()}
+                                      </span>
+                                    </h5>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                      {sec.fields.length} campos
+                                    </span>
+                                  </div>
+
+                                  <div className="divide-y divide-slate-200/70 dark:divide-slate-700/60">
+                                    {sec.fields.map((field, fIdx) => {
+                                      const dlId = `cf-${sec.sectionKey}-${field.key}`;
+                                      const isFocused = activeClinicalField === dlId;
+                                      const currentVal =
+                                        (confinedEval[sec.sectionKey] as Record<string, string>)[
+                                          field.key
+                                        ] ?? '';
+                                      return (
+                                        <div
+                                          key={field.key}
+                                          className="px-3.5 sm:px-4 py-2.5 hover:bg-slate-50/75 dark:hover:bg-slate-800/30 transition-colors"
                                         >
-                                          {field.label}
-                                        </label>
-                                        <input
-                                          id={dlId}
-                                          type="text"
-                                          list={`${dlId}-opts`}
-                                          value={currentVal}
-                                          onChange={(e) => {
-                                            const nextVal = e.target.value;
-                                            setConfinedEval((prev) => ({
-                                              ...prev,
-                                              [sec.sectionKey]: {
-                                                ...prev[sec.sectionKey],
-                                                [field.key]: nextVal,
-                                              },
-                                            }));
-                                          }}
-                                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-medium"
-                                        />
-                                        <datalist id={`${dlId}-opts`}>
-                                          {field.suggestions.map((sug) => (
-                                            <option key={sug} value={sug} />
-                                          ))}
-                                        </datalist>
+                                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
+                                            <label
+                                              htmlFor={dlId}
+                                              className="flex items-start gap-2.5 text-[13px] font-medium text-slate-700 dark:text-slate-200 md:w-[46%] leading-snug cursor-pointer"
+                                            >
+                                              <span
+                                                aria-hidden="true"
+                                                className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums w-5 shrink-0 pt-0.5 select-none"
+                                              >
+                                                {String(fIdx + 1).padStart(2, '0')}
+                                              </span>
+                                              <span>{field.label}</span>
+                                            </label>
+                                            <div className="md:w-[54%] space-y-1.5 pl-7 md:pl-0">
+                                              <input
+                                                id={dlId}
+                                                type="text"
+                                                list={`${dlId}-opts`}
+                                                value={currentVal}
+                                                onFocus={() => setActiveClinicalField(dlId)}
+                                                onBlur={() =>
+                                                  setActiveClinicalField((cur) =>
+                                                    cur === dlId ? null : cur
+                                                  )
+                                                }
+                                                onChange={(e) => {
+                                                  const nextVal = e.target.value;
+                                                  setConfinedEval((prev) => ({
+                                                    ...prev,
+                                                    [sec.sectionKey]: {
+                                                      ...prev[sec.sectionKey],
+                                                      [field.key]: nextVal,
+                                                    },
+                                                  }));
+                                                }}
+                                                className="w-full px-3 py-2 text-[13px] bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 transition"
+                                              />
+                                              <datalist id={`${dlId}-opts`}>
+                                                {field.suggestions.map((sug) => (
+                                                  <option key={sug} value={sug} />
+                                                ))}
+                                              </datalist>
+                                              {isFocused && field.suggestions.length > 0 && (
+                                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                  {field.suggestions.map((sug) => {
+                                                    const active = currentVal.trim() === sug;
+                                                    return (
+                                                      <button
+                                                        key={sug}
+                                                        type="button"
+                                                        onMouseDown={(e) => {
+                                                          e.preventDefault();
+                                                          setConfinedEval((prev) => ({
+                                                            ...prev,
+                                                            [sec.sectionKey]: {
+                                                              ...prev[sec.sectionKey],
+                                                              [field.key]: sug,
+                                                            },
+                                                          }));
+                                                        }}
+                                                        className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition cursor-pointer ${
+                                                          active
+                                                            ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-800 dark:text-emerald-300'
+                                                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                                        }`}
+                                                      >
+                                                        {sug}
+                                                      </button>
+                                                    );
+                                                  })}
+                                                </div>
+                                              )}
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {rk === 'electrico' && (() => {
+                      const activeActsCount = ELECTRICAL_ACTIVITY_FIELDS.filter(
+                        (a) => Boolean(electricalEval.actividades[a.key])
+                      ).length;
+                      return (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <h4 className="text-[13px] sm:text-sm font-bold text-navy-900 dark:text-white">
+                                Evaluación Clínica Específica — Trabajos Eléctricos
+                              </h4>
+                              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {includeElectricalEval
+                                  ? `${ELECTRICAL_INSPECTION_FIELDS.length} parámetros · ${activeActsCount} actividad${activeActsCount === 1 ? '' : 'es'}`
+                                  : 'Omitida'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {includeElectricalEval && (
+                                <button
+                                  type="button"
+                                  onClick={() => setElectricalEval(cloneDefaultElectricalEvaluation())}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                                  Valores base
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setIncludeElectricalEval((prev) => !prev)}
+                                className="text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              >
+                                {includeElectricalEval ? 'Omitir de este certificado' : 'Incluir evaluación'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {includeElectricalEval && (
+                            <div className="space-y-3.5">
+                              {/* Inspección clínica */}
+                              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden bg-white dark:bg-slate-900">
+                                <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/75 flex items-center justify-between gap-2">
+                                  <h5 className="text-xs font-semibold text-navy-900 dark:text-slate-100 flex items-center gap-2">
+                                    <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      01
+                                    </span>
+                                    <span>Inspección clínica</span>
+                                  </h5>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {ELECTRICAL_INSPECTION_FIELDS.length} campos
+                                  </span>
+                                </div>
+
+                                <div className="divide-y divide-slate-200/70 dark:divide-slate-700/60">
+                                  {ELECTRICAL_INSPECTION_FIELDS.map((field, fIdx) => {
+                                    const dlId = `el-insp-${field.key}`;
+                                    const isFocused = activeClinicalField === dlId;
+                                    const currentVal = electricalEval.inspeccion[field.key] ?? '';
+                                    return (
+                                      <div
+                                        key={field.key}
+                                        className="px-3.5 sm:px-4 py-2.5 hover:bg-slate-50/75 dark:hover:bg-slate-800/30 transition-colors"
+                                      >
+                                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
+                                          <label
+                                            htmlFor={dlId}
+                                            className="flex items-start gap-2.5 text-[13px] font-medium text-slate-700 dark:text-slate-200 md:w-[46%] leading-snug cursor-pointer"
+                                          >
+                                            <span
+                                              aria-hidden="true"
+                                              className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums w-5 shrink-0 pt-0.5 select-none"
+                                            >
+                                              {String(fIdx + 1).padStart(2, '0')}
+                                            </span>
+                                            <span>{field.label}</span>
+                                          </label>
+                                          <div className="md:w-[54%] space-y-1.5 pl-7 md:pl-0">
+                                            <input
+                                              id={dlId}
+                                              type="text"
+                                              list={`${dlId}-opts`}
+                                              value={currentVal}
+                                              onFocus={() => setActiveClinicalField(dlId)}
+                                              onBlur={() =>
+                                                setActiveClinicalField((cur) =>
+                                                  cur === dlId ? null : cur
+                                                )
+                                              }
+                                              onChange={(e) => {
+                                                const nextVal = e.target.value;
+                                                setElectricalEval((prev) => ({
+                                                  ...prev,
+                                                  inspeccion: {
+                                                    ...prev.inspeccion,
+                                                    [field.key]: nextVal,
+                                                  },
+                                                }));
+                                              }}
+                                              className="w-full px-3 py-2 text-[13px] bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 transition"
+                                            />
+                                            <datalist id={`${dlId}-opts`}>
+                                              {field.suggestions.map((sug) => (
+                                                <option key={sug} value={sug} />
+                                              ))}
+                                            </datalist>
+                                            {isFocused && field.suggestions.length > 0 && (
+                                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                {field.suggestions.map((sug) => {
+                                                  const active = currentVal.trim() === sug;
+                                                  return (
+                                                    <button
+                                                      key={sug}
+                                                      type="button"
+                                                      onMouseDown={(e) => {
+                                                        e.preventDefault();
+                                                        setElectricalEval((prev) => ({
+                                                          ...prev,
+                                                          inspeccion: {
+                                                            ...prev.inspeccion,
+                                                            [field.key]: sug,
+                                                          },
+                                                        }));
+                                                      }}
+                                                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition cursor-pointer ${
+                                                        active
+                                                          ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-800 dark:text-emerald-300'
+                                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                                      }`}
+                                                    >
+                                                      {sug}
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
                                       </div>
                                     );
                                   })}
                                 </div>
                               </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
 
-                    {rk === 'electrico' && (
-                      <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-xl p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs font-extrabold text-amber-900 dark:text-amber-300 block">
-                            Evaluación Clínica Específica — Trabajos Eléctricos
-                          </span>
-                          <div className="flex items-center gap-2">
-                            {includeElectricalEval && (
-                              <button
-                                type="button"
-                                onClick={() => setElectricalEval(cloneDefaultElectricalEvaluation())}
-                                className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              >
-                                Restaurar valores base
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setIncludeElectricalEval((prev) => !prev)}
-                              className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition cursor-pointer"
-                            >
-                              {includeElectricalEval ? 'Quitar de este certificado' : 'Incluir evaluación'}
-                            </button>
-                          </div>
-                        </div>
-                        {includeElectricalEval && (
-                          <div className="space-y-3">
-                            <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2">
-                              <h5 className="text-[11px] font-extrabold tracking-wide text-amber-900 dark:text-amber-300 uppercase">
-                                INSPECCIÓN
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                                {ELECTRICAL_INSPECTION_FIELDS.map((field) => {
-                                  const dlId = `el-insp-${field.key}`;
-                                  return (
-                                    <div key={field.key}>
+                              {/* Actividad eléctrica */}
+                              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden bg-white dark:bg-slate-900">
+                                <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/75 flex items-center justify-between gap-2">
+                                  <h5 className="text-xs font-semibold text-navy-900 dark:text-slate-100 flex items-center gap-2">
+                                    <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      02
+                                    </span>
+                                    <span>Actividad eléctrica para la cual se evalúa</span>
+                                  </h5>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {activeActsCount} / {ELECTRICAL_ACTIVITY_FIELDS.length} seleccionadas
+                                  </span>
+                                </div>
+                                <div className="p-3 sm:p-3.5 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  {ELECTRICAL_ACTIVITY_FIELDS.map((act) => {
+                                    const checked = Boolean(electricalEval.actividades[act.key]);
+                                    return (
                                       <label
-                                        htmlFor={dlId}
-                                        className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                        key={act.key}
+                                        className={`flex items-center justify-between gap-2.5 px-3.5 py-3 rounded-xl border text-[13px] font-medium cursor-pointer transition-colors ${
+                                          checked
+                                            ? 'border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/65 dark:bg-emerald-950/30 text-slate-900 dark:text-emerald-100'
+                                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                        }`}
                                       >
-                                        {field.label}
+                                        <span className="flex items-center gap-2.5 min-w-0">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={(e) => {
+                                              const nextChecked = e.target.checked;
+                                              setElectricalEval((prev) => ({
+                                                ...prev,
+                                                actividades: {
+                                                  ...prev.actividades,
+                                                  [act.key]: nextChecked,
+                                                },
+                                              }));
+                                            }}
+                                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                          />
+                                          <span className="leading-snug">{act.label}</span>
+                                        </span>
+                                        {checked && (
+                                          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        )}
                                       </label>
-                                      <input
-                                        id={dlId}
-                                        type="text"
-                                        list={`${dlId}-opts`}
-                                        value={electricalEval.inspeccion[field.key]}
-                                        onChange={(e) => {
-                                          const nextVal = e.target.value;
-                                          setElectricalEval((prev) => ({
-                                            ...prev,
-                                            inspeccion: {
-                                              ...prev.inspeccion,
-                                              [field.key]: nextVal,
-                                            },
-                                          }));
-                                        }}
-                                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-medium"
-                                      />
-                                      <datalist id={`${dlId}-opts`}>
-                                        {field.suggestions.map((sug) => (
-                                          <option key={sug} value={sug} />
-                                        ))}
-                                      </datalist>
-                                    </div>
-                                  );
-                                })}
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
-                            <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/70 bg-white/90 dark:bg-slate-900/80 p-3 space-y-2">
-                              <h5 className="text-[11px] font-extrabold tracking-wide text-amber-900 dark:text-amber-300 uppercase">
-                                ACTIVIDAD ELÉCTRICA PARA LA CUAL SE EVALÚA
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                {ELECTRICAL_ACTIVITY_FIELDS.map((act) => {
-                                  const checked = Boolean(electricalEval.actividades[act.key]);
-                                  return (
-                                    <label
-                                      key={act.key}
-                                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition ${
-                                        checked
-                                          ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
-                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
-                                      }`}
-                                    >
-                                      <span className="flex items-center gap-2 min-w-0">
-                                        <input
-                                          type="checkbox"
-                                          checked={checked}
-                                          onChange={(e) => {
-                                            const nextChecked = e.target.checked;
-                                            setElectricalEval((prev) => ({
-                                              ...prev,
-                                              actividades: {
-                                                ...prev.actividades,
-                                                [act.key]: nextChecked,
-                                              },
-                                            }));
-                                          }}
-                                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                                        />
-                                        <span>{act.label}</span>
-                                      </span>
-                                      <span className="font-mono font-extrabold text-[11px] shrink-0">
-                                        {checked ? '( X )' : '(   )'}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="bg-slate-50 dark:bg-slate-800/50 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <h4 className="text-xs font-extrabold text-navy-900 dark:text-emerald-400">
+                    {/* Apartado principal: Evaluaciones Médicas (Apto / No Apto) con ergonomía visual */}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                        <h4 className="text-[13px] sm:text-sm font-bold text-navy-900 dark:text-white">
                           Evaluaciones Médicas (Apto / No Apto)
                         </h4>
-                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                          Guardado automático · {items.length} ítem(s)
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {items.length} ítem{items.length === 1 ? '' : 's'}
+                          <span aria-hidden="true"> · </span>
+                          Guardado automático
                         </span>
                       </div>
-                      <div className="divide-y divide-slate-200/70 dark:divide-slate-700/70">
+
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 divide-y divide-slate-200/75 dark:divide-slate-700/70 overflow-hidden bg-white dark:bg-slate-900">
                         {items.map((label, idx) => {
                           const key = `${rk}__med__${label}`;
                           const val = checks[key] || 'APTO';
+                          const isNoApto = val === 'NO APTO';
                           return (
                             <div
                               key={key}
-                              className="flex items-center justify-between gap-2 py-2"
+                              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 sm:px-4 py-3 transition-colors ${
+                                isNoApto
+                                  ? 'bg-rose-50/65 dark:bg-rose-950/20'
+                                  : 'hover:bg-slate-50/85 dark:hover:bg-slate-800/35'
+                              }`}
                             >
-                              <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 flex-1">
-                                {label}
-                              </span>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <select
-                                  value={val}
-                                  onChange={(e) =>
-                                    setChecks((prev) => ({
-                                      ...prev,
-                                      [key]: e.target.value,
-                                    }))
-                                  }
-                                  className="px-3 py-1.5 text-xs font-extrabold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <span
+                                  aria-hidden="true"
+                                  className="font-mono text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums w-5 pt-0.5 shrink-0 select-none"
                                 >
-                                  <option value="APTO">APTO</option>
-                                  <option value="NO APTO">NO APTO</option>
-                                </select>
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span
+                                  className={`text-[13.5px] sm:text-sm leading-relaxed font-medium ${
+                                    isNoApto
+                                      ? 'text-rose-950 dark:text-rose-100'
+                                      : 'text-slate-800 dark:text-slate-100'
+                                  }`}
+                                >
+                                  {label}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
+                                <div
+                                  role="radiogroup"
+                                  aria-label={`Resultado para ${label}`}
+                                  className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700"
+                                >
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={!isNoApto}
+                                    onClick={() =>
+                                      setChecks((prev) => ({
+                                        ...prev,
+                                        [key]: 'APTO',
+                                      }))
+                                    }
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                                      !isNoApto
+                                        ? 'bg-white dark:bg-emerald-950/65 text-emerald-800 dark:text-emerald-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-emerald-200/90 dark:ring-emerald-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <Check className={`w-3.5 h-3.5 ${!isNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    Apto
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={isNoApto}
+                                    onClick={() =>
+                                      setChecks((prev) => ({
+                                        ...prev,
+                                        [key]: 'NO APTO',
+                                      }))
+                                    }
+                                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-[10px] text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 ${
+                                      isNoApto
+                                        ? 'bg-white dark:bg-rose-950/75 text-rose-700 dark:text-rose-300 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-rose-300/90 dark:ring-rose-700/70'
+                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <X className={`w-3.5 h-3.5 ${isNoApto ? 'opacity-100' : 'opacity-0 w-0 -ml-1'}`} />
+                                    No Apto
+                                  </button>
+                                </div>
+
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveMedicalItem(rk, idx)}
-                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-semibold transition cursor-pointer"
+                                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/45 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
                                   title="Quitar evaluación y guardar lista"
+                                  aria-label={`Quitar ${label}`}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span className="hidden sm:inline">Quitar</span>
+                                  <Trash2 className="w-4 h-4" />
                                 </button>
                               </div>
                             </div>
@@ -2327,7 +2736,7 @@ export function CertificateForm({
                         })}
                       </div>
 
-                      <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex gap-2">
+                      <div className="pt-2 flex flex-col sm:flex-row gap-2">
                         <AutocompleteInput
                           type="text"
                           wrapperClassName="flex-1"
@@ -2351,15 +2760,16 @@ export function CertificateForm({
                           onEnterWhenClosed={() => {
                             void handleAddMedicalItem(rk);
                           }}
-                          placeholder="Agregar nueva evaluación médica (se guardará para futuros certificados)..."
-                          className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg"
+                          placeholder="Agregar nueva evaluación médica (se guarda para futuros certificados)..."
+                          className="w-full px-3.5 py-2.5 text-[13.5px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 transition"
                         />
                         <button
                           type="button"
                           onClick={() => void handleAddMedicalItem(rk)}
-                          className="px-3.5 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shrink-0 cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs sm:text-[13px] font-semibold shrink-0 transition cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                         >
-                          + Agregar y Guardar
+                          <Plus className="w-4 h-4" />
+                          Agregar
                         </button>
                       </div>
                     </div>

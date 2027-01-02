@@ -1030,7 +1030,7 @@ export function AptitudCertificadoDashboard({
                   FECHA DE EMISIÓN:
                 </span>
                 <div className="flex items-start gap-3">
-                  <div className="inline-flex border border-slate-700 dark:border-slate-500 divide-x divide-slate-700 dark:divide-slate-500 text-xs font-bold tabular-nums">
+                  <div className="inline-flex border border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 text-xs font-bold tabular-nums">
                     <div className="w-14 text-center py-1">
                       <div>{dateParts.yyyy || '—'}</div>
                       <div className="text-[9px] font-normal text-slate-500">

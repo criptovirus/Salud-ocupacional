@@ -301,11 +301,28 @@ interface RecordFormState {
   inventoryUsed: Md19InventoryUsage[];
 }
 
+function getRecordYear(r: Md19Record): string {
+  const raw = String(r.fecha || '').trim();
+  const isoMatch = raw.match(/^(\d{4})/);
+  if (isoMatch) return isoMatch[1];
+  const dmyMatch = raw.match(/^\d{1,2}\/\d{1,2}\/(\d{4})/);
+  if (dmyMatch) return dmyMatch[1];
+  return '2026';
+}
+
+function getCurrentMonthName(): string {
+  return MONTHS[new Date().getMonth()] || 'ENERO';
+}
+
+function getCurrentYearString(): string {
+  return String(new Date().getFullYear());
+}
+
 function createEmptyFormState(defaultMes: string): RecordFormState {
   const now = new Date();
   return {
     id: '',
-    mes: defaultMes === 'ALL' ? 'DICIEMBRE' : defaultMes,
+    mes: defaultMes === 'ALL' ? MONTHS[now.getMonth()] || 'ENERO' : defaultMes,
     fecha: now.toISOString().slice(0, 10),
     hora: now.toTimeString().slice(0, 5),
     areaIdx: 0,
@@ -362,7 +379,8 @@ export function MorbidityMatrixView({
     loadInitialTemplate()
   );
 
-  const [monthFilter, setMonthFilter] = useState<string>('DICIEMBRE');
+  const [yearFilter, setYearFilter] = useState<string>(() => getCurrentYearString());
+  const [monthFilter, setMonthFilter] = useState<string>(() => getCurrentMonthName());
   const [areaFilter, setAreaFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -374,7 +392,7 @@ export function MorbidityMatrixView({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [formState, setFormState] = useState<RecordFormState>(() =>
-    createEmptyFormState('DICIEMBRE')
+    createEmptyFormState(getCurrentMonthName())
   );
   const [fieldHistory, setFieldHistory] = useState<Record<string, string[]>>(() =>
     loadFieldHistory()
@@ -575,8 +593,24 @@ export function MorbidityMatrixView({
     );
   }, [immunizationWorkers, formState.nombre]);
 
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([getCurrentYearString()]);
+    records.forEach((r) => {
+      const y = getRecordYear(r);
+      if (/^\d{4}$/.test(y)) years.add(y);
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [records]);
+
+  const yearRecords = useMemo(() => {
+    if (yearFilter === 'ALL') return records;
+    return records.filter((r) => getRecordYear(r) === yearFilter);
+  }, [records, yearFilter]);
+
+  const yearLabel = yearFilter === 'ALL' ? 'Todos' : yearFilter;
+
   const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
+    return yearRecords.filter((r) => {
       if (monthFilter !== 'ALL' && r.mes !== monthFilter) return false;
       if (areaFilter !== 'ALL') {
         const filterIdx = Number(areaFilter);
@@ -599,7 +633,7 @@ export function MorbidityMatrixView({
       }
       return true;
     });
-  }, [records, monthFilter, areaFilter, typeFilter, AREAS]);
+  }, [yearRecords, monthFilter, areaFilter, typeFilter, AREAS]);
 
   const searchedRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -726,10 +760,10 @@ export function MorbidityMatrixView({
 
       if (monthFilter === 'ALL') {
         const monthlyMorb = MONTHS.map(
-          (m) => records.filter((r) => r.mes === m && !(r.inmun || []).some((x) => x > 0)).length
+          (m) => yearRecords.filter((r) => r.mes === m && !(r.inmun || []).some((x) => x > 0)).length
         );
         const monthlyVac = MONTHS.map(
-          (m) => records.filter((r) => r.mes === m && (r.inmun || []).some((x) => x > 0)).length
+          (m) => yearRecords.filter((r) => r.mes === m && (r.inmun || []).some((x) => x > 0)).length
         );
 
         areaChartRef.current = new Chart(areaCanvasRef.current, {
@@ -811,13 +845,13 @@ export function MorbidityMatrixView({
         });
       }
     }
-  }, [isDark, kpiStats, monthFilter, records, AREAS]);
+  }, [isDark, kpiStats, monthFilter, yearRecords, AREAS]);
 
   // Consolidado mensual (Tab 2)
   const consolidadoData = useMemo(() => {
     const totals = new Array(19).fill(0);
     const rows = MONTHS.map((m) => {
-      const mRecs = records.filter((r) => r.mes === m);
+      const mRecs = yearRecords.filter((r) => r.mes === m);
       const row = [
         mRecs.length,
         mRecs.filter((r) => r.sexo === 'M').length,
@@ -853,13 +887,13 @@ export function MorbidityMatrixView({
       return { month: m, row };
     });
     return { rows, totals };
-  }, [records]);
+  }, [yearRecords]);
 
   // Patologías anuales (Tab 3)
   const patologiasData = useMemo(() => {
     const colTotals = new Array(17).fill(0);
     const rows = MONTHS.map((m) => {
-      const mRecs = records.filter((r) => r.mes === m);
+      const mRecs = yearRecords.filter((r) => r.mes === m);
       const vals = PATOLOGIAS.map((_, i) =>
         mRecs.reduce((s, r) => s + (Number((r.pat || [])[i]) || 0), 0)
       );
@@ -871,7 +905,7 @@ export function MorbidityMatrixView({
     });
     const grandTotal = colTotals.reduce((a, b) => a + b, 0);
     return { rows, colTotals, grandTotal };
-  }, [records]);
+  }, [yearRecords]);
 
   const ageGroupBadgeText = useMemo(() => {
     const age = parseInt(formState.edad, 10);
@@ -891,8 +925,8 @@ export function MorbidityMatrixView({
 
   // Acciones
   const handleCopyMonthTSV = async () => {
-    const targetMonth = monthFilter === 'ALL' ? 'DICIEMBRE' : monthFilter;
-    const monthRecs = records.filter((r) => r.mes === targetMonth);
+    const targetMonth = monthFilter === 'ALL' ? getCurrentMonthName() : monthFilter;
+    const monthRecs = yearRecords.filter((r) => r.mes === targetMonth);
 
     if (!monthRecs.length) {
       onNotify(`No hay registros en ${targetMonth} para copiar.`, 'info');
@@ -939,7 +973,7 @@ export function MorbidityMatrixView({
           if (!ws) return;
           actualSheetMap[m] = ws.name;
 
-          const mRecs = records.filter((r) => r.mes === m);
+          const mRecs = yearRecords.filter((r) => r.mes === m);
           const startRow = 6;
           const totalAreaRow = Math.max(startRow + mRecs.length + 1, 7);
           const totalGenRow = totalAreaRow + 1;
@@ -1127,7 +1161,7 @@ export function MorbidityMatrixView({
         });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_2026_${todayStr}.xlsx`;
+        a.download = `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_${yearLabel}_${todayStr}.xlsx`;
         a.click();
         onNotify('Libro XLSX exportado conservando la plantilla original.', 'success');
         return;
@@ -1175,12 +1209,12 @@ export function MorbidityMatrixView({
     ];
 
     MONTHS.forEach((m) => {
-      const mRecs = records.filter((r) => r.mes === m);
+      const mRecs = yearRecords.filter((r) => r.mes === m);
       const aoa = [headers, ...mRecs.map((r, i) => buildExcelRowArray(r, i + 1))];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), m);
     });
 
-    XLSX.writeFile(wb, `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_2026_${todayStr}.xlsx`);
+    XLSX.writeFile(wb, `${sanitizeFilenameToken(getBrandConfig().codes.morbidity)}_Morbilidad_${yearLabel}_${todayStr}.xlsx`);
     onNotify('Libro XLSX completo exportado.', 'success');
   };
 
@@ -1329,7 +1363,7 @@ export function MorbidityMatrixView({
     doc.setFont('helvetica', 'bold');
     const brand = getBrandConfig();
     doc.text(
-      `INFORME DE MORBILIDAD E INMUNIZACIONES (${brand.codes.morbidity}) - ${monthFilter}`,
+      `INFORME DE MORBILIDAD E INMUNIZACIONES (${brand.codes.morbidity}) - ${monthFilter} ${yearLabel}`,
       14,
       10
     );
@@ -1372,7 +1406,7 @@ export function MorbidityMatrixView({
       headStyles: { fillColor: [16, 185, 129] },
     });
 
-    doc.save(`Informe_Morbilidad_${sanitizeFilenameToken(brand.codes.morbidity)}_${monthFilter}_${todayStr}.pdf`);
+    doc.save(`Informe_Morbilidad_${sanitizeFilenameToken(brand.codes.morbidity)}_${monthFilter}_${yearLabel}_${todayStr}.pdf`);
     onNotify('Informe estadístico en PDF generado.', 'success');
   };
 
@@ -1939,14 +1973,32 @@ export function MorbidityMatrixView({
             📅 Periodo de Análisis:
           </span>
           <select
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            aria-label="Año de análisis"
+            className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-slate-100"
+          >
+            {availableYears.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+            <option value="ALL">Todos los años</option>
+          </select>
+
+          <select
             value={monthFilter}
             onChange={(e) => setMonthFilter(e.target.value)}
             className="text-xs rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-slate-100"
           >
-            <option value="ALL">CONSOLIDADO ANUAL 2026 (Todos los meses)</option>
+            <option value="ALL">
+              {yearFilter === 'ALL'
+                ? 'CONSOLIDADO (Todos los años y meses)'
+                : `CONSOLIDADO ANUAL ${yearFilter} (Todos los meses)`}
+            </option>
             {MONTHS.map((m) => (
               <option key={m} value={m}>
-                {m} 2026
+                {yearFilter === 'ALL' ? m : `${m} ${yearFilter}`}
               </option>
             ))}
           </select>
@@ -2097,8 +2149,12 @@ export function MorbidityMatrixView({
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
               {monthFilter === 'ALL'
-                ? 'Evolución Mensual de Atenciones (Enero – Diciembre 2026)'
-                : `Distribución de Atenciones por Área (${monthFilter} 2026)`}
+                ? yearFilter === 'ALL'
+                  ? 'Evolución Mensual de Atenciones (Todos los años)'
+                  : `Evolución Mensual de Atenciones (Enero – Diciembre ${yearFilter})`
+                : yearFilter === 'ALL'
+                  ? `Distribución de Atenciones por Área (${monthFilter} · Todos los años)`
+                  : `Distribución de Atenciones por Área (${monthFilter} ${yearFilter})`}
             </h3>
           </div>
           <div className="h-56">

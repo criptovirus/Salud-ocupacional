@@ -48,6 +48,9 @@ import {
   generateFormEo2025ExcelBlob,
   generateFormEo2025Pdf,
   generateFormEo2025PdfBlob,
+  getFormEoYear,
+  getWorkerFormEoForYear,
+  getWorkerFormEoYears,
   previewFormEo2025Filename,
   type ClinicalHistoryExportData,
 } from '../utils/formEo2025ClinicalHistory';
@@ -273,6 +276,19 @@ export function FormEo2025Dashboard({
   // Copiar datos desde otro trabajador con F.E.M.O. guardado
   const [copyFromWorkerId, setCopyFromWorkerId] = useState('');
 
+  // Gestión por años (una hoja/3 páginas por año en Excel; elegir año para PDF)
+  const currentSystemYear = String(new Date().getFullYear());
+  const [selectedYear, setSelectedYear] = useState<string>(currentSystemYear);
+  const [pdfYear, setPdfYear] = useState<string>(currentSystemYear);
+  const [extraYears, setExtraYears] = useState<string[]>([]);
+  const [showAddYear, setShowAddYear] = useState(false);
+  const [newYearInput, setNewYearInput] = useState(currentSystemYear);
+
+  // Datos demográficos del trabajador editables desde Sección A (se guardan en WorkerProfile)
+  const [workerSexo, setWorkerSexo] = useState<'M' | 'F' | ''>('');
+  const [workerBirthDate, setWorkerBirthDate] = useState('');
+  const [workerBloodType, setWorkerBloodType] = useState('');
+
   // Sync if parent explicitly changes initialWorkerId
   useEffect(() => {
     if (initialWorkerId && workers.some((w) => w.workerId === initialWorkerId)) {
@@ -379,18 +395,67 @@ export function FormEo2025Dashboard({
     vaccineScheme,
   ]);
 
-  // Load draft when switching worker
+  // Load draft & demographics when switching worker
   const lastLoadedWorkerIdRef = useRef<string>('');
   useEffect(() => {
     if (!selectedWorker) return;
     if (lastLoadedWorkerIdRef.current === selectedWorker.workerId) return;
     lastLoadedWorkerIdRef.current = selectedWorker.workerId;
-    const base = selectedWorker.formEo2025
-      ? selectedWorker.formEo2025
-      : buildInitialFormEo2025Data(selectedWorker, consolidated);
+    const savedYears = getWorkerFormEoYears(selectedWorker);
+    const defaultYr = savedYears.includes(currentSystemYear)
+      ? currentSystemYear
+      : savedYears[0] || currentSystemYear;
+    const base =
+      getWorkerFormEoForYear(selectedWorker, defaultYr) ||
+      selectedWorker.formEo2025 ||
+      buildInitialFormEo2025Data(selectedWorker, consolidated);
+    setSelectedYear(defaultYr);
+    setPdfYear(defaultYr);
+    setExtraYears([]);
+    setShowAddYear(false);
+    setWorkerSexo(selectedWorker.sexo || '');
+    setWorkerBirthDate(selectedWorker.birthDate || '');
+    setWorkerBloodType(selectedWorker.bloodType || '');
     setDraft(normalizeDraft(base));
     setIsDirty(false);
-  }, [selectedWorker, consolidated]);
+  }, [selectedWorker, consolidated, currentSystemYear]);
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set<string>([currentSystemYear, selectedYear, ...extraYears]);
+    if (selectedWorker) {
+      getWorkerFormEoYears(selectedWorker).forEach((y) => yrs.add(y));
+    }
+    return Array.from(yrs)
+      .filter((y) => /^\d{4}$/.test(y))
+      .sort((a, b) => b.localeCompare(a));
+  }, [selectedWorker, currentSystemYear, selectedYear, extraYears]);
+
+  const handleSelectYear = (nextYr: string) => {
+    if (!selectedWorker || !/^\d{4}$/.test(nextYr)) return;
+    setSelectedYear(nextYr);
+    setPdfYear(nextYr);
+    const existing = getWorkerFormEoForYear(selectedWorker, nextYr);
+    if (existing) {
+      setDraft(normalizeDraft(existing));
+      setIsDirty(false);
+    } else {
+      const fresh = buildInitialFormEo2025Data(selectedWorker, consolidated);
+      fresh.fechaAtencion = `${nextYr}-01-01`;
+      setDraft(normalizeDraft(fresh));
+      setIsDirty(true);
+    }
+  };
+
+  const handleAddYear = () => {
+    const clean = newYearInput.trim();
+    if (!/^\d{4}$/.test(clean)) {
+      onNotify?.('Ingresa un año válido de 4 dígitos (ej. 2027).', 'error');
+      return;
+    }
+    setExtraYears((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setShowAddYear(false);
+    handleSelectYear(clean);
+  };
 
   const patch = <K extends keyof FormEo2025Data>(key: K, value: FormEo2025Data[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -732,14 +797,35 @@ export function FormEo2025Dashboard({
     onNotify?.(`Se importaron ${auto.examenes.length} exámenes del último EMO.`, 'success');
   };
 
-  const buildWorkerWithDraft = (): WorkerProfile | null => {
+  const buildWorkerWithDraft = (targetPdfYear?: string): WorkerProfile | null => {
     if (!selectedWorker) return null;
+    const resolvedBirth = workerBirthDate.trim();
+    const resolvedAge =
+      calculateAgeFromBirthDate(resolvedBirth) || selectedWorker.workerAge || '';
+    const activeDraftClean: FormEo2025Data = {
+      ...draft,
+      imc: draft.imc || computeImcSafe(draft.peso, draft.talla),
+    };
+    const mergedByYear: Record<string, FormEo2025Data> = {
+      ...(selectedWorker.formEo2025ByYear || {}),
+    };
+    if (selectedWorker.formEo2025) {
+      const legacyYr = getFormEoYear(selectedWorker.formEo2025);
+      if (!mergedByYear[legacyYr]) mergedByYear[legacyYr] = selectedWorker.formEo2025;
+    }
+    mergedByYear[selectedYear] = activeDraftClean;
+
+    const chosenYear = targetPdfYear || selectedYear;
+    const chosenData = mergedByYear[chosenYear] || activeDraftClean;
+
     return {
       ...selectedWorker,
-      formEo2025: {
-        ...draft,
-        imc: draft.imc || computeImcSafe(draft.peso, draft.talla),
-      },
+      sexo: workerSexo,
+      birthDate: resolvedBirth,
+      bloodType: workerBloodType.trim(),
+      workerAge: resolvedAge,
+      formEo2025: chosenData,
+      formEo2025ByYear: mergedByYear,
     };
   };
 
@@ -850,14 +936,32 @@ export function FormEo2025Dashboard({
         }
       }
 
+      const resolvedBirth = workerBirthDate.trim();
+      const resolvedAge =
+        calculateAgeFromBirthDate(resolvedBirth) || selectedWorker.workerAge || '';
       const cleanData: FormEo2025Data = {
         ...draft,
         imc: draft.imc || computeImcSafe(draft.peso, draft.talla),
         updatedAt: new Date().toISOString(),
       };
+      const nextByYear: Record<string, FormEo2025Data> = {
+        ...(selectedWorker.formEo2025ByYear || {}),
+      };
+      if (selectedWorker.formEo2025) {
+        const legacyYr = getFormEoYear(selectedWorker.formEo2025);
+        if (!nextByYear[legacyYr]) nextByYear[legacyYr] = selectedWorker.formEo2025;
+      }
+      nextByYear[selectedYear] = cleanData;
+      const latestYr = Object.keys(nextByYear).sort((a, b) => b.localeCompare(a))[0];
+
       const updatedWorker: WorkerProfile = {
         ...selectedWorker,
-        formEo2025: cleanData,
+        sexo: workerSexo,
+        birthDate: resolvedBirth,
+        bloodType: workerBloodType.trim(),
+        workerAge: resolvedAge,
+        formEo2025: nextByYear[latestYr] || cleanData,
+        formEo2025ByYear: nextByYear,
         updatedAt: new Date().toISOString(),
       };
       await onUpdateWorker(updatedWorker);
@@ -891,12 +995,16 @@ export function FormEo2025Dashboard({
   };
 
   const handleDownloadPdf = async () => {
-    const workerPayload = buildWorkerWithDraft();
+    const workerPayload = buildWorkerWithDraft(pdfYear);
     if (!workerPayload) return;
     setExportingPdf(true);
     try {
-      await generateFormEo2025Pdf(workerPayload, consolidated, filenameOpts);
-      onNotify?.(`PDF generado: ${previewPdfName}`, 'success');
+      const pdfOpts = {
+        ...filenameOpts,
+        extraSuffix: [filenameOpts.extraSuffix, pdfYear].filter(Boolean).join('_'),
+      };
+      await generateFormEo2025Pdf(workerPayload, consolidated, pdfOpts);
+      onNotify?.(`PDF ${pdfYear} generado correctamente.`, 'success');
     } catch {
       onNotify?.('Error al generar el PDF del F.E.M.O.', 'error');
     } finally {
@@ -910,7 +1018,11 @@ export function FormEo2025Dashboard({
     setExportingExcel(true);
     try {
       await generateFormEo2025Excel(workerPayload, consolidated, filenameOpts);
-      onNotify?.(`Excel generado: ${previewExcelName}`, 'success');
+      const yrCount = Object.keys(workerPayload.formEo2025ByYear || {}).length || 1;
+      onNotify?.(
+        `Excel generado (${yrCount} ${yrCount === 1 ? 'año' : 'años'} en un solo archivo): ${previewExcelName}`,
+        'success'
+      );
     } catch {
       onNotify?.('Error al generar el Excel del F.E.M.O.', 'error');
     } finally {
@@ -969,8 +1081,13 @@ export function FormEo2025Dashboard({
   const liveImc = computeImcSafe(draft.peso, draft.talla) || draft.imc || '';
   const aptMeta = getAptitudMeta(draft.aptitud);
   const workerAge =
-    calculateAgeFromBirthDate(selectedWorker.birthDate) || selectedWorker.workerAge || '';
-  const hasSavedEo = Boolean(selectedWorker.formEo2025?.updatedAt);
+    calculateAgeFromBirthDate(workerBirthDate || selectedWorker.birthDate) ||
+    selectedWorker.workerAge ||
+    '';
+  const hasSavedEo = Boolean(
+    getWorkerFormEoForYear(selectedWorker, selectedYear)?.updatedAt ||
+      selectedWorker.formEo2025?.updatedAt
+  );
 
   return (
     <div className="space-y-4">
@@ -1115,6 +1232,64 @@ export function FormEo2025Dashboard({
                 </select>
               </div>
             )}
+            {/* Selector de Año F.E.M.O. */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 px-2 py-1">
+              <span className="text-[10px] font-bold uppercase text-indigo-700 dark:text-indigo-300">
+                Año:
+              </span>
+              <select
+                value={selectedYear}
+                onChange={(e) => handleSelectYear(e.target.value)}
+                className="bg-transparent text-xs font-extrabold text-indigo-800 dark:text-indigo-200 focus:outline-none cursor-pointer"
+                title="Seleccionar año del F.E.M.O."
+              >
+                {availableYears.map((yr) => {
+                  const hasYr = Boolean(getWorkerFormEoForYear(selectedWorker, yr)?.updatedAt);
+                  return (
+                    <option key={yr} value={yr}>
+                      {yr} {hasYr ? '●' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              {canEdit &&
+                (showAddYear ? (
+                  <div className="inline-flex items-center gap-1 pl-1 border-l border-indigo-200 dark:border-indigo-800">
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={newYearInput}
+                      onChange={(e) => setNewYearInput(e.target.value.replace(/\D/g, ''))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleAddYear();
+                        if (e.key === 'Escape') setShowAddYear(false);
+                      }}
+                      placeholder="2027"
+                      className="w-12 px-1 py-0.5 text-[11px] font-bold rounded bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-center"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddYear}
+                      className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      OK
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewYearInput(String(Number(availableYears[0] || currentSystemYear) + 1));
+                      setShowAddYear(true);
+                    }}
+                    title="Crear F.E.M.O. para otro año"
+                    className="ml-0.5 p-0.5 rounded hover:bg-indigo-200/70 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                ))}
+            </div>
+
             <button
               type="button"
               onClick={handleSave}
@@ -1122,25 +1297,43 @@ export function FormEo2025Dashboard({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50 transition-colors shadow-sm"
             >
               <Save className="w-3.5 h-3.5" />
-              {saving ? 'Guardando...' : 'Guardar F.E.M.O.'}
+              {saving ? 'Guardando...' : `Guardar ${selectedYear}`}
             </button>
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={exportingPdf}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 transition-colors shadow-sm"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              {exportingPdf ? 'Generando...' : 'PDF'}
-            </button>
+            <div className="inline-flex items-center rounded-xl overflow-hidden shadow-sm bg-rose-600">
+              {availableYears.length > 1 && (
+                <select
+                  value={pdfYear}
+                  onChange={(e) => setPdfYear(e.target.value)}
+                  aria-label="Año para PDF"
+                  title="Elegir año del PDF a generar"
+                  className="bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold px-2 py-2 focus:outline-none cursor-pointer border-r border-rose-500"
+                >
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={exportingPdf}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                {exportingPdf ? 'Generando...' : `PDF ${pdfYear}`}
+              </button>
+            </div>
             <button
               type="button"
               onClick={handleDownloadExcel}
               disabled={exportingExcel}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold disabled:opacity-50 transition-colors shadow-sm"
+              title="Genera un solo archivo Excel con las hojas de todos los años guardados"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              {exportingExcel ? 'Generando...' : 'Excel'}
+              {exportingExcel ? 'Generando...' : availableYears.length > 1 ? `Excel (${availableYears.length} años)` : 'Excel'}
             </button>
           </div>
         </div>
@@ -1345,13 +1538,15 @@ export function FormEo2025Dashboard({
       {/* ===================== PÁGINA 1: SECCIONES A–F (FORMATO OFICIAL) ===================== */}
       {showP1 && (() => {
         const nameParts = splitSpanishFullName(selectedWorker.workerName);
-        const sexoUpper = (selectedWorker.sexo || '').toUpperCase();
+        const sexoUpper = (workerSexo || '').toUpperCase();
+        const isMale = sexoUpper === 'M';
+        const isFemale = sexoUpper === 'F';
         const regionByNum = new Map(FORM_EO_PHYSICAL_REGIONS.map((r) => [r.num, r]));
         const renderRegionGroup = (num: string, compact = false) => {
           const region = regionByNum.get(num);
           if (!region) return null;
           return (
-            <div key={num} className="flex border-b border-slate-600 dark:border-slate-600 last:border-b-0">
+            <div key={num} className="flex border-b border-slate-700 dark:border-slate-600 last:border-b-0">
               <div
                 className={`w-6 shrink-0 ${PAPER_CYAN} border-r border-slate-600 flex items-center justify-center text-[9px] font-bold text-slate-900 dark:text-cyan-100`}
                 style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
@@ -1368,7 +1563,7 @@ export function FormEo2025Dashboard({
                       disabled={!canEdit}
                       onClick={() => togglePhysicalMark(item.key)}
                       className={`w-full flex items-stretch text-left transition-colors cursor-pointer disabled:cursor-default ${
-                        compact ? 'min-h-[20px]' : 'min-h-[22px]'
+                        compact ? 'min-h-[24px]' : 'min-h-[22px]'
                       } ${
                         marked
                           ? 'bg-rose-50 dark:bg-rose-950/40'
@@ -1379,7 +1574,7 @@ export function FormEo2025Dashboard({
                         {item.label}
                       </span>
                       <span
-                        className={`w-6 shrink-0 border-l border-slate-600 bg-white dark:bg-slate-950 flex items-center justify-center font-black text-[11px] ${
+                        className={`w-6 shrink-0 border-l border-slate-600 bg-white dark:bg-slate-950 flex items-center justify-center font-black text-[10px] ${
                           marked ? 'text-rose-600 dark:text-rose-400' : 'text-transparent'
                         }`}
                       >
@@ -1407,37 +1602,37 @@ export function FormEo2025Dashboard({
                 {/* Fila 1: Empresa / RUC / CIIU / Establecimiento / HC / Archivo */}
                 <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
                   <div className="col-span-3 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       INSTITUCIÓN DEL SISTEMA
                     </div>
                     <input className={`${PAPER_CELL_INPUT} uppercase`} disabled={!canEdit} value={draft.empresa || ''} onChange={(e) => patch('empresa', e.target.value)} />
                   </div>
                   <div className="col-span-2 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       RUC
                     </div>
                     <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.ruc || ''} onChange={(e) => patch('ruc', e.target.value)} />
                   </div>
                   <div className="col-span-1 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       CIIU
                     </div>
                     <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.ciiu || ''} onChange={(e) => patch('ciiu', e.target.value)} />
                   </div>
                   <div className="col-span-3 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center leading-tight`}>
                       ESTABLECIMIENTO /CENTRO DE TRABAJO
                     </div>
                     <input className={`${PAPER_CELL_INPUT} uppercase`} disabled={!canEdit} value={draft.establecimiento || ''} onChange={(e) => patch('establecimiento', e.target.value)} />
                   </div>
                   <div className="col-span-2 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center leading-tight`}>
                       NÚMERO DE HISTORIA CLÍNICA
                     </div>
                     <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.historiaClinica || ''} onChange={(e) => patch('historiaClinica', e.target.value)} />
                   </div>
                   <div className="col-span-1 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-0.5 py-1 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-0.5 py-1 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center leading-tight`}>
                       NÚMERO DE ARCHIVO
                     </div>
                     <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.numeroArchivo || ''} onChange={(e) => patch('numeroArchivo', e.target.value)} />
@@ -1453,10 +1648,10 @@ export function FormEo2025Dashboard({
                     ['SEGUNDO NOMBRE', nameParts.segundoNombre],
                   ].map(([lbl, val]) => (
                     <div key={lbl} className="flex flex-col">
-                      <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[9.5px] font-bold text-center`}>
+                      <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[9.5px] font-semibold text-center`}>
                         {lbl}
                       </div>
-                      <div className="px-2 py-1 text-[11px] font-semibold text-center uppercase min-h-[26px] flex items-center justify-center">
+                      <div className="px-2 py-1 text-[10px] font-semibold text-center uppercase min-h-[22px] flex items-center justify-center">
                         {val || '—'}
                       </div>
                     </div>
@@ -1466,7 +1661,7 @@ export function FormEo2025Dashboard({
                 {/* Fila 3: Atención prioritaria / Sexo / Fecha nacimiento / Edad / Grupo sanguíneo / Lateralidad */}
                 <div className="grid grid-cols-12 divide-x divide-slate-700 dark:divide-slate-600">
                   <div className="col-span-5 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9.5px] font-bold text-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-0.5 text-[9.5px] font-semibold text-center`}>
                       ATENCIÓN PRIORITARIA
                     </div>
                     <div className="grid grid-cols-5 divide-x divide-slate-600 flex-1">
@@ -1488,10 +1683,10 @@ export function FormEo2025Dashboard({
                             onClick={() => patch(key, !checked)}
                             className="flex flex-col items-center justify-between cursor-pointer disabled:cursor-default"
                           >
-                            <span className={`${PAPER_GREEN} w-full border-b border-slate-600 px-0.5 py-0.5 text-[8px] font-semibold text-center leading-tight min-h-[22px] flex items-center justify-center`}>
+                            <span className={`${PAPER_GREEN} w-full border-b border-slate-600 px-0.5 py-0.5 text-[10px] font-semibold text-center leading-tight min-h-[22px] flex items-center justify-center`}>
                               {label}
                             </span>
-                            <span className={`w-full py-1 text-xs font-black text-center ${checked ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                            <span className={`w-full py-1 text-xs font-black text-center ${checked ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-slate-200' : ''}`}>
                               {checked ? 'X' : '\u00A0'}
                             </span>
                           </button>
@@ -1500,46 +1695,94 @@ export function FormEo2025Dashboard({
                     </div>
                   </div>
                   <div className="col-span-1 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-0.5 text-[9.5px] font-semibold text-center`}>
                       SEXO
                     </div>
-                    <div className="grid grid-cols-2 divide-x divide-slate-600 flex-1 text-center text-[9px]">
-                      <div className="flex flex-col">
+                    <div className="grid grid-cols-2 divide-x divide-slate-600 flex-1 text-center text-[9.5px]">
+                      <button
+                        type="button"
+                        disabled={!canEdit}
+                        title="Hombre (Masculino) — se guardará en la ficha del trabajador"
+                        onClick={() => {
+                          setWorkerSexo(sexoUpper === 'M' ? '' : 'M');
+                          setIsDirty(true);
+                        }}
+                        className="flex flex-col cursor-pointer disabled:cursor-default"
+                      >
                         <span className={`${PAPER_GREEN} border-b border-slate-600 py-0.5 font-semibold`}>H</span>
-                        <span className="flex-1 flex items-center justify-center font-black text-[11px]">{sexoUpper === 'M' ? 'X' : ''}</span>
-                      </div>
-                      <div className="flex flex-col">
+                        <span className={`flex-1 flex items-center justify-center font-black text-[10px] py-1 ${sexoUpper === 'M' ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-slate-200' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+                          {sexoUpper === 'M' ? 'X' : '\u00A0'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canEdit}
+                        title="Mujer (Femenino) — se guardará en la ficha del trabajador"
+                        onClick={() => {
+                          setWorkerSexo(sexoUpper === 'F' ? '' : 'F');
+                          setIsDirty(true);
+                        }}
+                        className="flex flex-col cursor-pointer disabled:cursor-default"
+                      >
                         <span className={`${PAPER_GREEN} border-b border-slate-600 py-0.5 font-semibold`}>M</span>
-                        <span className="flex-1 flex items-center justify-center font-black text-[11px]">{sexoUpper === 'F' ? 'X' : ''}</span>
-                      </div>
+                        <span className={`flex-1 flex items-center justify-center font-black text-[10px] py-1 ${sexoUpper === 'F' ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-slate-200' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+                          {sexoUpper === 'F' ? 'X' : '\u00A0'}
+                        </span>
+                      </button>
                     </div>
                   </div>
                   <div className="col-span-2 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-0.5 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       FECHA DE NACIMIENTO
                     </div>
-                    <div className="flex-1 flex items-center justify-center text-[11px] font-medium tabular-nums px-1">
-                      {selectedWorker.birthDate || '—'}
-                    </div>
+                    <input
+                      type="date"
+                      disabled={!canEdit}
+                      value={workerBirthDate ? workerBirthDate.slice(0, 10) : ''}
+                      onChange={(e) => {
+                        setWorkerBirthDate(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      title="Fecha de nacimiento — se guardará en la ficha del trabajador"
+                      className={`${PAPER_CELL_INPUT} flex-1 tabular-nums text-[10px]`}
+                    />
                   </div>
                   <div className="col-span-1 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-0.5 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       EDAD
                     </div>
-                    <div className="flex-1 flex items-center justify-center text-[11px] font-bold tabular-nums">
+                    <div className="flex-1 flex items-center justify-center text-[10px] font-bold tabular-nums">
                       {workerAge || '—'}
                     </div>
                   </div>
                   <div className="col-span-1 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-0.5 py-0.5 text-[8.5px] font-bold text-center min-h-[26px] flex items-center justify-center leading-tight`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-0.5 py-0.5 text-[10px] font-bold text-center min-h-[22px] flex items-center justify-center leading-tight`}>
                       GRUPO SANGUÍNEO
                     </div>
-                    <div className="flex-1 flex items-center justify-center text-[10.5px] font-bold">
-                      {selectedWorker.bloodType || '—'}
-                    </div>
+                    <select
+                      disabled={!canEdit}
+                      value={workerBloodType}
+                      onChange={(e) => {
+                        setWorkerBloodType(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      title="Grupo sanguíneo — se guardará en la ficha del trabajador"
+                      className={`${PAPER_CELL_INPUT} flex-1 text-[10px] font-bold cursor-pointer`}
+                    >
+                      <option value="">—</option>
+                      {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bt) => (
+                        <option key={bt} value={bt}>
+                          {bt}
+                        </option>
+                      ))}
+                      {workerBloodType &&
+                        !['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].includes(
+                          workerBloodType
+                        ) && <option value={workerBloodType}>{workerBloodType}</option>}
+                    </select>
                   </div>
                   <div className="col-span-2 flex flex-col">
-                    <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-0.5 text-[9px] font-bold text-center min-h-[26px] flex items-center justify-center`}>
+                    <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-0.5 text-[9.5px] font-semibold text-center min-h-[22px] flex items-center justify-center`}>
                       LATERALIDAD
                     </div>
                     <input
@@ -1572,19 +1815,19 @@ export function FormEo2025Dashboard({
                 </div>
                 <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
                   <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
-                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center leading-tight`}>
                       Fecha de Ingreso al trabajo aaaa/mm/dd
                     </div>
                     <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaIngreso || ''} onChange={(e) => patch('fechaIngreso', e.target.value)} />
                   </div>
                   <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
-                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center leading-tight`}>
                       Fecha de Reintegro aaaa/mm/dd
                     </div>
                     <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaReintegro || ''} onChange={(e) => patch('fechaReintegro', e.target.value)} />
                   </div>
                   <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
-                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9px] font-bold flex items-center leading-tight`}>
+                    <div className={`col-span-7 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center leading-tight`}>
                       Fecha del Último día laboral/salida aaaa/mm/dd
                     </div>
                     <input className={`${PAPER_CELL_INPUT} col-span-5`} disabled={!canEdit} placeholder="aaaa/mm/dd" value={draft.fechaRetiro || ''} onChange={(e) => patch('fechaRetiro', e.target.value)} />
@@ -1608,10 +1851,10 @@ export function FormEo2025Dashboard({
                         onClick={() => patch('motivoTipo', active ? '' : val)}
                         className="flex items-stretch cursor-pointer disabled:cursor-default"
                       >
-                        <span className={`flex-1 ${PAPER_GREEN} px-2 py-1 text-[10px] font-bold flex items-center justify-center border-r border-slate-700`}>
+                        <span className={`flex-1 ${PAPER_GREEN} px-2 py-1 text-[10px] font-bold flex items-center justify-center border-r border-slate-700 dark:border-slate-600`}>
                           {label}
                         </span>
-                        <span className={`w-10 flex items-center justify-center font-black text-xs ${active ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                        <span className={`w-10 flex items-center justify-center font-black text-xs ${active ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-slate-200' : ''}`}>
                           {active ? 'X' : ''}
                         </span>
                       </button>
@@ -1627,21 +1870,21 @@ export function FormEo2025Dashboard({
               {/* C. ANTECEDENTES PERSONALES */}
               <div className={PAPER_BLOCK}>
                 <div className={PAPER_SEC_BAR}>C. ANTECEDENTES PERSONALES</div>
-                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-bold`}>
                   ANTECEDENTES CLÍNICOS Y QUIRÚRGICOS
                 </div>
-                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} value={draft.antClinicos || ''} onChange={(e) => patch('antClinicos', e.target.value)} />
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 dark:border-slate-600 resize-y`} disabled={!canEdit} value={draft.antClinicos || ''} onChange={(e) => patch('antClinicos', e.target.value)} />
 
-                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-bold`}>
                   ANTECEDENTES FAMILIARES
                 </div>
-                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} value={draft.antFamiliares || ''} onChange={(e) => patch('antFamiliares', e.target.value)} />
+                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 dark:border-slate-600 resize-y`} disabled={!canEdit} value={draft.antFamiliares || ''} onChange={(e) => patch('antFamiliares', e.target.value)} />
 
                 {/* Condición especial: transfusiones / tratamiento hormonal */}
-                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9px] font-semibold`}>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-semibold`}>
                   Condición especial para las atenciones de urgencia, emergencia y tratamiento médico (referido por el paciente).
                 </div>
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[10px]">
+                <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 text-[10px]">
                   <div className={`col-span-3 ${PAPER_GREEN} px-2 py-1 font-semibold flex items-center`}>
                     En caso de requerir transfusiones autoriza :
                   </div>
@@ -1650,7 +1893,7 @@ export function FormEo2025Dashboard({
                       const active = draft.transfusionesAutoriza === opt;
                       return (
                         <button key={opt} type="button" disabled={!canEdit} onClick={() => patch('transfusionesAutoriza', active ? '' : opt)} className="flex flex-col items-center cursor-pointer disabled:cursor-default">
-                          <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>{opt}</span>
+                          <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9.5px] font-semibold text-center py-0.5`}>{opt}</span>
                           <span className="font-black py-0.5">{active ? 'X' : '\u00A0'}</span>
                         </button>
                       );
@@ -1661,28 +1904,33 @@ export function FormEo2025Dashboard({
                   </div>
                   <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600">
                     <button type="button" disabled={!canEdit} onClick={() => patch('tratamientoHormonal', draft.tratamientoHormonal === 'SI' ? '' : 'SI')} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
-                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>SI</span>
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9.5px] font-semibold text-center py-0.5`}>SI</span>
                       <span className="font-black py-0.5">{draft.tratamientoHormonal === 'SI' ? 'X' : '\u00A0'}</span>
                     </button>
                     <div className="col-span-8 flex flex-col">
-                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[8.5px] font-bold text-center py-0.5`}>¿CUÁL DESCRIBIR?</span>
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[10px] font-bold text-center py-0.5`}>¿CUÁL DESCRIBIR?</span>
                       <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit || draft.tratamientoHormonal !== 'SI'} value={draft.tratamientoHormonalCual || ''} onChange={(e) => patch('tratamientoHormonalCual', e.target.value)} />
                     </div>
                     <button type="button" disabled={!canEdit} onClick={() => patch('tratamientoHormonal', draft.tratamientoHormonal === 'NO' ? '' : 'NO')} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
-                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9px] font-bold text-center py-0.5`}>NO</span>
+                      <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-[9.5px] font-semibold text-center py-0.5`}>NO</span>
                       <span className="font-black py-0.5">{draft.tratamientoHormonal === 'NO' ? 'X' : '\u00A0'}</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Antecedentes Gineco-obstétricos */}
-                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
-                  ANTECEDENTES GINECO OBSTÉTRICOS
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-bold flex items-center justify-between`}>
+                  <span>ANTECEDENTES GINECO OBSTÉTRICOS</span>
+                  {isMale && (
+                    <span className="text-[9.5px] font-extrabold text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900/70 px-1.5 rounded border border-slate-400">
+                      N/A
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700">
+                <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 ${isMale ? 'opacity-65 bg-slate-100/80 dark:bg-slate-800/40' : ''}`}>
                   <div className="col-span-4 flex flex-col">
-                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[8.5px] font-bold text-center`}>FECHA DE LA ÚLTIMA MENSTRUACIÓN (aaaa/mm/dd)</span>
-                    <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.fum || ''} onChange={(e) => patchGineco('fum', e.target.value)} />
+                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[10px] font-bold text-center`}>FECHA DE LA ÚLTIMA MENSTRUACIÓN (aaaa/mm/dd)</span>
+                    <input className={PAPER_CELL_INPUT} disabled={!canEdit || isMale} value={isMale ? 'N/A' : draft.gineco?.fum || ''} onChange={(e) => patchGineco('fum', e.target.value)} />
                   </div>
                   {(
                     [
@@ -1693,49 +1941,54 @@ export function FormEo2025Dashboard({
                     ] as const
                   ).map(([k, lbl]) => (
                     <div key={k} className="col-span-1 flex flex-col">
-                      <span className={`${PAPER_GREEN} border-b border-slate-600 px-0.5 py-0.5 text-[8.5px] font-bold text-center`}>{lbl}</span>
-                      <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.[k] || ''} onChange={(e) => patchGineco(k, e.target.value)} />
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 px-0.5 py-0.5 text-[10px] font-bold text-center`}>{lbl}</span>
+                      <input className={PAPER_CELL_INPUT} disabled={!canEdit || isMale} value={isMale ? 'N/A' : draft.gineco?.[k] || ''} onChange={(e) => patchGineco(k, e.target.value)} />
                     </div>
                   ))}
                   <div className="col-span-4 flex flex-col">
-                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[8.5px] font-bold text-center`}>MÉTODO DE PLANIFICACIÓN FAMILIAR</span>
-                    <div className="grid grid-cols-12 divide-x divide-slate-600 flex-1 text-[8.5px]">
-                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfSi', !draft.gineco?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                    <span className={`${PAPER_GREEN} border-b border-slate-600 px-1 py-0.5 text-[10px] font-bold text-center`}>MÉTODO DE PLANIFICACIÓN FAMILIAR</span>
+                    <div className="grid grid-cols-12 divide-x divide-slate-600 flex-1 text-[10px]">
+                      <button type="button" disabled={!canEdit || isMale} onClick={() => patchGineco('mpfSi', !draft.gineco?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
                         <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold`}>SI</span>
-                        <span className="font-black text-[11px]">{draft.gineco?.mpfSi ? 'X' : '\u00A0'}</span>
+                        <span className="font-black text-[10px]">{!isMale && draft.gineco?.mpfSi ? 'X' : '\u00A0'}</span>
                       </button>
                       <div className="col-span-5 flex flex-col">
                         <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold`}>¿CUÁL?</span>
-                        <input className={PAPER_CELL_INPUT} disabled={!canEdit} value={draft.gineco?.mpfCual || ''} onChange={(e) => patchGineco('mpfCual', e.target.value)} />
+                        <input className={PAPER_CELL_INPUT} disabled={!canEdit || isMale} value={isMale ? 'N/A' : draft.gineco?.mpfCual || ''} onChange={(e) => patchGineco('mpfCual', e.target.value)} />
                       </div>
-                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfNo', !draft.gineco?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                      <button type="button" disabled={!canEdit || isMale} onClick={() => patchGineco('mpfNo', !draft.gineco?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
                         <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold`}>NO</span>
-                        <span className="font-black text-[11px]">{draft.gineco?.mpfNo ? 'X' : '\u00A0'}</span>
+                        <span className="font-black text-[10px]">{!isMale && draft.gineco?.mpfNo ? 'X' : '\u00A0'}</span>
                       </button>
-                      <button type="button" disabled={!canEdit} onClick={() => patchGineco('mpfNoResponde', !draft.gineco?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer">
+                      <button type="button" disabled={!canEdit || isMale} onClick={() => patchGineco('mpfNoResponde', !draft.gineco?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer disabled:cursor-default">
                         <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold leading-none py-0.5`}>NO RESP.</span>
-                        <span className="font-black text-[11px]">{draft.gineco?.mpfNoResponde ? 'X' : '\u00A0'}</span>
+                        <span className="font-black text-[10px]">{!isMale && draft.gineco?.mpfNoResponde ? 'X' : '\u00A0'}</span>
                       </button>
                     </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-600 text-[9.5px] ${isMale ? 'opacity-65 bg-slate-100/80 dark:bg-slate-800/40' : ''}`}>
                   <div className={`col-span-4 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>EXÁMENES REALIZADOS ¿CUÁL?</div>
                   <div className={`col-span-2 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>TIEMPO (años)</div>
                   <div className={`col-span-6 ${PAPER_GREEN} px-1.5 py-0.5 font-bold text-center`}>RESULTADO (previa autorización del titular)</div>
-                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit} placeholder="Examen 1" value={draft.gineco?.examen1 || ''} onChange={(e) => patchGineco('examen1', e.target.value)} />
-                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen1Tiempo || ''} onChange={(e) => patchGineco('examen1Tiempo', e.target.value)} />
-                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen1Resultado || ''} onChange={(e) => patchGineco('examen1Resultado', e.target.value)} />
-                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit} placeholder="Examen 2" value={draft.gineco?.examen2 || ''} onChange={(e) => patchGineco('examen2', e.target.value)} />
-                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen2Tiempo || ''} onChange={(e) => patchGineco('examen2Tiempo', e.target.value)} />
-                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit} value={draft.gineco?.examen2Resultado || ''} onChange={(e) => patchGineco('examen2Resultado', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit || isMale} placeholder="Examen 1" value={isMale ? 'N/A' : draft.gineco?.examen1 || ''} onChange={(e) => patchGineco('examen1', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit || isMale} value={isMale ? 'N/A' : draft.gineco?.examen1Tiempo || ''} onChange={(e) => patchGineco('examen1Tiempo', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit || isMale} value={isMale ? 'N/A' : draft.gineco?.examen1Resultado || ''} onChange={(e) => patchGineco('examen1Resultado', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4 border-t border-slate-600`} disabled={!canEdit || isMale} placeholder="Examen 2" value={isMale ? '' : draft.gineco?.examen2 || ''} onChange={(e) => patchGineco('examen2', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT} col-span-2 border-t border-slate-600`} disabled={!canEdit || isMale} value={isMale ? '' : draft.gineco?.examen2Tiempo || ''} onChange={(e) => patchGineco('examen2Tiempo', e.target.value)} />
+                  <input className={`${PAPER_CELL_INPUT_LEFT} col-span-6 border-t border-slate-600`} disabled={!canEdit || isMale} value={isMale ? '' : draft.gineco?.examen2Resultado || ''} onChange={(e) => patchGineco('examen2Resultado', e.target.value)} />
                 </div>
 
                 {/* Antecedentes Reproductivos Masculinos */}
-                <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9.5px] font-bold`}>
-                  ANTECEDENTES REPRODUCTIVOS MASCULINOS
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-bold flex items-center justify-between`}>
+                  <span>ANTECEDENTES REPRODUCTIVOS MASCULINOS</span>
+                  {isFemale && (
+                    <span className="text-[9.5px] font-extrabold text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900/70 px-1.5 rounded border border-slate-400">
+                      N/A
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-600 text-[9.5px] ${isFemale ? 'opacity-65 bg-slate-100/80 dark:bg-slate-800/40' : ''}`}>
                   <div className={`col-span-3 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>EXÁMENES REALIZADOS</div>
                   <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>TIEMPO (años)</div>
                   <div className={`col-span-4 ${PAPER_GREEN} px-1 py-1 font-bold text-center flex items-center justify-center`}>RESULTADO</div>
@@ -1744,43 +1997,43 @@ export function FormEo2025Dashboard({
                   <div className="col-span-8 divide-y divide-slate-600 border-t border-slate-600">
                     <div className="grid grid-cols-8 divide-x divide-slate-600">
                       <div className="col-span-3 px-2 py-1 font-semibold flex items-center">ANTÍGENO PROSTÁTICO</div>
-                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit} value={draft.masculino?.antigenoTiempo || ''} onChange={(e) => patchMasc('antigenoTiempo', e.target.value)} />
-                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit} value={draft.masculino?.antigenoResultado || ''} onChange={(e) => patchMasc('antigenoResultado', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit || isFemale} value={isFemale ? 'N/A' : draft.masculino?.antigenoTiempo || ''} onChange={(e) => patchMasc('antigenoTiempo', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit || isFemale} value={isFemale ? 'N/A' : draft.masculino?.antigenoResultado || ''} onChange={(e) => patchMasc('antigenoResultado', e.target.value)} />
                     </div>
                     <div className="grid grid-cols-8 divide-x divide-slate-600">
                       <div className="col-span-3 px-2 py-1 font-semibold flex items-center">ECO PROSTÁTICO</div>
-                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit} value={draft.masculino?.ecoTiempo || ''} onChange={(e) => patchMasc('ecoTiempo', e.target.value)} />
-                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit} value={draft.masculino?.ecoResultado || ''} onChange={(e) => patchMasc('ecoResultado', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT} col-span-1`} disabled={!canEdit || isFemale} value={isFemale ? 'N/A' : draft.masculino?.ecoTiempo || ''} onChange={(e) => patchMasc('ecoTiempo', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT_LEFT} col-span-4`} disabled={!canEdit || isFemale} value={isFemale ? 'N/A' : draft.masculino?.ecoResultado || ''} onChange={(e) => patchMasc('ecoResultado', e.target.value)} />
                     </div>
                   </div>
-                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600 border-t border-slate-600 text-[8.5px]">
-                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfSi', !draft.masculino?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                  <div className="col-span-4 grid grid-cols-12 divide-x divide-slate-600 border-t border-slate-600 text-[10px]">
+                    <button type="button" disabled={!canEdit || isFemale} onClick={() => patchMasc('mpfSi', !draft.masculino?.mpfSi)} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
                       <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>SI</span>
-                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfSi ? 'X' : '\u00A0'}</span>
+                      <span className="font-black text-[10px] flex-1 flex items-center">{!isFemale && draft.masculino?.mpfSi ? 'X' : '\u00A0'}</span>
                     </button>
                     <div className="col-span-5 flex flex-col">
                       <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold py-0.5`}>¿CUÁL?</span>
-                      <input className={`${PAPER_CELL_INPUT} flex-1`} disabled={!canEdit} value={draft.masculino?.mpfCual || ''} onChange={(e) => patchMasc('mpfCual', e.target.value)} />
+                      <input className={`${PAPER_CELL_INPUT} flex-1`} disabled={!canEdit || isFemale} value={isFemale ? 'N/A' : draft.masculino?.mpfCual || ''} onChange={(e) => patchMasc('mpfCual', e.target.value)} />
                     </div>
-                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfNo', !draft.masculino?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer">
+                    <button type="button" disabled={!canEdit || isFemale} onClick={() => patchMasc('mpfNo', !draft.masculino?.mpfNo)} className="col-span-2 flex flex-col items-center cursor-pointer disabled:cursor-default">
                       <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>NO</span>
-                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfNo ? 'X' : '\u00A0'}</span>
+                      <span className="font-black text-[10px] flex-1 flex items-center">{!isFemale && draft.masculino?.mpfNo ? 'X' : '\u00A0'}</span>
                     </button>
-                    <button type="button" disabled={!canEdit} onClick={() => patchMasc('mpfNoResponde', !draft.masculino?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer">
+                    <button type="button" disabled={!canEdit || isFemale} onClick={() => patchMasc('mpfNoResponde', !draft.masculino?.mpfNoResponde)} className="col-span-3 flex flex-col items-center cursor-pointer disabled:cursor-default">
                       <span className={`${PAPER_GREEN} w-full border-b border-slate-600 text-center font-bold py-0.5`}>NO RESP.</span>
-                      <span className="font-black text-[11px] flex-1 flex items-center">{draft.masculino?.mpfNoResponde ? 'X' : '\u00A0'}</span>
+                      <span className="font-black text-[10px] flex-1 flex items-center">{!isFemale && draft.masculino?.mpfNoResponde ? 'X' : '\u00A0'}</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Consumo de sustancias + Estilo de vida + Condición preexistente */}
-                <div className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-600 text-[9px]">
+                <div className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-600 text-[9.5px]">
                   <div className={`col-span-6 ${PAPER_GREEN} px-2 py-0.5 font-bold`}>CONSUMO DE SUSTANCIAS</div>
                   <div className={`col-span-3 ${PAPER_GREEN} px-2 py-0.5 font-bold text-center`}>ESTILO DE VIDA</div>
                   <div className={`col-span-3 ${PAPER_GREEN} px-2 py-0.5 font-bold text-center`}>CONDICIÓN PREEXISTENTE</div>
 
                   <div className="col-span-6 border-t border-slate-600">
-                    <div className={`grid grid-cols-12 divide-x divide-slate-600 ${PAPER_GREEN} border-b border-slate-600 text-[8px] font-bold text-center`}>
+                    <div className={`grid grid-cols-12 divide-x divide-slate-600 ${PAPER_GREEN} border-b border-slate-600 text-[10px] font-bold text-center`}>
                       <div className="col-span-4 py-0.5" />
                       <div className="col-span-2 py-0.5">TIEMPO (meses)</div>
                       <div className="col-span-2 py-0.5">EX CONS.</div>
@@ -1797,10 +2050,10 @@ export function FormEo2025Dashboard({
                       const row = draft[key] || {};
                       return (
                         <div key={key} className="grid grid-cols-12 divide-x divide-slate-600 border-b border-slate-600 last:border-b-0 items-center">
-                          <div className="col-span-4 px-1.5 py-0.5 flex items-center gap-1 font-bold text-[9px]">
+                          <div className="col-span-4 px-1.5 py-0.5 flex items-center gap-1 font-bold text-[9.5px]">
                             <span>{label}</span>
                             {key === 'otrasSustancias' && (
-                              <input className="flex-1 min-w-0 bg-transparent border-b border-slate-400 text-[9px] px-1 focus:outline-none" disabled={!canEdit} placeholder="¿Cuál?" value={row.cual || ''} onChange={(e) => patchSubstance(key, { cual: e.target.value })} />
+                              <input className="flex-1 min-w-0 bg-transparent border-b border-slate-400 text-[9.5px] px-1 focus:outline-none" disabled={!canEdit} placeholder="¿Cuál?" value={row.cual || ''} onChange={(e) => patchSubstance(key, { cual: e.target.value })} />
                             )}
                           </div>
                           <input className={`${PAPER_CELL_INPUT} col-span-2`} disabled={!canEdit} value={row.tiempoConsumo || ''} onChange={(e) => patchSubstance(key, { tiempoConsumo: e.target.value })} />
@@ -1813,25 +2066,25 @@ export function FormEo2025Dashboard({
                   </div>
 
                   <div className="col-span-3 border-t border-slate-600 grid grid-cols-12 divide-x divide-slate-600">
-                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[8.5px]">ACTIVIDAD FÍSICA</div>
+                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[10px]">ACTIVIDAD FÍSICA</div>
                     <div className="col-span-4 flex flex-col">
-                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>¿CUÁL?</span>
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[10px] py-0.5`}>¿CUÁL?</span>
                       <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.actividadFisicaCual || ''} onChange={(e) => patch('actividadFisicaCual', e.target.value)} />
                     </div>
                     <div className="col-span-4 flex flex-col">
-                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>TIEMPO</span>
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[10px] py-0.5`}>TIEMPO</span>
                       <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.actividadFisicaTiempo || ''} onChange={(e) => patch('actividadFisicaTiempo', e.target.value)} />
                     </div>
                   </div>
 
                   <div className="col-span-3 border-t border-slate-600 grid grid-cols-12 divide-x divide-slate-600">
-                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[8.5px]">MEDICACIÓN HABITUAL</div>
+                    <div className="col-span-4 flex items-center justify-center text-center font-bold px-1 text-[10px]">MEDICACIÓN HABITUAL</div>
                     <div className="col-span-4 flex flex-col">
-                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>¿CUÁL?</span>
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[10px] py-0.5`}>¿CUÁL?</span>
                       <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.medicacionHabitual || ''} onChange={(e) => patch('medicacionHabitual', e.target.value)} />
                     </div>
                     <div className="col-span-4 flex flex-col">
-                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[8px] py-0.5`}>CANTIDAD</span>
+                      <span className={`${PAPER_GREEN} border-b border-slate-600 text-center font-bold text-[10px] py-0.5`}>CANTIDAD</span>
                       <textarea rows={2} className={`${PAPER_CELL_INPUT} flex-1 resize-none`} disabled={!canEdit} value={draft.medicacionCantidad || ''} onChange={(e) => patch('medicacionCantidad', e.target.value)} />
                     </div>
                   </div>
@@ -1866,11 +2119,11 @@ export function FormEo2025Dashboard({
                     ] as const
                   ).map(([key, label, isImcInput]) => (
                     <div key={key} className="flex flex-col">
-                      <div className={`${PAPER_GREEN} border-b border-slate-700 px-1 py-1 text-[8px] font-bold text-center leading-tight min-h-[28px] flex items-center justify-center`}>
+                      <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-1 py-1 text-[10px] font-bold text-center leading-tight min-h-[28px] flex items-center justify-center`}>
                         {label}
                       </div>
                       {key === 'imc' ? (
-                        <div className="px-1 py-1.5 text-[11px] font-extrabold text-center tabular-nums bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
+                        <div className="px-1 py-1.5 text-[10px] font-extrabold text-center tabular-nums bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
                           {liveImc || '—'}
                         </div>
                       ) : (
@@ -1893,10 +2146,10 @@ export function FormEo2025Dashboard({
               {/* F. EXAMEN FÍSICO REGIONAL */}
               <div className={PAPER_BLOCK}>
                 <div className={PAPER_SEC_BAR}>F. EXAMEN FÍSICO REGIONAL</div>
-                <div className={`${PAPER_GREEN} border-b border-slate-700 text-center text-[9.5px] font-bold py-0.5`}>
+                <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 text-center text-[9.5px] font-bold py-0.5`}>
                   REGIONES
                 </div>
-                <div className="grid grid-cols-5 border-b border-slate-700 divide-x divide-slate-700">
+                <div className="grid grid-cols-5 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
                   <div>
                     {renderRegionGroup('1')}
                     {renderRegionGroup('2')}
@@ -1921,10 +2174,10 @@ export function FormEo2025Dashboard({
                     {renderRegionGroup('13', true)}
                   </div>
                 </div>
-                <div className="border-b border-slate-700 px-2 py-0.5 text-[8.5px] font-semibold">
+                <div className="border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[10px] font-semibold">
                   SI EXISTE EVIDENCIA DE PATOLOGÍA MARCAR CON &quot;X&quot; Y DESCRIBIR EN LA SIGUIENTE SECCIÓN COLOCANDO EL NUMERAL
                 </div>
-                <textarea rows={3} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 resize-y`} disabled={!canEdit} placeholder="Descripción de hallazgos patológicos..." value={draft.examenFisicoDesc || ''} onChange={(e) => patch('examenFisicoDesc', e.target.value)} />
+                <textarea rows={3} className={`${PAPER_CELL_INPUT_LEFT} border-b border-slate-700 dark:border-slate-600 resize-y`} disabled={!canEdit} placeholder="Descripción de hallazgos patológicos..." value={draft.examenFisicoDesc || ''} onChange={(e) => patch('examenFisicoDesc', e.target.value)} />
                 <div className="flex items-start gap-2 px-2 py-1">
                   <span className="text-[10px] font-bold pt-1 shrink-0">Observación:</span>
                   <input className={PAPER_CELL_INPUT_LEFT} disabled={!canEdit} value={draft.examenFisicoObs || ''} onChange={(e) => patch('examenFisicoObs', e.target.value)} />
@@ -1946,7 +2199,7 @@ export function FormEo2025Dashboard({
           {/* Controles compactos de perfiles predeterminados para la matriz G */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-800 dark:text-indigo-200">
+              <span className="text-[10px] font-extrabold uppercase tracking-wide text-indigo-800 dark:text-indigo-200">
                 Perfiles predeterminados Sección G ({kpis.riskCount} casillas marcadas)
               </span>
               <div className="flex items-center gap-2">
@@ -1978,7 +2231,7 @@ export function FormEo2025Dashboard({
                   type="button"
                   disabled={!canEdit || kpis.riskCount === 0}
                   onClick={() => patch('factoresRiesgo', {})}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 dark:border-slate-600 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
                 >
                   Limpiar matriz
                 </button>
@@ -1994,7 +2247,7 @@ export function FormEo2025Dashboard({
                     type="button"
                     disabled={!canEdit}
                     onClick={() => handleApplyRiskPreset(preset)}
-                    className="px-2.5 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 disabled:opacity-50 cursor-pointer"
+                    className="px-2.5 py-1 text-[10px] font-bold text-slate-800 dark:text-slate-100 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 disabled:opacity-50 cursor-pointer"
                   >
                     {preset.name}{' '}
                     <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
@@ -2020,12 +2273,12 @@ export function FormEo2025Dashboard({
                     value={riskPresetName}
                     onChange={(e) => setRiskPresetName(e.target.value)}
                     placeholder="Guardar perfil actual como..."
-                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] min-w-[180px]"
+                    className="px-2.5 py-1 rounded-lg border border-slate-700 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-[10px] min-w-[180px]"
                   />
                   <button
                     type="button"
                     onClick={handleSaveCurrentRiskPreset}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer"
                   >
                     <BookmarkPlus className="w-3.5 h-3.5" />
                     Guardar
@@ -2060,10 +2313,10 @@ export function FormEo2025Dashboard({
                         G. FACTORES DE RIESGO DEL TRABAJO ACTUAL
                       </th>
                     </tr>
-                    <tr className="border-b border-slate-700 dark:border-slate-500">
+                    <tr className="border-b border-slate-700 dark:border-slate-600">
                       <th
                         colSpan={3}
-                        className={`${PAPER_SEC_BAR} border-r border-slate-700 dark:border-slate-500 text-center`}
+                        className={`${PAPER_SEC_BAR} border-r border-slate-700 dark:border-slate-600 text-center`}
                       >
                         PUESTO DE TRABAJO
                       </th>
@@ -2074,10 +2327,10 @@ export function FormEo2025Dashboard({
                         {draft.puestoCiuo || selectedWorker.workerRole || '—'}
                       </th>
                     </tr>
-                    <tr className="border-b border-slate-700 dark:border-slate-500">
+                    <tr className="border-b border-slate-700 dark:border-slate-600">
                       <th
                         colSpan={3}
-                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-2 py-1 font-bold text-center text-[9.5px] leading-tight text-slate-900 dark:text-emerald-100`}
+                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-600 px-2 py-1 font-semibold text-center text-[9.5px] leading-snug text-slate-900 dark:text-emerald-100`}
                       >
                         ACTIVIDADES IMPORTANTES DENTRO DE LA JORNADA LABORAL
                       </th>
@@ -2085,7 +2338,7 @@ export function FormEo2025Dashboard({
                         <th
                           key={c}
                           className={`${PAPER_GREEN} py-1 font-black text-center text-[10px] text-slate-900 dark:text-emerald-100 ${
-                            idx < 6 ? 'border-r border-slate-700 dark:border-slate-500' : ''
+                            idx < 6 ? 'border-r border-slate-700 dark:border-slate-600' : ''
                           }`}
                         >
                           {c}
@@ -2123,7 +2376,7 @@ export function FormEo2025Dashboard({
                             {isFirstRowOfGroup && (
                               <td
                                 rowSpan={group.items.length}
-                                className={`${PAPER_GREEN} border-r border-b border-slate-700 dark:border-slate-500 px-1 py-1 font-bold text-center text-[9.5px] leading-tight align-middle text-slate-900 dark:text-emerald-100 break-words`}
+                                className={`${PAPER_GREEN} border-r border-b border-slate-700 dark:border-slate-600 px-1 py-1 font-semibold text-center text-[9.5px] leading-snug align-middle text-slate-900 dark:text-emerald-100 break-words`}
                               >
                                 {group.category}
                               </td>
@@ -2133,9 +2386,9 @@ export function FormEo2025Dashboard({
                                 rowSpan={resolvedSubSpan}
                                 className={`${PAPER_GREEN} border-r ${
                                   iIdx + resolvedSubSpan === group.items.length
-                                    ? 'border-b border-slate-700 dark:border-slate-500'
-                                    : 'border-b border-slate-600/80 dark:border-slate-700'
-                                } px-0.5 py-1 font-bold text-center text-[8.5px] leading-tight align-middle text-slate-900 dark:text-emerald-100`}
+                                    ? 'border-b border-slate-700 dark:border-slate-600'
+                                    : 'border-b border-slate-600'
+                                } px-0.5 py-1 font-bold text-center text-[10px] leading-tight align-middle text-slate-900 dark:text-emerald-100`}
                               >
                                 {item.sub === 'MECÁNICOS' ? (
                                   <span className="inline-block [writing-mode:vertical-rl] rotate-180 tracking-wider">
@@ -2148,7 +2401,7 @@ export function FormEo2025Dashboard({
                             )}
                             <td
                               colSpan={hasSubCol ? 1 : 2}
-                              className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-1.5 py-0.5 text-[9.5px] leading-tight text-center align-middle text-slate-900 dark:text-emerald-100 break-words`}
+                              className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-600 px-1.5 py-0.5 text-[9.5px] leading-tight text-center align-middle text-slate-900 dark:text-emerald-100 break-words`}
                             >
                               {item.label || '\u00A0'}
                             </td>
@@ -2169,7 +2422,7 @@ export function FormEo2025Dashboard({
                                     disabled={!canEdit}
                                     onClick={() => toggleRiskMark(gIdx, iIdx, col)}
                                     aria-label={`${item.label || item.sub || group.category} - actividad ${col}`}
-                                    className={`w-full h-full min-h-[22px] flex items-center justify-center font-black text-[11px] cursor-pointer transition-colors ${
+                                    className={`w-full h-full min-h-[22px] flex items-center justify-center font-black text-[10px] cursor-pointer transition-colors ${
                                       active
                                         ? 'bg-emerald-100 dark:bg-emerald-900/60 text-slate-900 dark:text-emerald-100'
                                         : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-transparent'
@@ -2185,11 +2438,11 @@ export function FormEo2025Dashboard({
                       })
                     )}
                     {/* Medidas Preventivas */}
-                    <tr className="border-t border-slate-700 dark:border-slate-500 border-b border-slate-600/80 dark:border-slate-700">
+                    <tr className="border-t border-slate-700 dark:border-slate-600 border-b border-slate-600">
                       <td
                         colSpan={3}
                         rowSpan={FORM_EO_PREVENTIVE_MEASURES.length}
-                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-500 px-2 py-2 text-center font-extrabold text-[9.5px] align-middle text-slate-900 dark:text-emerald-100`}
+                        className={`${PAPER_GREEN} border-r border-slate-700 dark:border-slate-600 px-2 py-2 text-center font-extrabold text-[9.5px] align-middle text-slate-900 dark:text-emerald-100`}
                       >
                         MEDIDAS PREVENTIVAS
                       </td>
@@ -2205,7 +2458,7 @@ export function FormEo2025Dashboard({
                         key={m}
                         className={
                           mIdx < FORM_EO_PREVENTIVE_MEASURES.length - 2
-                            ? 'border-b border-slate-600/80 dark:border-slate-700'
+                            ? 'border-b border-slate-600'
                             : ''
                         }
                       >
@@ -2239,25 +2492,25 @@ export function FormEo2025Dashboard({
               <div className={PAPER_SEC_BAR}>
                 H. ACTIVIDAD LABORAL / INCIDENTES / ACCIDENTES / ENFERMEDADES OCUPACIONALES
               </div>
-              <div className={`${PAPER_GREEN} border-b border-slate-700 px-2 py-0.5 text-[9px] font-bold`}>
+              <div className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 px-2 py-0.5 text-[9.5px] font-bold`}>
                 ANTECEDENTES DE EMPLEOS ANTERIORES Y/O TRABAJO ACTUAL
               </div>
-              <table className="w-full text-[9px] border-collapse">
+              <table className="w-full text-[9.5px] border-collapse">
                 <thead>
-                  <tr className={`${PAPER_GREEN} border-b border-slate-700 text-center font-bold`}>
-                    <th rowSpan={2} className="border-r border-slate-700 px-1.5 py-1 w-[14%]">CENTRO DE TRABAJO</th>
-                    <th rowSpan={2} className="border-r border-slate-700 px-1.5 py-1 w-[20%]">ACTIVIDADES QUE DESEMPEÑABA</th>
-                    <th colSpan={3} className="border-r border-slate-700 px-1 py-0.5 border-b border-slate-600">TRABAJO</th>
-                    <th colSpan={3} className="border-r border-slate-700 px-1 py-0.5 border-b border-slate-600">Accidentes / Enf. Profesionales</th>
+                  <tr className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 text-center font-bold`}>
+                    <th rowSpan={2} className="border-r border-slate-700 dark:border-slate-600 px-1.5 py-1 w-[14%]">CENTRO DE TRABAJO</th>
+                    <th rowSpan={2} className="border-r border-slate-700 dark:border-slate-600 px-1.5 py-1 w-[20%]">ACTIVIDADES QUE DESEMPEÑABA</th>
+                    <th colSpan={3} className="border-r border-slate-700 dark:border-slate-600 px-1 py-0.5 border-b border-slate-600">TRABAJO</th>
+                    <th colSpan={3} className="border-r border-slate-700 dark:border-slate-600 px-1 py-0.5 border-b border-slate-600">Accidentes / Enf. Profesionales</th>
                     <th colSpan={5} className="px-1 py-0.5 border-b border-slate-600">CALIFICADO POR IESS</th>
                   </tr>
-                  <tr className={`${PAPER_GREEN} border-b border-slate-700 text-center font-bold text-[8px]`}>
+                  <tr className={`${PAPER_GREEN} border-b border-slate-700 dark:border-slate-600 text-center font-bold text-[10px]`}>
                     <th className="border-r border-slate-600 px-0.5 py-1">ANT.</th>
                     <th className="border-r border-slate-600 px-0.5 py-1">ACT.</th>
-                    <th className="border-r border-slate-700 px-1 py-1 w-[7%]">TIEMPO</th>
+                    <th className="border-r border-slate-700 dark:border-slate-600 px-1 py-1 w-[7%]">TIEMPO</th>
                     <th className="border-r border-slate-600 px-0.5 py-1">INC.</th>
                     <th className="border-r border-slate-600 px-0.5 py-1">ACC.</th>
-                    <th className="border-r border-slate-700 px-0.5 py-1">ENF. P.</th>
+                    <th className="border-r border-slate-700 dark:border-slate-600 px-0.5 py-1">ENF. P.</th>
                     <th className="border-r border-slate-600 px-0.5 py-1">SI</th>
                     <th className="border-r border-slate-600 px-0.5 py-1">NO</th>
                     <th className="border-r border-slate-600 px-1 py-1 w-[8%]">FECHA</th>
@@ -2290,7 +2543,7 @@ export function FormEo2025Dashboard({
             {/* I. ACTIVIDADES EXTRA LABORALES */}
             <div className={PAPER_BLOCK}>
               <div className={PAPER_SEC_BAR}>I. ACTIVIDADES EXTRA LABORALES</div>
-              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+              <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 ${PAPER_GREEN} text-[9.5px] font-semibold text-center`}>
                 <div className="col-span-9 py-1">TIPO DE ACTIVIDAD</div>
                 <div className="col-span-3 py-1">( FECHA ) aaaa/mm/dd</div>
               </div>
@@ -2325,7 +2578,7 @@ export function FormEo2025Dashboard({
                   </span>
                 )}
               </div>
-              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+              <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 ${PAPER_GREEN} text-[9.5px] font-semibold text-center`}>
                 <div className="col-span-3 py-1">NOMBRE DEL EXAMEN</div>
                 <div className="col-span-2 py-1">FECHA aaaa/mm/dd</div>
                 <div className="col-span-7 py-1">RESULTADOS</div>
@@ -2359,9 +2612,9 @@ export function FormEo2025Dashboard({
             <div className={PAPER_BLOCK}>
               <div className={`${PAPER_SEC_BAR} flex items-center justify-between`}>
                 <span>K. DIAGNÓSTICO</span>
-                <span className="text-[9px] font-bold">PRE: PRESUNTIVO &nbsp; DEF: DEFINITIVO</span>
+                <span className="text-[9.5px] font-bold">PRE: PRESUNTIVO &nbsp; DEF: DEFINITIVO</span>
               </div>
-              <div className={`grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 ${PAPER_GREEN} text-[9.5px] font-bold text-center`}>
+              <div className={`grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 ${PAPER_GREEN} text-[9.5px] font-semibold text-center`}>
                 <div className="col-span-2 py-1">CIE-10</div>
                 <div className="col-span-8 py-1">DESCRIPCIÓN</div>
                 <div className="col-span-1 py-1">PRE</div>
@@ -2391,7 +2644,7 @@ export function FormEo2025Dashboard({
                         }}
                       />
                       {showCieDrop && suggestionsCie.length > 0 && (
-                        <div className="absolute left-0 top-full z-30 mt-0.5 w-80 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                        <div className="absolute left-0 top-full z-30 mt-0.5 w-80 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
                           {suggestionsCie.map((s) => (
                             <button
                               key={`${s.code}-${s.desc}`}
@@ -2434,7 +2687,7 @@ export function FormEo2025Dashboard({
                         </button>
                       )}
                       {showDescDrop && suggestionsDesc.length > 0 && (
-                        <div className="absolute left-0 right-0 top-full z-30 mt-0.5 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                        <div className="absolute left-0 right-0 top-full z-30 mt-0.5 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
                           {suggestionsDesc.map((s) => (
                             <button
                               key={`${s.code}-${s.desc}`}
@@ -2477,7 +2730,7 @@ export function FormEo2025Dashboard({
             {/* L. APTITUD MÉDICA PARA EL TRABAJO */}
             <div className={PAPER_BLOCK}>
               <div className={PAPER_SEC_BAR}>L. APTITUD MÉDICA PARA EL TRABAJO</div>
-              <div className="grid grid-cols-4 border-b border-slate-700 divide-x divide-slate-700">
+              <div className="grid grid-cols-4 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600">
                 {(
                   [
                     ['APTO', 'APTO'],
@@ -2495,20 +2748,28 @@ export function FormEo2025Dashboard({
                       onClick={() => patch('aptitud', selected ? '' : val)}
                       className="flex items-stretch cursor-pointer disabled:cursor-default"
                     >
-                      <span className={`flex-1 ${PAPER_GREEN} px-2 py-2 text-[10px] font-bold flex items-center justify-center text-center leading-tight border-r border-slate-700`}>
+                      <span className={`flex-1 ${PAPER_GREEN} px-2 py-2 text-[10px] font-bold flex items-center justify-center text-center leading-tight border-r border-slate-700 dark:border-slate-600`}>
                         {label}
                       </span>
-                      <span className={`w-10 flex items-center justify-center font-black text-sm ${selected ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-100' : ''}`}>
+                      <span className={`w-10 flex items-center justify-center font-black text-sm ${selected ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-slate-200' : ''}`}>
                         {selected ? 'X' : ''}
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <div className="flex items-start gap-2 px-2 py-1">
-                <span className="text-[9.5px] font-bold pt-1 shrink-0">OBSERVACIONES:</span>
-                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} resize-y`} disabled={!canEdit} value={draft.aptitudObs || ''} onChange={(e) => patch('aptitudObs', e.target.value)} />
+              <div className="border-b border-slate-500/80 dark:border-slate-600 h-[22px]" />
+              <div className="border-b border-slate-500/80 dark:border-slate-600 h-[22px]" />
+              <div className="flex items-center gap-2 px-2 border-b border-slate-500/80 dark:border-slate-600 min-h-[24px]">
+                <span className="text-[9.5px] font-bold shrink-0">OBSERVACIONES:</span>
+                <input
+                  className={`${PAPER_CELL_INPUT_LEFT} py-0.5`}
+                  disabled={!canEdit}
+                  value={draft.aptitudObs || ''}
+                  onChange={(e) => patch('aptitudObs', e.target.value)}
+                />
               </div>
+              <div className="h-[22px]" />
             </div>
 
             {/* M. RECOMENDACIONES Y/O TRATAMIENTO */}
@@ -2530,7 +2791,7 @@ export function FormEo2025Dashboard({
                   </button>
                 )}
               </div>
-              <div className="px-2 py-1.5 border-b border-slate-300 dark:border-slate-700 flex flex-wrap items-center gap-1.5 bg-slate-50/70 dark:bg-slate-950/40">
+              <div className="px-2 py-1.5 border-b border-slate-300 dark:border-slate-700/80 flex flex-wrap items-center gap-1.5 bg-slate-50/70 dark:bg-slate-950/40">
                 {recPresets.map((rp) => (
                   <div
                     key={rp.id}
@@ -2559,13 +2820,28 @@ export function FormEo2025Dashboard({
               </div>
               {showNewRecForm && canEdit && (
                 <div className="p-2 border-b border-slate-400 bg-slate-50 dark:bg-slate-950 flex flex-wrap gap-2 items-center">
-                  <input type="text" value={newRecLabel} onChange={(e) => setNewRecLabel(e.target.value)} placeholder="Nombre corto..." className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] bg-white dark:bg-slate-900" />
-                  <input type="text" value={newRecText} onChange={(e) => setNewRecText(e.target.value)} placeholder="Texto completo..." className="flex-1 min-w-[200px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] bg-white dark:bg-slate-900" />
+                  <input type="text" value={newRecLabel} onChange={(e) => setNewRecLabel(e.target.value)} placeholder="Nombre corto..." className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700/80 text-[10px] bg-white dark:bg-slate-900" />
+                  <input type="text" value={newRecText} onChange={(e) => setNewRecText(e.target.value)} placeholder="Texto completo..." className="flex-1 min-w-[200px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700/80 text-[10px] bg-white dark:bg-slate-900" />
                   <button type="button" onClick={() => setShowNewRecForm(false)} className="px-2 py-1 rounded border border-slate-300 text-[10px] font-bold cursor-pointer">Cancelar</button>
                   <button type="button" onClick={handleAddRecPreset} className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer">Guardar</button>
                 </div>
               )}
-              <textarea rows={4} className={`${PAPER_CELL_INPUT_LEFT} resize-y py-1.5`} disabled={!canEdit} placeholder="Escriba las recomendaciones y/o tratamiento..." value={draft.recomendaciones || ''} onChange={(e) => patch('recomendaciones', e.target.value)} />
+              <div className="relative">
+                <div className="pointer-events-none absolute inset-0 flex flex-col">
+                  <div className="flex-1 border-b border-slate-500/80 dark:border-slate-600" />
+                  <div className="flex-1 border-b border-slate-500/80 dark:border-slate-600" />
+                  <div className="flex-1 border-b border-slate-500/80 dark:border-slate-600" />
+                  <div className="flex-1" />
+                </div>
+                <textarea
+                  rows={4}
+                  className="relative z-10 w-full bg-transparent text-slate-900 dark:text-slate-100 text-[10px] font-medium text-left px-2 py-0 leading-[24px] h-[96px] focus:outline-none focus:bg-indigo-50/30 dark:focus:bg-indigo-950/20 disabled:opacity-60 resize-none"
+                  disabled={!canEdit}
+                  placeholder="Escriba las recomendaciones y/o tratamiento..."
+                  value={draft.recomendaciones || ''}
+                  onChange={(e) => patch('recomendaciones', e.target.value)}
+                />
+              </div>
             </div>
 
             {/* N. RETIRO (evaluación) */}
@@ -2577,7 +2853,7 @@ export function FormEo2025Dashboard({
                   ['retiroRelacionada', 'LA CONDICIÓN DE SALUD ESTA RELACIONADA CON EL TRABAJO'],
                 ] as const
               ).map(([key, label]) => (
-                <div key={key} className="grid grid-cols-12 border-b border-slate-700 divide-x divide-slate-700 text-[9.5px] items-stretch">
+                <div key={key} className="grid grid-cols-12 border-b border-slate-700 dark:border-slate-600 divide-x divide-slate-700 dark:divide-slate-600 text-[9.5px] items-stretch">
                   <div className={`col-span-5 ${PAPER_GREEN} px-2 py-1 font-bold flex items-center`}>
                     {label}
                   </div>
@@ -2604,17 +2880,24 @@ export function FormEo2025Dashboard({
                   })}
                 </div>
               ))}
-              <div className="flex items-start gap-2 px-2 py-1">
-                <span className="text-[9.5px] font-bold pt-1 shrink-0">Observación:</span>
-                <textarea rows={2} className={`${PAPER_CELL_INPUT_LEFT} resize-y`} disabled={!canEdit} value={draft.retiroObs || ''} onChange={(e) => patch('retiroObs', e.target.value)} />
+              <div className="flex items-center gap-2 px-2 border-b border-slate-500/80 dark:border-slate-600 min-h-[24px]">
+                <span className="text-[9.5px] font-bold shrink-0">Observación:</span>
+                <input
+                  className={`${PAPER_CELL_INPUT_LEFT} py-0.5`}
+                  disabled={!canEdit}
+                  value={draft.retiroObs || ''}
+                  onChange={(e) => patch('retiroObs', e.target.value)}
+                />
               </div>
+              <div className="border-b border-slate-500/80 dark:border-slate-600 h-[22px]" />
+              <div className="h-[22px]" />
             </div>
 
             {/* O. DATOS DEL PROFESIONAL Y P. FIRMA DEL TRABAJADOR */}
             <div className="grid grid-cols-12 gap-4">
               <div className={`col-span-9 ${PAPER_BLOCK}`}>
                 <div className={PAPER_SEC_BAR}>O. DATOS DEL PROFESIONAL</div>
-                <div className="grid grid-cols-12 min-h-[56px] divide-x divide-slate-700">
+                <div className="grid grid-cols-12 min-h-[56px] divide-x divide-slate-700 dark:divide-slate-600">
                   <div className={`col-span-2 ${PAPER_GREEN} px-1.5 py-1 text-[9.5px] font-bold flex items-center justify-center text-center leading-tight`}>
                     NOMBRES Y APELLIDOS DEL PROFESIONAL
                   </div>
@@ -2627,7 +2910,7 @@ export function FormEo2025Dashboard({
                       className={`${PAPER_CELL_INPUT} uppercase resize-none`}
                     />
                   </div>
-                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9px] font-bold flex items-center justify-center text-center leading-tight`}>
+                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9.5px] font-bold flex items-center justify-center text-center leading-tight`}>
                     CÓDIGO MÉDICO
                   </div>
                   <div className="col-span-2 flex items-center">
@@ -2638,7 +2921,7 @@ export function FormEo2025Dashboard({
                       onChange={(e) => patch('medicoCodigo', e.target.value)}
                     />
                   </div>
-                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9px] font-bold flex items-center justify-center text-center leading-tight`}>
+                  <div className={`col-span-1 ${PAPER_GREEN} px-1 py-1 text-[9.5px] font-bold flex items-center justify-center text-center leading-tight`}>
                     FIRMA Y SELLO
                   </div>
                   <div className="col-span-2 bg-white dark:bg-slate-950/40" />
